@@ -43,7 +43,7 @@ struct Evaluation {
             func ms(_ v: Double) -> String { String(format: "%.1f", v) }
             print("shake \(String(format: "still %.2f turning %.2f px", p.stillShake, p.turningShake)); off \(ms(p.turningOff)) p99 \(ms(p.turningWorst)) px | "
                 + "head to frame \(ms(f.poseToGlass.percentile(0.5))) p99 \(ms(f.poseToGlass.percentile(0.99))) ms | every \(ms(f.interval.percentile(0.5))) p99 \(ms(f.interval.percentile(0.99))), "
-                + "\(f.late) late, \(f.missed) missed of \(f.drawn), begun \(ms(f.margin)) before | cpu \(ms(f.cpu.percentile(0.5))) gpu \(ms(f.gpu.percentile(0.5))) p99 \(ms(f.gpu.percentile(0.99)))")
+                + "\(f.late) late, \(f.missed) missed of \(f.drawn), \(f.held) held back, begun \(ms(f.margin)) before | cpu \(ms(f.cpu.percentile(0.5))) gpu \(ms(f.gpu.percentile(0.5))) p99 \(ms(f.gpu.percentile(0.99)))")
             let s = [0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98].map { ms(f.slip.percentile($0)) }.joined(separator: " ")
             print("     appeared after the refresh, ms: \(s) | began late: \(ms(f.tardy.percentile(0.5))) p99 \(ms(f.tardy.percentile(0.99))) | cpu p99 \(ms(f.cpu.percentile(0.99)))")
             worst = max(worst, p.stillShake); n += 1
