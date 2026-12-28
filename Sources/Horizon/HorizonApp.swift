@@ -1,6 +1,5 @@
 import AppKit
 import HorizonCore
-import HorizonRender
 import HorizonSystem
 import SwiftUI
 
@@ -12,36 +11,34 @@ struct HorizonApp: App {
         Window("Horizon", id: "main") {
             if let model = delegate.model { MainView(model: model) } else { Text(delegate.failure ?? "").padding(40) }
         }
-        .defaultSize(width: 1040, height: 720)
+        .defaultSize(width: 1120, height: 760)
         .windowStyle(.hiddenTitleBar)
-        .commands {
-            CommandMenu("Horizon Session") {
-                Button("Start") { delegate.model?.start() }.keyboardShortcut("b").disabled(delegate.model?.session.isActive ?? true)
-                Button("Stop") { delegate.model?.stop() }.keyboardShortcut(".").disabled(!(delegate.model?.session.isActive ?? false))
-                Divider()
-                Button("Recenter") { delegate.model?.run(.recenter) }.keyboardShortcut("r")
-            }
-        }
+        .commands { if let model = delegate.model { MonitorCommands(model: model) } }
         Settings { if let model = delegate.model { SettingsView(model: model) } }
         MenuBarExtra("Horizon", systemImage: "sun.horizon") {
-            if let model = delegate.model { MenuItems(model: model) }
+            if let model = delegate.model { MenuPanel(model: model) }
         }
+        .menuBarExtraStyle(.window)
     }
 }
 
-private struct MenuItems: View {
-    let model: AppModel
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        if model.session.isActive {
-            Button("Stop") { model.stop() }
-            Button("Recenter") { model.run(.recenter) }
-        } else { Button("Start") { model.start() } }
-        Toggle("Quiet", isOn: Binding(get: { model.companion.isQuiet }, set: { model.companion.setQuiet($0) }))
-        Divider()
-        Button("Open Horizon") { openWindow(id: "main"); NSApp.activate() }
-        SettingsLink()
-        Button("Quit Horizon") { NSApp.terminate(nil) }
+private struct MonitorCommands: Commands {
+    @Bindable var model: AppModel
+    var body: some Commands {
+        CommandMenu("Monitors") {
+            Button("Start") { model.start() }.keyboardShortcut("b").disabled(model.session.isActive)
+            Button("Stop") { model.stop() }.keyboardShortcut(".").disabled(!model.session.isActive)
+            Button(model.isPaused ? "Show Picture" : "Pause") { model.run(.pause) }.keyboardShortcut("p").disabled(!model.session.isActive)
+            Button("Recenter") { model.run(.recenter) }.keyboardShortcut("r").disabled(!model.session.isActive)
+            Divider()
+            Button("Add Monitor") { model.addMonitor() }.keyboardShortcut("n").disabled(model.layout.next == nil)
+            Button("Remove Monitor \(model.selected + 1)") { model.removeMonitor(model.selected) }.disabled(model.layout.placements.count < 2)
+            Divider()
+            ForEach(Array(model.layouts.enumerated()), id: \.element.id) { i, l in
+                let toggle = Toggle(l.name, isOn: Binding(get: { model.layout.id == l.id }, set: { _ in model.selectLayout(l.id) }))
+                if i < 9 { toggle.keyboardShortcut(KeyEquivalent(Character("\(i + 1)"))) } else { toggle }
+            }
+        }
     }
 }
 
@@ -66,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before any window exists, so nothing appears on screen.
         if let i = CommandLine.arguments.firstIndex(of: "--render-ui"), i + 1 < CommandLine.arguments.count {
             NSApp.setActivationPolicy(.prohibited)
-            do { try drawInterface(to: URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)) } catch { print(error); exit(1) }
+            do { try Drawings(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)).run(model) } catch { print(error); exit(1) }
             exit(0)
         }
     }
@@ -91,7 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func checkSession() async {
         setvbuf(stdout, nil, _IOLBF, 0)
         guard let model else { exit(1) }
-        model.selectLayout(MonitorLayout.presets[1].id) // Desk: four monitors
+        model.selectLayout(MonitorLayout.threeAndTop.id)
+        model.putLayoutBack()
         let s = model.session, before = Displays.snapshot()
         func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
             let end = CACurrentMediaTime() + seconds
@@ -173,37 +171,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-
-    /// Draws the interface without showing a window, to review it on a Mac someone is using.
-    private func drawInterface(to folder: URL) throws {
-        guard let model else { return }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        func draw(_ view: some View, _ size: NSSize, _ name: String) throws {
-            let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
-        }
-        let size = NSSize(width: 1040, height: 720)
-        for l in model.layouts {
-            model.selectLayout(l.id)
-            try draw(MainView(model: model), size, "layout-\(l.name.lowercased())")
-        }
-        model.selectLayout(MonitorLayout.presets[1].id)
-        let c = model.session.compositor, target = c.makeOffscreenTarget(optics: .xreal1S)!, b = c.queue.makeCommandBuffer()!
-        model.session.scene.turnRehearsal(yaw: 14, pitch: 4)
-        c.setNote(NoteCard.make(title: "Checkout redesign is waiting for you", detail: "MacBook Pro", isUrgent: true))
-        let f = model.session.scene.frame(at: CACurrentMediaTime())
-        c.encode(into: target, buffer: b, panels: f.panels, head: f.head, optics: f.optics, highlighted: f.highlighted, noteOpacity: 1)
-        b.commit()
-        b.waitUntilCompleted()
-        try draw(MainView(model: model, still: Compositor.image(from: target), showsPreview: true), size, "preview")
-        try draw(MainView(model: model), NSSize(width: 880, height: 620), "layout-smallest")
-        try draw(SettingsView(model: model), NSSize(width: 560, height: 520), "settings")
-    }
 }

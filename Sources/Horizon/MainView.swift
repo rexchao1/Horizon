@@ -7,172 +7,229 @@ struct MainView: View {
     @Bindable var model: AppModel
     /// Set only when drawing the interface to a file, where Metal cannot appear.
     var still: CGImage?
-    @State private var showsPreview = false
-    @State private var naming = false
+    @State private var isNaming = false
     @State private var newName = ""
-
-    init(model: AppModel, still: CGImage? = nil, showsPreview: Bool = false) {
-        self.model = model
-        self.still = still
-        _showsPreview = State(initialValue: showsPreview)
-    }
+    @State private var horizon: CGFloat = 440
+    /// Permissions and the lid change without telling anyone, so look again when the user comes back.
+    @State private var looks = 0
+    @Environment(\.undoManager) private var undo
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            SkyBackground(horizon: SkyMap.horizon * 0.74 + 0.075)
+        let _ = looks
+        let look = model.look
+        ZStack(alignment: .top) {
+            SkyBackground(horizon: horizon)
             VStack(spacing: 0) {
-                header.padding(.horizontal, 24).frame(height: 60)
-                stage
-                Spacer(minLength: 0)
-                message
-                controls.padding(.horizontal, 24).padding(.bottom, 20).padding(.top, 12)
+                header(look).padding(.trailing, 20).padding(.leading, 88).frame(height: 50)
+                LayoutStrip(model: model) { newName = ""; isNaming = true }.padding(.horizontal, 20)
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(spacing: 10) {
+                        notices(look)
+                        stage(look)
+                        bar(look)
+                    }
+                    ViewThatFits(in: .vertical) {
+                        GlassesControls(model: model).padding(16)
+                        ScrollView(showsIndicators: false) { GlassesControls(model: model).padding(16) }
+                    }
+                    .frame(width: 252).shelf()
+                }
+                .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 20)
             }
         }
+        .coordinateSpace(.named("window"))
+        .ignoresSafeArea()
         .foregroundStyle(Dusk.text)
         .tint(Dusk.light)
         .environment(\.colorScheme, .dark)
-        .frame(minWidth: 880, minHeight: 620)
-        .alert("Save this layout as", isPresented: $naming) {
+        .frame(minWidth: 900, minHeight: 640)
+        .onAppear { model.undo = undo }
+        .onChange(of: undo) { _, new in model.undo = new }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in looks += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in looks += 1 }
+        .alert("Save these monitors as", isPresented: $isNaming) {
             TextField("Name", text: $newName)
             Button("Save") { if !newName.isEmpty { model.saveCopy(named: newName) } }
             Button("Cancel", role: .cancel) {}
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 14) {
+    // MARK: Start, pause and stop
+
+    private func header(_ look: Look) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(look.statusColour).frame(width: 8, height: 8).accessibilityHidden(true)
+            Text(look.status).font(.label).foregroundStyle(Dusk.text).lineLimit(1).contentTransition(.opacity)
+            Spacer(minLength: 12)
+            if look.isRunning {
+                Button { model.run(.recenter) } label: { Label("Recenter", systemImage: "scope") }.buttonStyle(QuietButton())
+                    .help("Brings the monitors to where you look")
+                Button { model.run(.pause) } label: { Label(look.isPaused ? "Show picture" : "Pause", systemImage: look.isPaused ? "play.fill" : "pause.fill") }
+                    .buttonStyle(QuietButton(isOn: look.isPaused)).help("Clears the glasses. Your monitors and windows stay as they are.")
+            }
+            if look.isActive {
+                Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.buttonStyle(QuietButton()).disabled(look.phase == .stopping).help("Takes the monitors away and puts everything back")
+            } else {
+                Button(look.glasses == nil ? "Try it on this Mac" : "Start") {
+                    model.start()
+                    if look.glasses == nil { model.showsPreview = true }
+                }
+                // Without the permission it could not work, so the one thing to press is Allow.
+                .buttonStyle(LightButton()).disabled(!look.mayRecord)
+                .help(look.glasses == nil ? "Adds the monitors to this Mac and shows here what the glasses would show" : "Hangs your monitors around you")
+            }
+        }
+    }
+
+    // MARK: Things to know
+
+    @ViewBuilder private func notices(_ look: Look) -> some View {
+        if !look.mayRecord {
+            Notice(symbol: "rectangle.dashed.badge.record", title: "One permission first",
+                   text: "macOS calls it Screen Recording. Horizon needs it to show your monitors in the glasses. Nothing is recorded or sent. macOS may ask you to open Horizon again.") {
+                Button("Allow…") { ScreenRecording.request() }.buttonStyle(LightButton())
+            }
+        } else if case .failed(let why) = look.phase {
+            Notice(symbol: "arrow.uturn.backward.circle", title: "Horizon could not start", text: "\(why) Everything is back as it was.") {
+                Button("Try again") { model.start() }.buttonStyle(QuietButton())
+            }
+        } else if look.glasses == nil, !look.isActive {
+            Notice(symbol: "eyeglasses", title: "Plug in your glasses when you are ready", text: "You can arrange your monitors now. Horizon notices the glasses by itself.") {
+                SettingsLink { Text("Not found?") }.buttonStyle(QuietButton())
+            }
+        } else if case .waitingForGlasses = look.phase {
+            Notice(symbol: "cable.connector", title: "The glasses are unplugged", text: "Plug them in again and everything goes on where it was.") {}
+        } else if look.isLidClosed, !look.isActive {
+            Notice(symbol: "laptopcomputer", title: "The lid is closed, and that is fine", text: "Press Start and the monitor ahead of you becomes the Mac's main one.") {}
+        }
+        ForEach(look.remarks.prefix(2), id: \.self) { Notice(symbol: "info.circle", title: nil, text: $0) {} }
+    }
+
+    // MARK: The map
+
+    @ViewBuilder private func stage(_ look: Look) -> some View {
+        Group {
+            if model.showsPreview { PreviewStage(session: model.session, still: still) } else { LiveMap(model: model, isDimmed: look.isRunning && look.isPaused) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { g in g.frame(in: .named("window")).minY + g.size.height * SkyMap.horizon } action: { horizon = $0 }
+        .overlay(alignment: .topLeading) { if !model.showsPreview { title } }
+        .overlay(alignment: .bottomLeading) { if !model.showsPreview { legend(look) } }
+        .overlay(alignment: .topTrailing) {
+            Button { model.showsPreview.toggle() } label: { Label(model.showsPreview ? "Back to the map" : "Preview", systemImage: model.showsPreview ? "map" : "eye") }
+                .buttonStyle(QuietButton(height: 28)).help("Shows what the glasses show").padding(.top, 2)
+        }
+    }
+
+    private func legend(_ look: Look) -> some View {
+        let isLive = look.isShown
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2.5).strokeBorder(isLive ? Dusk.text : Dusk.light, style: StrokeStyle(lineWidth: 1, dash: isLive ? [] : [2, 2])).frame(width: 18, height: 12)
+            Text(isLive ? "What you see now" : "What you see without turning your head")
+            if model.layout.next == nil { Text("Four monitors is the most.").padding(.leading, 8) }
+        }
+        .font(.detail).foregroundStyle(Dusk.soft).allowsHitTesting(false)
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(model.layout.name).font(.title).accessibilityAddTraits(.isHeader)
+            if LayoutStore.isChanged(model.layout) {
+                HStack(spacing: 6) {
+                    Button("Put back") { model.putLayoutBack() }.buttonStyle(QuietButton(height: 26)).help("The layout as it came")
+                    Button("Save as mine…") { newName = ""; isNaming = true }.buttonStyle(QuietButton(height: 26))
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    // MARK: The chosen monitor
+
+    @ViewBuilder private func bar(_ look: Look) -> some View {
+        if let p = model.layout.placements.first(where: { $0.slot == model.selected }) {
+            ViewThatFits(in: .horizontal) {
+                barContent(p, look, isTight: false)
+                barContent(p, look, isTight: true)
+            }
+            .padding(.horizontal, 14).frame(maxWidth: .infinity).frame(height: 56).shelf()
+        }
+    }
+
+    private func barContent(_ p: Placement, _ look: Look, isTight: Bool) -> some View {
+        HStack(spacing: isTight ? 10 : 14) {
+            Text(isTight ? "\(p.slot + 1)" : "Monitor \(p.slot + 1)").font(.heading).accessibilityLabel("Monitor \(p.slot + 1)")
+            HStack(spacing: 8) {
+                Text("Size").font(.label).foregroundStyle(Dusk.soft).accessibilityHidden(true)
+                Image(systemName: "rectangle").font(.system(size: 10)).foregroundStyle(Dusk.soft).accessibilityHidden(true)
+                SizeSlider(model: model, placement: p).frame(minWidth: isTight ? 90 : 130, idealWidth: isTight ? 90 : 150, maxWidth: 260)
+                Image(systemName: "rectangle").font(.system(size: 17)).foregroundStyle(Dusk.soft).accessibilityHidden(true)
+            }
+            TextSizeMenu(model: model, placement: p, optics: model.session.scene.optics)
+            Spacer(minLength: 0)
+            if look.isRunning { AppsMenu(session: model.session, slot: p.slot, isTight: isTight) }
+            if model.layout.placements.count > 1 {
+                Button { model.removeMonitor(p.slot) } label: { if isTight { Image(systemName: "trash") } else { Label("Remove", systemImage: "trash") } }
+                    .buttonStyle(QuietButton(height: 30)).help("Remove this monitor").accessibilityLabel("Remove monitor \(p.slot + 1)")
+            }
+        }
+    }
+}
+
+/// Width and distance in one: only how large a monitor looks can be seen.
+private struct SizeSlider: View {
+    let model: AppModel
+    let placement: Placement
+    /// What was there when the hand went down, so that monitors pushed aside come back when it goes back.
+    @State private var start: MonitorLayout?
+    var body: some View {
+        let share = Int((placement.size / Placement.fitting * 100).rounded())
+        DuskSlider(name: "Size", value: placement.size, range: Placement.sizes, step: 2, mark: Placement.fitting, spoken: "\(share) percent of what fits in your view") { v in
+            if start == nil { start = model.layout }
+            guard var l = start, let i = l.placements.firstIndex(where: { $0.slot == placement.slot }) else { return }
+            l.placements[i] = l.placements[i].sized(v)
+            model.update(l.makingRoom(for: placement.slot))
+        } ended: {
+            start = nil
+            model.commit("Resize monitor")
+        }
+        .help("The mark is the size that just fits in your view, where text is sharpest")
+    }
+}
+
+private struct TextSizeMenu: View {
+    let model: AppModel
+    let placement: Placement
+    let optics: Optics
+    static let names: [(Resolution, String)] = [(.large, "Largest text"), (.comfortable, "Larger text"), (.standard, "Standard text"), (.spacious, "More space")]
+
+    var body: some View {
+        let isSmall = placement.pixelsPerPoint(optics) < 0.8
+        HStack(spacing: 8) {
             Menu {
-                ForEach(model.layouts) { l in Button(l.name) { model.selectLayout(l.id) } }
-                Divider()
-                Button("Save as New Layout…") { newName = ""; naming = true }
-                Button("Delete “\(model.layout.name)”", role: .destructive) { model.deleteLayout() }.disabled(model.layouts.count < 2)
+                ForEach(Self.names, id: \.0) { r, name in
+                    var p = placement
+                    let _ = p.resolution = r
+                    Button { model.update(p); model.commit("Change text size") } label: {
+                        if r == placement.resolution { Image(systemName: "checkmark") }
+                        Text("\(name), \(p.pointsWide) × \(p.pointsHigh)")
+                    }
+                }
             } label: {
                 HStack(spacing: 6) {
-                    Text(model.layout.name).font(.system(size: 17, weight: .semibold))
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Dusk.soft)
+                    Image(systemName: "textformat.size")
+                    Text(Self.names.first { $0.0 == placement.resolution }?.1 ?? "")
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)).foregroundStyle(Dusk.soft)
                 }
             }
-                .menuStyle(.button).buttonStyle(.plain).fixedSize()
-                .help("Choose a layout")
-            Spacer()
-            status
-            Picker("View", selection: $showsPreview) {
-                Text("Layout").tag(false)
-                Text("Preview").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
-        }
-    }
-
-    private var status: some View {
-        let s = model.session
-        let text: String = switch s.phase {
-        case .idle, .failed: s.glasses.map { "\($0.name) connected" } ?? "Glasses not connected"
-        case .starting(let step):
-            switch step {
-            case .virtualDisplays: "Adding monitors…"
-            case .arrangement: "Arranging…"
-            case .capture: "Connecting pictures…"
-            case .tracking: "Finding head motion, hold still…"
-            case .presentation: "Opening…"
+            .menuStyle(.button).buttonStyle(QuietButton(height: 30)).menuIndicator(.hidden).fixedSize()
+            .help("How large text is, and how much fits").accessibilityLabel("Text size")
+            if isSmall {
+                Image(systemName: "eye.trianglebadge.exclamationmark").foregroundStyle(Dusk.light)
+                    .help("Small text will be hard to read. Make the monitor larger, or choose larger text.")
+                    .accessibilityLabel("Small text will be hard to read. Make the monitor larger, or choose larger text.")
             }
-        case .running: s.isGlassesSession ? "On, in the glasses" : "On, in Preview"
-        case .waitingForGlasses: "Glasses unplugged. Keeping your windows for 30 seconds."
-        case .stopping: "Putting everything back…"
-        }
-        return Text(text).font(.system(size: 13)).foregroundStyle(Dusk.soft)
-    }
-
-    @ViewBuilder private var stage: some View {
-        if showsPreview {
-            PreviewStage(session: model.session, still: still).padding(.horizontal, 24)
-        } else {
-            LiveMap(model: model)
-        }
-    }
-
-    @ViewBuilder private var message: some View {
-        let s = model.session
-        VStack(spacing: 6) {
-            if s.needsScreenRecording {
-                HStack(spacing: 12) {
-                    Text("To show monitors in the glasses, Horizon needs Screen Recording. It records nothing.")
-                    Button("Allow…") { ScreenRecording.request() }
-                }
-            }
-            if case .failed(let why) = s.phase { Text("Horizon could not start. \(why) Everything has been put back.") }
-            if let advice = s.advice { Text(advice) }
-            if let motion = s.motionAdvice { Text(motion) }
-            if s.isActive, let windows = s.windowAdvice { Text(windows) }
-            if let conflict = model.glassesState.trackingConflict, s.scene.trackingMode == .around { Text(conflict) }
-            if let p = model.saveProblem { Text(p) }
-            if let p = model.companion.problem { Text(p) }
-        }
-        .font(.system(size: 13)).foregroundStyle(Dusk.light).multilineTextAlignment(.center)
-        .frame(maxWidth: 680).padding(.horizontal, 24)
-    }
-
-    private var controls: some View {
-        HStack(alignment: .bottom, spacing: 28) {
-            if let p = model.layout.placements.first(where: { $0.slot == model.selected }) { inspector(p) }
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("Held still by").font(.system(size: 13)).foregroundStyle(Dusk.soft)
-                    Picker("Held still by", selection: $model.mode) {
-                        Text("Horizon").tag(TrackingMode.around)
-                        Text("Glasses").tag(TrackingMode.steady)
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-                Text(model.mode == .around ? "All monitors around you.\nSet the glasses to Follow." : "Steadiest. Set the glasses to Anchor,\nand Ultrawide for two monitors.")
-                    .font(.system(size: 12)).foregroundStyle(Dusk.soft).multilineTextAlignment(.trailing).fixedSize()
-                if model.session.isActive {
-                    Button("Stop") { model.stop() }.buttonStyle(LightButton()).disabled(model.session.phase == .stopping)
-                        .help("Control-Option-Escape works anywhere")
-                } else {
-                    Button(model.session.glasses == nil ? "Start in Preview" : "Start") { model.start(); if model.session.glasses == nil { showsPreview = true } }
-                        .buttonStyle(LightButton())
-                        .help("Adds the monitors to this Mac until you stop")
-                }
-            }
-        }
-    }
-
-    private func inspector(_ p: Placement) -> some View {
-        let optics = model.session.scene.optics
-        func set(_ change: (inout Placement) -> Void) { var q = p; change(&q); model.update(q) }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Text("Monitor \(p.slot + 1)").font(.system(size: 14, weight: .semibold))
-                Picker("Text size", selection: Binding(get: { p.resolution }, set: { r in set { $0.resolution = r }; model.commit() })) {
-                    Text("Largest text, 1440 × 900").tag(Resolution.large)
-                    Text("Larger text, 1680 × 1050").tag(Resolution.comfortable)
-                    Text("Standard, 1920 × 1200").tag(Resolution.standard)
-                    Text("More space, 2560 × 1600").tag(Resolution.spacious)
-                }.labelsHidden().frame(width: 216)
-                Text(legibility(p, optics)).font(.system(size: 12)).foregroundStyle(p.pixelsPerPoint(optics) < 0.8 ? Dusk.light : Dusk.soft)
-            }
-            HStack(spacing: 14) {
-                if model.session.phase == .running { AppsMenu(session: model.session, slot: p.slot) }
-                if model.layout.placements.count > 1 { Button("Remove monitor") { model.removeMonitor(p.slot) } }
-            }
-            HStack(spacing: 22) {
-                slider("Size", p.width, 0.5...3.2) { v in set { $0.width = v } } text: { String(format: "%.1f m", $0) }
-                slider("Distance", p.distance, 0.8...4) { v in set { $0.distance = v } } text: { String(format: "%.1f m", $0) }
-            }
-        }
-    }
-
-    private func legibility(_ p: Placement, _ optics: Optics) -> String {
-        let r = p.pixelsPerPoint(optics)
-        if r < 0.8 { return "Small text will be hard to read" }
-        return p.width > optics.fillingWidth(distance: p.distance) * 1.01 ? "Wider than your view" : "Text is sharp"
-    }
-
-    private func slider(_ name: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (Double) -> Void, text: @escaping (Double) -> String) -> some View {
-        HStack(spacing: 8) {
-            Text(name).font(.system(size: 13)).foregroundStyle(Dusk.soft)
-            Slider(value: Binding(get: { value }, set: set), in: range) { editing in if !editing { model.commit() } }.frame(width: 130).accessibilityLabel(name)
-            Text(text(value)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Dusk.soft).frame(width: 42, alignment: .leading)
         }
     }
 }
@@ -181,30 +238,50 @@ struct MainView: View {
 private struct AppsMenu: View {
     let session: Session
     let slot: Int
+    var isTight: Bool
     @State private var apps: [Windows.App] = []
     var body: some View {
-        Menu("Bring an app here") {
+        Menu {
             if !Windows.isAllowed { Button("Allow Horizon to move windows…") { Windows.request() } }
             ForEach(apps) { a in Button(a.name) { session.bring(a, to: slot) } }
+        } label: { Label(isTight ? "App" : "Bring an app", systemImage: "macwindow.badge.plus") }
+            .menuStyle(.button).buttonStyle(QuietButton(height: 30)).menuIndicator(.hidden).fixedSize()
+            .help("Moves an app's windows onto this monitor").accessibilityLabel("Bring an app to this monitor")
+            .onHover { if $0 { apps = Windows.open() } }
+            .onAppear { apps = Windows.open() }
+    }
+}
+
+/// One sentence or two, calm, with at most one thing to do.
+private struct Notice<Action: View>: View {
+    let symbol: String, title: String?, text: String
+    @ViewBuilder var action: Action
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(Dusk.light).frame(width: 26).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                if let title { Text(title).font(.heading) }
+                Text(text).font(.detail).foregroundStyle(title == nil ? Dusk.text : Dusk.soft).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            action
         }
-        .fixedSize()
-        .onHover { if $0 { apps = Windows.open() } }
-        .onAppear { apps = Windows.open() }
+        .padding(.horizontal, 14).padding(.vertical, 10).shelf(12)
+        .accessibilityElement(children: .contain)
     }
 }
 
 /// Follows the head at a gentle rate, and only while there is a head to follow.
 private struct LiveMap: View {
     @Bindable var model: AppModel
+    var isDimmed: Bool
     var body: some View {
-        let live = model.session.phase == .running && model.session.isGlassesSession
+        let live = model.look.isShown
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !live)) { _ in
             let scene = model.session.scene
-            let q = scene.headInLayout(at: CACurrentMediaTime())
-            SkyMap(layout: model.layout, selected: $model.selected, head: q, optics: scene.optics, isLive: live,
-                   onMove: { model.update($0) }, onCommit: { model.commit() }, onAdd: { model.addMonitor() })
+            SkyMap(layout: model.layout, selected: $model.selected, head: scene.headInLayout(at: CACurrentMediaTime()), optics: scene.optics, isLive: live, isDimmed: isDimmed,
+                   onChange: { model.update($0) }, onCommit: { model.commit($0) }, onAdd: { model.addMonitor() }, onRemove: { model.removeMonitor($0) })
         }
-        .frame(maxHeight: .infinity)
     }
 }
 
@@ -220,7 +297,7 @@ private struct PreviewStage: View {
                 Group {
                     if let still { Image(decorative: still, scale: 2).resizable() } else if session.isGlassesSession, session.isActive {
                         // Drawing it twice would only cost the glasses frames.
-                        Text("The picture is in the glasses.").foregroundStyle(Dusk.soft).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Text("The picture is in the glasses.").font(.label).foregroundStyle(Dusk.soft).frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else { PreviewSurface(session: session) }
                 }
                 .contentShape(.rect)
@@ -231,11 +308,12 @@ private struct PreviewStage: View {
                 }.onEnded { _ in from = nil })
             }
             .aspectRatio(1.6, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Dusk.soft.opacity(0.25)))
-            Text("This is everything the glasses show at once. Drag to turn your head.").font(.system(size: 12)).foregroundStyle(Dusk.soft)
+            .background(.black)
+            .clipShape(.rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Dusk.line))
+            Text("This is all the glasses show at once. Drag to turn your head.").font(.detail).foregroundStyle(Dusk.soft)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 38)
     }
 }
 
