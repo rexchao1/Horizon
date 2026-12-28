@@ -8,6 +8,7 @@ struct Panel {
     float2 size;        // metres
     float brightness;
     float glow;         // 0...1, edge light on the monitor being looked at
+    float enhance;      // 0 leaves the picture as it is; above, text enhancement
 };
 
 struct Varying {
@@ -29,12 +30,34 @@ vertex Varying panel_vertex(uint id [[vertex_id]], constant Panel &p [[buffer(0)
 
 // The monitor's picture as if both textures were one with all its levels: `full` is the captured surface, level 0,
 // and `smaller` holds level 1 and below.
-static float3 picture_at(float2 uv, texture2d<float> full, texture2d<float> smaller, sampler s) {
-    float level = full.calculate_unclamped_lod(s, uv);
-    gradient2d g(dfdx(uv), dfdy(uv));
+static float3 picture_at(float2 uv, float level, float2 dx, float2 dy, texture2d<float> full, texture2d<float> smaller, sampler s) {
+    gradient2d g(dx, dy);
     if (level <= 0.0) return full.sample(s, uv, g).rgb;
     float3 low = smaller.sample(s, uv, g).rgb;
     return level >= 1.0 ? low : mix(full.sample(s, uv, g).rgb, low, level);
+}
+
+// Text enhancement. A turned monitor's pixels fall between those of the glasses, and one filtered sample there blurs
+// text. Four samples inside each glasses pixel, one level sharper, keep the detail macOS really drew. Then contrast is
+// raised against the pixels around, but hardly past the lightest and darkest of them, so letters get no halo.
+static float3 enhanced_at(float2 uv, float level, float2 dx, float2 dy, float amount, texture2d<float> full, texture2d<float> smaller, sampler s) {
+    float2 hx = dx * 0.5, hy = dy * 0.5;
+    float3 c = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float2 o = float2(i & 1, i >> 1) - 0.5;
+        c += picture_at(saturate(uv + o.x * hx + o.y * hy), level - 1.0, hx, hy, full, smaller, s);
+    }
+    // Square roots are close to how the eye spaces brightness; in linear light, dark text on white would grow thin.
+    c = sqrt(c * 0.25);
+    float3 sum = 0.0, low = c, high = c;
+    for (int i = 0; i < 4; i++) {
+        float2 o = i < 2 ? dx * (i * 2 - 1) : dy * (i * 2 - 5);
+        float3 n = sqrt(picture_at(saturate(uv + o), level, dx, dy, full, smaller, s));
+        sum += n; low = min(low, n); high = max(high, n);
+    }
+    float3 slack = (high - low) * 0.15;
+    float3 r = clamp(c + (c - sum * 0.25) * amount, max(low - slack, 0.0), min(high + slack, 1.0));
+    return r * r;
 }
 
 // Level 1 from level 0: the mean of four pixels, in linear light.
@@ -60,7 +83,10 @@ fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buff
     float distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius;
     float pixel = max(fwidth(distance), 1e-6);
     float inside = saturate(0.5 - distance / pixel);
-    float3 colour = picture_at(saturate(in.uv), full, smaller, s) * p.brightness;
+    float2 uv = saturate(in.uv), dx = dfdx(uv), dy = dfdy(uv);
+    float level = full.calculate_unclamped_lod(s, uv);
+    float3 colour = (p.enhance > 0.0 ? enhanced_at(uv, level, dx, dy, p.enhance, full, smaller, s)
+                                     : picture_at(uv, level, dx, dy, full, smaller, s)) * p.brightness;
     float light = p.glow * 0.55 * exp(-max(distance, 0.0) * 260.0) * (1.0 - inside);
     // Black is transparent in the glasses: premultiplied alpha keeps the surround clear.
     float3 rim = float3(1.0, 0.80, 0.58) * light;

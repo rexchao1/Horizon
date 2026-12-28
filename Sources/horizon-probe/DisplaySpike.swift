@@ -200,7 +200,7 @@ final class DisplaySpike {
         for (slot, c) in captures.sorted(by: { $0.key < $1.key }) {
             let s = c.statistics
             print("  Monitor \(slot + 1): \(f(Double(s.frames) / took, 1)) frames/s")
-            if s.frames > 5 { line("  capture delay", s.delay) }
+            if s.frames > 5 { line("  capture delay", s.delay); line("  shown apart", s.shownInterval); line("  arrived apart", s.interval); line("  our handling", s.handling) }
         }
     }
 

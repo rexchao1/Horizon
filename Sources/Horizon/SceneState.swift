@@ -21,6 +21,7 @@ final class SceneState: @unchecked Sendable {
     private var forecast = HeadForecast()
     private var mode = TrackingMode.around
     private var steadySlot = 0
+    private var enhances = true
     private var live = false
     private var rehearsalHead = (yaw: 0.0, pitch: 0.0)
     private var note: (from: CFTimeInterval, until: CFTimeInterval)?
@@ -42,6 +43,11 @@ final class SceneState: @unchecked Sendable {
     var trackingMode: TrackingMode {
         get { lock.withLock { mode } }
         set { lock.withLock { mode = newValue; scene.clearFocus(at: CACurrentMediaTime()) } }
+    }
+    /// Not used in steady mode, which already shows the monitor pixel for pixel.
+    var enhancesText: Bool {
+        get { lock.withLock { enhances } }
+        set { lock.withLock { enhances = newValue } }
     }
     /// True once real head motion drives the view.
     var usesGlassesMotion: Bool {
@@ -100,7 +106,7 @@ final class SceneState: @unchecked Sendable {
             }
             let highlighted = scene.focusedSlot == nil ? scene.gazedSlot(head: h, at: time) : nil
             return FrameInput(panels: scene.panels(at: time), head: h, optics: scene.optics, highlighted: highlighted,
-                              animating: fading || scene.isAnimating(at: time), noteOpacity: opacity)
+                              animating: fading || scene.isAnimating(at: time), noteOpacity: opacity, enhance: enhances ? 1 : 0)
         }
     }
 

@@ -37,9 +37,10 @@ private struct PictureSettings: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Text enhancement", isOn: $model.enhancesText)
                 Toggle("Extra-sharp text", isOn: $model.sharp).disabled(model.session.isActive)
                 Toggle("Move the pointer when focusing a monitor", isOn: $model.movesPointer)
-            } footer: { Footnote("Extra-sharp draws each monitor at twice its resolution. It takes effect at the next start.") }
+            } footer: { Footnote("Text enhancement keeps letters crisp while your head moves. Extra-sharp draws each monitor at twice its resolution. It takes effect at the next start.") }
             if model.session.glasses == nil {
                 Section("Glasses not found?") {
                     ForEach(displays.filter { !$0.isBuiltIn && !$0.isHorizon }, id: \.id) { d in
@@ -66,7 +67,7 @@ private struct ControlSettings: View {
     private let shortcuts = [
         ("1 to 4", "Focus a monitor, again to leave"), ("F", "Focus the monitor you look at"), ("Tab", "Next monitor"),
         ("R", "Recenter"), ("Shift R", "Recenter and set this head position as level"), ("S", "One steady monitor, on or off"),
-        ("P", "Bring the pointer to where you look"), ("G", "Glance: time, agents, music"), ("Escape", "Stop Horizon"),
+        ("E", "Text enhancement, on or off"), ("P", "Bring the pointer to where you look"), ("G", "Glance: time, agents, music"), ("Escape", "Stop Horizon"),
     ]
     var body: some View {
         Form {

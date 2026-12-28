@@ -24,6 +24,7 @@ case "inspect": inspect()
 case "bench": try bench()
 case "render": try renderStills()
 case "replay": try replay()
+case "text": try textQuality()
 case "imu": imu()
 case "control": control()
 case "freshness": try Freshness.main()
@@ -47,6 +48,7 @@ default:
     horizon-probe inspect                      What this Mac sees. Reads only.
     horizon-probe bench                        Offscreen GPU cost of four monitors. Changes nothing.
     horizon-probe render --out DIR             Stills of what the glasses would show. Changes nothing.
+    horizon-probe text --out DIR               How sharp text is on a turned monitor. Changes nothing.
     horizon-probe replay --file STREAM         Runs a recorded motion stream through the tracker.
     horizon-probe freshness [--feed]           How old a monitor's picture is when it enters the view, simulated. With --feed also
                                                times the picture path on this Mac's GPU. Changes nothing.

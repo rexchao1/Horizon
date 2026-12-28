@@ -38,6 +38,7 @@ final class AppModel {
     private(set) var refusedShortcuts = 0
     var mode: TrackingMode { didSet { defaults.set(mode.rawValue, forKey: "mode"); if session.isActive { session.setMode(mode) } } }
     var sharp: Bool { didSet { defaults.set(sharp, forKey: "sharp"); session.sharp = sharp } }
+    var enhancesText: Bool { didSet { defaults.set(enhancesText, forKey: "enhancesText"); session.scene.enhancesText = enhancesText } }
     var movesPointer: Bool { didSet { defaults.set(movesPointer, forKey: "movesPointer"); session.movesPointer = movesPointer } }
     var showsMusic: Bool { didSet { defaults.set(showsMusic, forKey: "music"); companion.setMusic(showsMusic) } }
     var usesGestures: Bool { didSet { defaults.set(usesGestures, forKey: "gestures"); applyGestures() } }
@@ -61,6 +62,7 @@ final class AppModel {
         companion = Companion(session: session)
         mode = TrackingMode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .around
         sharp = defaults.object(forKey: "sharp") as? Bool ?? true
+        enhancesText = defaults.object(forKey: "enhancesText") as? Bool ?? true
         movesPointer = defaults.object(forKey: "movesPointer") as? Bool ?? true
         showsMusic = defaults.bool(forKey: "music")
         usesGestures = defaults.bool(forKey: "gestures")
@@ -69,6 +71,7 @@ final class AppModel {
         usesButtons = defaults.bool(forKey: "buttons")
         buttonActions = (defaults.dictionary(forKey: "buttonActions") as? [String: String] ?? [:]).compactMapValues(HorizonAction.init)
         session.sharp = sharp
+        session.scene.enhancesText = enhancesText
         session.movesPointer = movesPointer
         session.chosenGlasses = defaults.string(forKey: "chosenGlasses")
         session.refreshGlasses()
@@ -251,6 +254,7 @@ final class AppModel {
                 guard let self else { return }
                 self.mode = self.session.scene.trackingMode == .steady ? .around : .steady
             },
+            .init(code: kVK_ANSI_E): { [weak self] in self?.enhancesText.toggle() },
             .init(code: kVK_ANSI_P): { [weak self] in if let s = self?.session, let slot = s.scene.gazedSlot() { s.movePointer(to: slot) } },
             .init(code: kVK_ANSI_0, shift: true): { [weak self] in self?.session.moveFrontWindow(to: nil) },
         ]

@@ -36,6 +36,7 @@ monitors itself. If the screens ever look wrong: quit Horizon, unplug the glasse
 | R, ⇧R | Recenter, or recenter and set this head position as level |
 | S | One steady monitor, held by the glasses' own chip, or all of them around you |
 | P | Bring the pointer to where you look |
+| E | Text enhancement, on or off |
 | G | Glance: time, agents, music |
 | V | Voice command, if turned on |
 | ⇧1 to ⇧4, ⇧0 | Send the front window to a monitor, or back to the Mac (needs Accessibility) |

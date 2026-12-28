@@ -113,6 +113,7 @@ public final class Compositor: @unchecked Sendable {
         var size: SIMD2<Float>
         var brightness: Float
         var glow: Float
+        var enhance: Float
     }
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
@@ -249,7 +250,7 @@ public final class Compositor: @unchecked Sendable {
     /// Encodes one view into `target`. Monitors outside the view cost nothing.
     @discardableResult
     public func encode(into target: MTLTexture, buffer: MTLCommandBuffer, panels: [PanelState], head: simd_quatd,
-                       optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
+                       optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, enhance: Double = 0, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -269,7 +270,7 @@ public final class Compositor: @unchecked Sendable {
                   SpatialScene.visibility(of: panel, head: head, optics: optics) == .visible else { continue }
             var u = PanelUniform(clipFromPanel: Self.float(clipFromWorld * panel.model),
                                  size: SIMD2(Float(panel.width), Float(panel.height)),
-                                 brightness: Float(panel.brightness), glow: panel.slot == highlighted ? 1 : 0)
+                                 brightness: Float(panel.brightness), glow: panel.slot == highlighted ? 1 : 0, enhance: Float(enhance))
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentTexture(picture.full, index: 0)
