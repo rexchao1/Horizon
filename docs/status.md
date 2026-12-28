@@ -21,7 +21,7 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
 | 12a | The glasses' settings: read, set, borrow, put back after stop, lost connection and `kill -9`; without a session too | Tested against a simulated 1S. On the 1S only reading, and writing the switch-off time. **Screen size and distance never seen on a 1S** | `scripts/test.sh`; `horizon-probe settings` |
-| 12b | Sound outputs, listing | **Verified**: the 1S appears as USB sound with a volume | `horizon-probe sound` |
+| 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |
 | 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
