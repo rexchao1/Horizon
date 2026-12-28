@@ -129,10 +129,11 @@ struct DuskSlider: View {
             ZStack(alignment: .leading) {
                 if let tones { Capsule().fill(LinearGradient(colors: tones, startPoint: .leading, endPoint: .trailing)).opacity(isEnabled ? 0.85 : 0.3) } else {
                     Capsule().fill(Dusk.pane.opacity(isOver && isEnabled ? 0.44 : 0.34))
-                    Capsule().fill(Dusk.soft.opacity(isEnabled ? 0.62 : 0.2)).frame(width: x + height)
+                    if isEnabled { Capsule().fill(Dusk.soft.opacity(0.62)).frame(width: x + height) }
                 }
                 if let mark { Capsule().fill(Dusk.text.opacity(0.7)).frame(width: 2, height: 8).offset(x: fraction(mark) * room + height / 2 - 1) }
-                Circle().fill(isEnabled ? Color.white : Dusk.soft).padding(2).shadow(color: .black.opacity(0.35), radius: 2, y: 1).frame(width: height).offset(x: x)
+                // Dimmed means not known, so it points at nothing.
+                if isEnabled { Circle().fill(Color.white).padding(2).shadow(color: .black.opacity(0.35), radius: 2, y: 1).frame(width: height).offset(x: x) }
             }
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance: 0).onChanged { d in

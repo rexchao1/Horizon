@@ -55,7 +55,7 @@ final class DisplaySpike {
             var change = Displays.Change(), expected = Displays.places(monitors.ids.values)
             for (slot, id) in monitors.ids {
                 change.origins[id] = plan.origins[slot]
-                if let m = try monitors.modeChange(Placement(slot: slot, yaw: 0, pitch: 0), sharp: hiDPI) {
+                if let m = monitors.modeChange(Placement(slot: slot, yaw: 0, pitch: 0), sharp: hiDPI) {
                     change.modes[id] = m
                     modesChanged = true
                     expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: m.width, height: m.height), pixelsWide: m.pixelWidth)

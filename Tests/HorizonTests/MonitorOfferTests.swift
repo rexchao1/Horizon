@@ -13,6 +13,8 @@ final class MonitorOfferTests: XCTestCase {
         XCTAssertNotNil(refusal([(3840, 1080), (1920, 1200)], hiDPI: false))
         XCTAssertNotNil(refusal([(3840, 1080)], hiDPI: false))
         XCTAssertNotNil(refusal([(1920, 1200), (3840, 1080)], hiDPI: true))
+        XCTAssertNotNil(refusal([(1920, 1200), (16, 10)], hiDPI: true))
+        XCTAssertNotNil(refusal([(1920, 1200), (19200, 12000)], hiDPI: true))
         XCTAssertNotNil(refusal([], hiDPI: true))
     }
 

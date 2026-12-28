@@ -133,7 +133,7 @@ private struct ControlSettings: View {
             Section {
                 ForEach(shortcuts, id: \.0) { LabeledContent($0.1, value: "⌃⌥ \($0.0)") }
             } header: { Text("While Horizon is on") } footer: {
-                Footnote(model.refusedShortcuts > 0 ? "\(model.refusedShortcuts) of these are used by another app and will not work here." : "You never need these. Everything is in the window and the menu bar too.")
+                Footnote(model.refusedShortcuts > 0 ? "\(model.refusedShortcuts) of these are used by another app and will not work here." : "You never need these for everyday use.")
             }
             Section {
                 LabeledContent("Send the front window to a monitor", value: "⌃⌥⇧ 1 to 4")

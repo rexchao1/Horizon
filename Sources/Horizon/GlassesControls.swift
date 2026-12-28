@@ -28,12 +28,12 @@ struct GlassesControls: View {
                     DuskSlider(name: "Brightness", value: Double(v), range: 0...9, step: 1, isStepped: true, spoken: "\(v + 1) of 10") { model.panel.set(.brightness, to: Int($0)) }
                 }
             }
-            if !isShort {
-                if has(.tint, look) {
-                    titled("Lens tint", "") {
-                        DuskChoice(name: "Lens tint", options: [.init(id: 0, name: "Clear"), .init(id: 1, name: "Shade"), .init(id: 2, name: "Theater")], value: look.settings[.tint]) { model.panel.set(.tint, to: $0) }
-                    }
+            if has(.tint, look) {
+                titled("Lens tint", "") {
+                    DuskChoice(name: "Lens tint", options: [.init(id: 0, name: "Clear"), .init(id: 1, name: "Shade"), .init(id: 2, name: "Theater")], value: look.settings[.tint]) { model.panel.set(.tint, to: $0) }
                 }
+            }
+            if !isShort {
                 if has(.colourTemperature, look) {
                     let v = look.settings[.colourTemperature] ?? 4, words = v == 4 ? "Standard" : v < 4 ? "Warmer" : "Cooler"
                     titled("Colour", isOff ? "" : words) {
@@ -46,7 +46,7 @@ struct GlassesControls: View {
         }
         .disabled(isOff)
         if isOff, !isShort {
-            Text(look.glasses == nil ? "Plug in the glasses to change these." : look.isActive ? "The glasses have not answered yet." : "Press Start to change these.")
+            Text(look.glasses == nil ? "Plug in the glasses to change these." : "The glasses do not answer. Turn on Ethernet in their own menu.")
                 .font(.detail).foregroundStyle(Dusk.soft).fixedSize(horizontal: false, vertical: true).padding(.top, -8)
         }
     }

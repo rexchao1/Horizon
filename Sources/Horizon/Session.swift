@@ -388,7 +388,7 @@ final class Session {
         for p in placements {
             guard let id = monitors.ids[p.slot] else { continue }
             change.origins[id] = plan.origins[p.slot]
-            if let mode = try monitors.modeChange(p, sharp: sharp) {
+            if let mode = monitors.modeChange(p, sharp: sharp) {
                 modes[id] = mode
                 // Its last picture stays until there is one of the new size. A new monitor has none yet, and waits anyway.
                 if !scene.waiting.contains(p.slot) { desk.hold(p.slot) }

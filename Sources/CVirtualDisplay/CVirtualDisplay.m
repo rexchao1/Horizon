@@ -57,9 +57,16 @@ static NSError *HZError(NSString *message) {
 + (NSString *)refusalForSizes:(NSArray<NSValue *> *)sizes hiDPI:(BOOL)hiDPI {
     if (sizes.count == 0) return @"No size.";
     NSSize first = sizes[0].sizeValue;
+    // Only these beside it, and only of one shape: whether a mode is dropped depends on the others.
+    static const struct { int width, height; } known[] = {
+        {1440, 900}, {1680, 1050}, {1920, 1200}, {2560, 1600}, {2880, 900}, {3360, 1050}, {3840, 1200}, {5120, 1600}, {1920, 1080},
+    };
     for (NSValue *value in sizes) {
         NSSize s = value.sizeValue;
-        if (s.width < 1 || s.height < 1 || fabs(s.width * first.height - s.height * first.width) > 0.5) return @"Sizes of different shapes crash macOS.";
+        BOOL isKnown = NO;
+        for (size_t i = 0; i < sizeof known / sizeof *known; i++) isKnown |= known[i].width == s.width && known[i].height == s.height;
+        if (!isKnown) return [NSString stringWithFormat:@"%.0f x %.0f is not a size Horizon uses.", s.width, s.height];
+        if (s.width * first.height != s.height * first.width) return @"Sizes of different shapes crash macOS.";
     }
     // Seen working as a monitor's size on a real Mac. Add one only after a live run in which macOS switched to it
     // from a first size that is already here.
@@ -83,6 +90,8 @@ static NSError *HZError(NSString *message) {
     self = [super init];
     if (!self) return nil;
     NSString *refusal = [HZVirtualDisplay refusalForSizes:sizes hiDPI:hiDPI];
+    for (NSNumber *rate in refreshRates) if (rate.intValue != 60 && rate.intValue != 90 && rate.intValue != 120) refusal = @"Unknown refresh rate.";
+    if (refreshRates.count == 0) refusal = @"No refresh rate.";
     if (refusal) {
         if (error) *error = HZError([@"Horizon did not ask macOS for this monitor: " stringByAppendingString:refusal]);
         return nil;

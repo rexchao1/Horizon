@@ -132,7 +132,11 @@ private final class RefreshClock: NSObject, @unchecked Sendable {
         thread.start()
     }
 
-    func stop() { lock.withLock { let l = link; link = nil; l?.invalidate() } }
+    /// Outside the lock, which `tick` takes.
+    func stop() {
+        let l = lock.withLock { () -> CADisplayLink? in defer { link = nil }; return link }
+        l?.invalidate()
+    }
 
     @objc private func tick(_ l: CADisplayLink) { lock.withLock { last = (l.timestamp, l.targetTimestamp - l.timestamp) } }
 }

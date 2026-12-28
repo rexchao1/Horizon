@@ -317,7 +317,7 @@ private struct PreviewStage: View {
             .background(.black)
             .clipShape(.rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Dusk.line))
-            Text("This is all the glasses show at once. Drag to turn your head.").font(.detail).foregroundStyle(Dusk.soft)
+            Text(session.isGlassesSession && session.isActive && still == nil ? "Preview works while the glasses are not in use." : "This is all the glasses show at once. Drag to turn your head.").font(.detail).foregroundStyle(Dusk.soft)
         }
         .padding(.top, 38)
     }

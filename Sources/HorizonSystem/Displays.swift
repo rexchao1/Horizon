@@ -326,13 +326,12 @@ public final class VirtualMonitors {
     }
 
     /// The mode change a monitor needs, or nil when it already has it.
-    public func modeChange(_ p: Placement, sharp: Bool) throws -> CGDisplayMode? {
+    public func modeChange(_ p: Placement, sharp: Bool) -> CGDisplayMode? {
         guard let id = ids[p.slot] else { return nil }
         let (modes, offers) = Displays.offers(id)
-        // A Mac that refuses the 2x size still gets the monitor, only less sharp.
-        guard let i = ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: sharp) ?? ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: false) else {
-            throw SystemError("Monitor \(p.slot + 1) does not offer \(p.pointsWide) × \(p.pointsHigh).")
-        }
+        // A Mac that refuses the 2x size still gets the monitor, only less sharp. Without the wanted size at all it stays as it
+        // opened: text of another size is better than no monitor.
+        guard let i = ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: sharp) ?? ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: false) else { return nil }
         let now = CGDisplayCopyDisplayMode(id)
         return now?.width == modes[i].width && now?.pixelWidth == modes[i].pixelWidth ? nil : modes[i]
     }
