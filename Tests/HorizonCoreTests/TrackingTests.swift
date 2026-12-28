@@ -83,6 +83,25 @@ final class HeadTrackerTests: XCTestCase {
         XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, 20, accuracy: 0.2)
     }
 
+    /// Through the tracker, so a wrong axis or sign in the forecast shows.
+    func testForecastPreparesTheMonitorAheadAndOnlyThat() {
+        let scene = SpatialScene(layout: MonitorLayout.presets[1], optics: .xreal1S)
+        for (yaw, pitch, ahead) in [(1.0, 0.0, 2), (-1, 0, 1), (0, 1, 3)] {
+            var t = HeadTracker(), forecast = HeadForecast(), time = 1.0
+            simulate(&t, from: 1, seconds: 2, pose: still())
+            time = 3
+            _ = forecast.poses(head: t.orientation(), velocity: t.angularVelocity, at: time)
+            XCTAssertEqual(scene.visibility(head: t.orientation(), forecast: forecast.poses(head: t.orientation(), velocity: t.angularVelocity, at: time + 0.008), at: time),
+                           [0: .visible, 1: .near, 2: .near, 3: .near])
+            // A turn of 100°/s, caught after 1°, before the neighbour 2.3° away is in view.
+            simulate(&t, from: time, seconds: 0.01) { Angles.orientation(yawDegrees: yaw * 100 * $0, pitchDegrees: pitch * 100 * $0) }
+            let head = t.orientation()
+            XCTAssertNotEqual(SpatialScene.visibility(of: scene.panels(at: 0).first { $0.slot == ahead }!, head: head, optics: .xreal1S), .visible)
+            let wanted = scene.visibility(head: head, forecast: forecast.poses(head: head, velocity: t.angularVelocity, at: time + 0.016), at: time)
+            XCTAssertEqual(wanted.filter { $0.value == .visible }.keys.sorted(), [0, ahead])
+        }
+    }
+
     func testLearnsBiasWhenStillAndStopsDrifting() {
         var t = HeadTracker()
         let bias = SIMD3(0.007, 0.003, -0.0024)  // measured in the recorded stream

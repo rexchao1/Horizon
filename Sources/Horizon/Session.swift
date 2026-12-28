@@ -30,6 +30,7 @@ final class Session {
     @ObservationIgnored private var policy = CapturePolicy()
     @ObservationIgnored private(set) var window: GlassesWindow?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var nextChecks: CFTimeInterval = 0
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var changedDisplays = false
     @ObservationIgnored private var remembered: [Windows.Remembered] = []
@@ -472,8 +473,11 @@ final class Session {
     // MARK: While running
 
     private func startTimer() {
-        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        timer?.tolerance = 0.01
+        // Often, because a fast glance reaches the next monitor in 60 ms; and also while a menu is open or something is dragged.
+        let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        t.tolerance = 0.001
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     /// Decides from the motion itself, so it does not matter whether it is late, stops or comes back.
@@ -515,6 +519,10 @@ final class Session {
 
     private func tick() {
         let now = CACurrentMediaTime()
+        if phase == .running { for (slot, rate) in policy.update(scene.visibility(), at: now) { captures[slot]?.setRate(rate) } }
+        // The rest is slower business.
+        guard now >= nextChecks else { return }
+        nextChecks = now + 0.05
         if case .waitingForGlasses = phase { run(model.handle(.tick(now))) }
         guard phase == .running else { return }
         followMotion()
@@ -527,7 +535,6 @@ final class Session {
             lastPointerSlot = slot
             if scene.trackingMode == .steady, slot != scene.currentSteadySlot { scene.focus(slot) }
         }
-        for (slot, rate) in policy.update(scene.visibility(), at: now) { captures[slot]?.setRate(rate) }
     }
 
     func slotUnderPointer() -> Int? {

@@ -1,12 +1,12 @@
 import Foundation
 
 /// Decides how often each monitor needs new pixels. Raising is immediate; lowering waits,
-/// so a glance back and forth does not reconfigure capture each time.
+/// so looking back after a glance finds the monitor still at full rate.
 public struct CapturePolicy: Sendable {
     public var visibleRate = 60
     public var nearRate = 10
     public var hiddenRate = 1
-    public var lowerAfter: TimeInterval = 1.0
+    public var lowerAfter: TimeInterval = 3.0
     private var current: [Int: Visibility] = [:]
     private var lowerSince: [Int: TimeInterval] = [:]
 

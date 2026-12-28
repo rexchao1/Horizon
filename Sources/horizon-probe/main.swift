@@ -26,6 +26,7 @@ case "render": try renderStills()
 case "replay": try replay()
 case "imu": imu()
 case "control": control()
+case "freshness": try Freshness.main()
 case "displays":
     guard flag("changes-my-displays") else {
         print("This adds real monitors to this Mac for a few seconds. Add --changes-my-displays to confirm.")
@@ -47,6 +48,8 @@ default:
     horizon-probe bench                        Offscreen GPU cost of four monitors. Changes nothing.
     horizon-probe render --out DIR             Stills of what the glasses would show. Changes nothing.
     horizon-probe replay --file STREAM         Runs a recorded motion stream through the tracker.
+    horizon-probe freshness [--feed]           How old a monitor's picture is when it enters the view, simulated. With --feed also
+                                               times the picture path on this Mac's GPU. Changes nothing.
     horizon-probe imu --seconds N              Reads live motion from connected glasses. Sends nothing.
     horizon-probe control --seconds N [--take-buttons]
                                                Reads the glasses' settings and button presses. Only with
