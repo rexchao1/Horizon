@@ -103,6 +103,18 @@ final class SceneState: @unchecked Sendable {
         }
     }
 
+    /// Which way to turn when no monitor is in view, else nil.
+    func wayToNearest(at now: CFTimeInterval) -> String? {
+        let h = head(at: now)
+        return lock.withLock {
+            let panels = scene.panels(at: now)
+            guard !panels.contains(where: { SpatialScene.visibility(of: $0, head: h, optics: scene.optics) == .visible }) else { return nil }
+            let directions = panels.map { h.inverse.act($0.orientation.act(SIMD3(0, 0, -1))) }
+            guard let d = directions.min(by: { $0.z < $1.z }) else { return nil }
+            return abs(d.x) > abs(d.y) ? (d.x > 0 ? "right" : "left") : (d.y > 0 ? "up" : "down")
+        }
+    }
+
     func visibility() -> [Int: Visibility] {
         let now = CACurrentMediaTime(), h = head(at: now)
         return lock.withLock {

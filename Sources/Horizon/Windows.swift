@@ -60,6 +60,23 @@ enum Windows {
         }
     }
 
+    /// Apps with an ordinary window centred on this display. Needs no permission.
+    static func apps(on display: CGDirectDisplayID) -> [String] {
+        let area = CGDisplayBounds(display)
+        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let names = all.compactMap { w -> String? in
+            guard w[kCGWindowLayer as String] as? Int == 0, w[kCGWindowOwnerPID as String] as? pid_t != getpid(), w[kCGWindowAlpha as String] as? Double ?? 0 > 0,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width > 80, r.height > 80,
+                  area.contains(CGPoint(x: r.midX, y: r.midY)) else { return nil }
+            return w[kCGWindowOwnerName as String] as? String
+        }
+        return Array(Set(names)).sorted()
+    }
+
+    static func moveAll(from: CGDirectDisplayID, to: CGDirectDisplayID) {
+        queue.async { for w in find(on: [0: from]) { setFrame(w.window, place(w.fraction, in: CGDisplayBounds(to))) } }
+    }
+
     static func fraction(_ f: CGRect, of a: CGRect) -> CGRect {
         CGRect(x: (f.minX - a.minX) / a.width, y: (f.minY - a.minY) / a.height, width: f.width / a.width, height: f.height / a.height)
     }

@@ -98,6 +98,7 @@ struct MainView: View {
             if case .failed(let why) = s.phase { Text("Horizon could not start. \(why) Everything has been put back.") }
             if let advice = s.advice { Text(advice) }
             if let motion = s.motionAdvice { Text(motion) }
+            if s.isActive, let windows = s.windowAdvice { Text(windows) }
             if let conflict = model.glassesState.trackingConflict, s.scene.trackingMode == .around { Text(conflict) }
             if let p = model.saveProblem { Text(p) }
             if let p = model.companion.problem { Text(p) }

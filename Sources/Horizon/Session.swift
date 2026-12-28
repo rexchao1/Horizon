@@ -13,6 +13,8 @@ final class Session {
     /// Things the user should know that do not stop the session.
     private(set) var advice: String?
     private(set) var motionAdvice: String?
+    private(set) var windowAdvice: String?
+    @ObservationIgnored private var lostSince: CFTimeInterval?
     private(set) var glasses: DisplayFacts?
     private(set) var monitorIDs: [Int: CGDirectDisplayID] = [:]
     private(set) var isGlassesSession = false
@@ -77,6 +79,8 @@ final class Session {
         advice = nil
         needsScreenRecording = false
         motionAdvice = nil
+        windowAdvice = nil
+        lostSince = nil
         attempts = [:]
         nextAttempt = [:]
         lastPointerSlot = nil
@@ -267,10 +271,39 @@ final class Session {
         let scene = scene
         let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond))) { scene.frame(at: $0) }
         surface.fixedDrawableSize = CGSize(width: 1920, height: 1200)
+        clearGlasses(g.id, screen)
         let w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
         w.orderFrontRegardless()
         window = w
         note(for: g)
+    }
+
+    /// Horizon's picture covers the glasses' whole display, so no window may be left under it.
+    private func clearGlasses(_ id: CGDirectDisplayID, _ screen: NSScreen) {
+        guard let mac = NSScreen.screens.first(where: { s in Displays.facts().contains { $0.isBuiltIn && Displays.screen(for: $0.id) == s } })
+                ?? NSScreen.screens.first(where: { $0 != screen }) else { return }
+        for w in NSApp.windows where w.isVisible && w.level == .normal && w.screen == screen {
+            let room = mac.visibleFrame, size = CGSize(width: min(w.frame.width, 1040, room.width), height: min(w.frame.height, 720, room.height))
+            w.setFrame(NSRect(x: room.midX - size.width / 2, y: room.midY - size.height / 2, width: size.width, height: size.height), display: true)
+        }
+        let macID = (mac.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+        if Windows.isAllowed { Windows.moveAll(from: id, to: macID) } else {
+            let apps = Windows.apps(on: id)
+            if !apps.isEmpty { windowAdvice = "\(apps.joined(separator: ", ")) has a window behind the picture in the glasses. Stop, drag it onto the Mac, and start again." }
+        }
+    }
+
+    /// Black everywhere looks like a failure, so say where the monitors are.
+    private func pointTheWay(at now: CFTimeInterval) {
+        guard isGlassesSession, window != nil, scene.trackingMode == .around, scene.usesGlassesMotion else { return }
+        guard let way = scene.wayToNearest(at: now) else { lostSince = nil; return }
+        let since = lostSince ?? now
+        if lostSince == nil { lostSince = now }
+        // Once each time, and not for a glance down at the keyboard.
+        guard since > 0, now - since > 2 else { return }
+        lostSince = -1
+        compositor.setNote(NoteCard.make(title: "Look \(way)", detail: "Your monitors are there. ⌃⌥⇧R brings them to where you look.", isUrgent: false))
+        scene.showNote(for: 4)
     }
 
     private func note(for g: DisplayFacts) {
@@ -370,6 +403,7 @@ final class Session {
         if case .waitingForGlasses = phase { run(model.handle(.tick(now))) }
         guard phase == .running else { return }
         followMotion()
+        pointTheWay(at: now)
         revive(at: now)
         matchResolutions()
         if isGlassesSession, glasses != nil, window == nil, now >= nextResume { resume() }
