@@ -63,6 +63,7 @@ final class GlassesControlTests: XCTestCase {
     }
 
     func testDeadConnectionIsReplaced() {
+        control.timing.answer = 0.1
         control.start()
         wait("answers") { control.state.follow == true }
         glasses.silence()
@@ -83,6 +84,7 @@ final class GlassesControlTests: XCTestCase {
     }
 
     func testRefusedAndUnansweredBecomeNil() {
+        control.timing.answer = 0.1
         glasses.on(10404, .refuse)
         glasses.on(10277, .silent)
         control.start()
@@ -95,6 +97,7 @@ final class GlassesControlTests: XCTestCase {
     }
 
     func testSilentGlassesKeepTheirButtons() {
+        control.timing.answer = 0.1
         glasses.silence()
         control.start()
         control.takeOverButtons()
