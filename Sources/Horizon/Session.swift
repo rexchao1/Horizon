@@ -59,7 +59,7 @@ final class Session {
     @ObservationIgnored private var arrangedAround: Set<CGDirectDisplayID> = []
     @ObservationIgnored private var lastPointerSlot: Int?
     @ObservationIgnored private var displayCheck: Task<Void, Never>?
-    @ObservationIgnored private let tuning = StartTuning.current
+    @ObservationIgnored var tuning = StartTuning.current
     @ObservationIgnored private var keeper = ArrangementKeeper(.current)
     /// Puts late overrides by macOS right during the first seconds.
     @ObservationIgnored private var keeping: Task<Void, Never>?
@@ -223,12 +223,13 @@ final class Session {
             // macOS makes them one after another, a quarter second each. So the one the wearer sees first comes first, and
             // the others fade in when they are ready: `matchMonitors` sees that they are missing.
             for p in scene.layout.placements { desk.hold(p.slot, isNew: true) }
-            let making = Task { try await monitors.create(first.map { [.init($0, sharp: sharp)] } ?? [], tuning: tuning) }
-            // Black from the first moment: the desktop there would only be seen being moved about. While macOS makes the monitor.
-            await Task.yield()
-            if isGlassesSession { try? openWindow() }
-            startTimes.mark("black", at: CACurrentMediaTime())
-            try await making.value
+            // Black from the first moment: the desktop there would only be seen being moved about.
+            if isGlassesSession {
+                try? openWindow(fadesOver: tuning.fade / 1000)
+                startTimes.mark("window", at: CACurrentMediaTime())
+                try await Task.sleep(for: .milliseconds(tuning.fade))
+            }
+            try await monitors.create(first.map { [.init($0, sharp: sharp)] } ?? [], tuning: tuning)
             try Task.checkCancellation()
             startTimes.mark("created", at: CACurrentMediaTime())
             monitorIDs = monitors.ids
@@ -481,7 +482,7 @@ final class Session {
     }
 
     /// Black until `.closed` is taken from the scene. In place of the one before, if there is one, so that the desktop never shows.
-    private func openWindow() throws {
+    private func openWindow(fadesOver seconds: Double = 0.2) throws {
         // Their mode may just have been changed.
         let had = glasses
         refreshGlasses()
@@ -499,7 +500,7 @@ final class Session {
         let old = window, w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
         if old == nil { w.alphaValue = 0 }
         w.orderFrontRegardless()
-        if old == nil { w.fade(to: 1, over: 0.2) }
+        if old == nil { w.fade(to: 1, over: seconds) }
         window = w
         old?.surface.stop()
         old?.orderOut(nil)
@@ -615,11 +616,12 @@ final class Session {
         }
     }
 
-    /// Adds and removes monitors while everything else goes on.
+    /// Adds and removes monitors while everything else goes on. Every picture stops for a moment while macOS does it, so not in
+    /// the middle of a movement.
     private func matchMonitors() {
         let wanted = Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, $0.shape) })
         let there = Dictionary(uniqueKeysWithValues: monitors.ids.keys.map { ($0, monitors.shape(slot: $0) ?? .normal) })
-        guard resizing == nil, resuming == nil, wanted != there, wanted != refusedMonitors else { return }
+        guard resizing == nil, resuming == nil, wanted != there, wanted != refusedMonitors, !scene.isAnimating else { return }
         resizing = Task {
             changesMonitors = true
             defer { changesMonitors = false; resizing = nil; monitorIDs = monitors.ids }
@@ -668,7 +670,7 @@ final class Session {
     /// Puts right a resolution chosen while the session could not act on it.
     private func matchResolutions() {
         let wanted = resolutions
-        guard resizing == nil, resuming == nil, wanted != arranged else { return }
+        guard resizing == nil, resuming == nil, wanted != arranged, !scene.isAnimating else { return }
         arranged = wanted // Also when it fails: once refused, asking again would only make the screens blink.
         resizing = Task {
             defer { resizing = nil }

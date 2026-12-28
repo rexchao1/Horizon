@@ -23,6 +23,7 @@ struct Evaluation {
         var layout = MonitorLayout(name: "Eval", placements: [Placement(slot: 0, yaw: 0, pitch: 0)])
         while layout.placements.count < count, let next = layout.next { layout.placements.append(next) }
         model.selectLayout(MonitorLayout.one.id)
+        if let n = options["start"].flatMap(Int.init) { return await starts(n, before) }
         if let l = options["look"] { return await look(before, l) }
         session.start(layout: layout, mode: .around)
         guard await until(20, { session.phase == .running }), await until(15, { session.scene.drawsWithHead }) else {
@@ -50,6 +51,26 @@ struct Evaluation {
             worst = max(worst, p.stillShake); n += 1
         }
         await session.stopAndWait()
+        _ = await until(5) { Displays.snapshot() == before }
+        print(Displays.snapshot() == before ? "PASS displays exactly as before" : "FAIL displays differ:\n\(before)\n\(Displays.snapshot())")
+        exit(0)
+    }
+
+    /// Starts and stops with four monitors, for each setting of `HORIZON_TRY="listedQuiet=0;fade=0"` and for none.
+    private func starts(_ n: Int, _ before: Displays.Snapshot) async {
+        model.selectLayout(MonitorLayout.threeAndTop.id)
+        let settings = [""] + (ProcessInfo.processInfo.environment["HORIZON_TRY"]?.split(separator: ";").map(String.init) ?? [])
+        for _ in 0..<n {
+            for s in settings {
+                guard let t = s.isEmpty ? .current : StartTuning(s) else { print("FAIL not a setting: \(s)"); exit(2) }
+                session.tuning = t
+                model.start()
+                let ok = await until(12) { session.isSettled && session.monitorIDs.count == 4 }
+                print("\(ok ? "PASS" : "FAIL") start \(s): \(session.startTimes)")
+                await session.stopAndWait()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         _ = await until(5) { Displays.snapshot() == before }
         print(Displays.snapshot() == before ? "PASS displays exactly as before" : "FAIL displays differ:\n\(before)\n\(Displays.snapshot())")
         exit(0)

@@ -70,6 +70,7 @@ final class SceneState: @unchecked Sendable {
     var waiting: Set<Int> { lock.withLock { scene.waiting } }
     func freePictureKey(_ slot: Int) -> Int { lock.withLock { scene.freePictureKey(slot) } }
     func forgetPicture(of slot: Int) { lock.withLock { scene.forgetPicture(of: slot, at: CACurrentMediaTime()) } }
+    var isAnimating: Bool { lock.withLock { let now = CACurrentMediaTime(); return veil.isMoving(at: now) || staging.isMoving(at: now) || scene.isAnimating(at: now) } }
     /// Pictures nobody looks at any more.
     func finishedPictures() -> [Int] { lock.withLock { staging.isMoving(at: CACurrentMediaTime()) ? [] : scene.finished(at: CACurrentMediaTime()) } }
 

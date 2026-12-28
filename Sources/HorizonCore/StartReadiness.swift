@@ -16,6 +16,8 @@ public struct StartTuning: Equatable, Sendable, CustomStringConvertible {
     public var creation = Order.parallel
     public var removal = Order.parallel
     public var streams = Order.parallel
+    /// The glasses fade to black for this long before anything else, because macOS stops the fade while it makes a monitor.
+    public var fade = 130.0
     /// 1: ask what can be recorded while still arranging. 0: only afterwards.
     public var earlyContent = 1.0
     public var poll = 10.0
@@ -41,7 +43,7 @@ public struct StartTuning: Equatable, Sendable, CustomStringConvertible {
 
     private static let orders: [(String, WritableKeyPath<Self, Order>)] = [("creation", \.creation), ("removal", \.removal), ("streams", \.streams)]
     private static let numbers: [(String, WritableKeyPath<Self, Double>)] = [
-        ("earlyContent", \.earlyContent), ("poll", \.poll), ("listedQuiet", \.listedQuiet), ("apartQuiet", \.apartQuiet), ("apartLimit", \.apartLimit),
+        ("fade", \.fade), ("earlyContent", \.earlyContent), ("poll", \.poll), ("listedQuiet", \.listedQuiet), ("apartQuiet", \.apartQuiet), ("apartLimit", \.apartLimit),
         ("arrangedQuiet", \.arrangedQuiet), ("overriddenAfter", \.overriddenAfter), ("arrangedLimit", \.arrangedLimit),
         ("retries", \.retries), ("watch", \.watch), ("pictureLimit", \.pictureLimit),
     ]
