@@ -18,6 +18,9 @@ final class Session {
     @ObservationIgnored private var placingSince: CFTimeInterval?
     @ObservationIgnored private var restingSince: CFTimeInterval?
     @ObservationIgnored private var nextReport = 0.0
+    /// A set of monitors macOS would not make.
+    @ObservationIgnored private var refusedMonitors: Set<Int>?
+    @ObservationIgnored private var changesMonitors = false
     private(set) var glasses: DisplayFacts?
     private(set) var monitorIDs: [Int: CGDirectDisplayID] = [:]
     private(set) var isGlassesSession = false
@@ -95,6 +98,7 @@ final class Session {
         motionAdvice = nil
         windowAdvice = nil
         lostSince = nil
+        refusedMonitors = nil
         attempts = [:]
         nextAttempt = [:]
         lastPointerSlot = nil
@@ -220,6 +224,7 @@ final class Session {
             closeWindow()
         case .tracking:
             link.stop()
+            pose.saveRecording()
             scene.usesGlassesMotion = false
             motionAdvice = nil
         case .capture:
@@ -317,7 +322,7 @@ final class Session {
 
     private func arrangeAgain() async {
         // Those arrange by themselves.
-        guard resuming == nil, resizing == nil else { return }
+        guard resuming == nil, resizing == nil || changesMonitors else { return }
         startTimes.mark("macOS overrode it, arranging again", at: CACurrentMediaTime())
         try? await arrange()
         matchPixels()
@@ -477,6 +482,37 @@ final class Session {
         }
     }
 
+    /// Adds and removes monitors while everything else goes on.
+    private func matchMonitors() {
+        let wanted = Set(scene.layout.placements.map(\.slot))
+        guard resizing == nil, resuming == nil, wanted != Set(monitors.ids.keys), wanted != refusedMonitors else { return }
+        resizing = Task {
+            changesMonitors = true
+            defer { changesMonitors = false; resizing = nil; monitorIDs = monitors.ids }
+            do {
+                let old = Set(monitors.ids.keys).subtracting(wanted)
+                for slot in old {
+                    if let c = captures.removeValue(forKey: slot) { await c.stop() }
+                    compositor.removePicture(slot: slot)
+                }
+                // Their windows go to the other displays by themselves: macOS sees to that.
+                if !old.isEmpty { await monitors.remove(old, tuning: tuning) }
+                try await monitors.create(scene.layout.placements.map { .init(slot: $0.slot, resolution: $0.resolution, sharp: sharp) }, tuning: tuning)
+                try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)
+                earlyContent = nil
+                try await arrange()
+                try await settle()
+                try await startCaptures()
+                matchPixels()
+                refusedMonitors = nil
+            } catch is CancellationError {} catch {
+                // Not again and again: the screens would blink each time.
+                refusedMonitors = wanted
+                advice = "The monitors could not be changed. \(error.localizedDescription) Stop and start to try again."
+            }
+        }
+    }
+
     /// Puts right a resolution chosen while the session could not act on it.
     private func matchResolutions() {
         let wanted = resolutions
@@ -523,6 +559,8 @@ final class Session {
 
     /// Starts again any picture macOS has ended, for as long as the session runs.
     private func revive(at now: CFTimeInterval) {
+        // `matchMonitors` starts its own.
+        guard resizing == nil else { return }
         for (slot, id) in monitors.ids where captures[slot]?.hasEnded ?? true {
             guard revivals[slot] == nil, now >= nextAttempt[slot, default: 0] else { continue }
             captures[slot] = nil
@@ -552,6 +590,7 @@ final class Session {
         pointTheWay(at: now)
         report(at: now)
         revive(at: now)
+        matchMonitors()
         matchResolutions()
         if isGlassesSession, glasses != nil, window == nil, now >= nextResume { resume() }
         // Only when the pointer arrives on another monitor, or it would undo the shortcuts.
@@ -627,7 +666,7 @@ final class Session {
         let f = s.statistics, m = link.statistics
         func ms(_ v: Double) -> String { String(format: "%.1f", v) }
         FileHandle.standardError.write(Data("""
-        picture: every \(ms(f.interval.percentile(0.5))) ms, p99 \(ms(f.interval.percentile(0.99))), \(f.late) late of \(f.drawn); head to frame \(ms(f.poseToGlass.percentile(0.5))) ms, p99 \(ms(f.poseToGlass.percentile(0.99))); \
+        picture: every \(ms(f.interval.percentile(0.5))) ms, p99 \(ms(f.interval.percentile(0.99))), \(f.late) late, \(f.missed) missed of \(f.drawn); read \(ms(f.margin)) ms before the deadline; head to frame \(ms(f.poseToGlass.percentile(0.5))) ms, p99 \(ms(f.poseToGlass.percentile(0.99))); \
         GPU \(ms(f.gpu.percentile(0.5))) ms, p99 \(ms(f.gpu.percentile(0.99))) | motion: \(m.imu) samples, \(m.rejected) rejected, newest \(ms(pose.age * 1000)) ms old | lead \(ms(pose.displayLead * 1000)) ms\n
         """.utf8))
     }
@@ -651,6 +690,13 @@ final class Session {
         CGWarpMouseCursorPosition(CGPoint(x: b.midX, y: b.midY))
         // Without this macOS ignores the mouse for a quarter second after a warp.
         CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    /// Brings an app's windows onto a monitor. Asks for Accessibility the first time.
+    func bring(_ app: Windows.App, to slot: Int) {
+        guard Windows.isAllowed else { return Windows.request() }
+        guard phase == .running, let id = monitors.ids[slot] else { return }
+        Windows.move(app, to: id)
     }
 
     func moveFrontWindow(to slot: Int?) {

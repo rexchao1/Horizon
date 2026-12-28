@@ -15,6 +15,9 @@ public final class PoseStore: @unchecked Sendable {
     private var arrival: CFTimeInterval = 0
     private var motion: (@Sendable (Double, SIMD3<Double>) -> Void)?
     private var lastMotion = 0.0
+    /// The raw motion, only for tuning the prediction and only when asked for with HORIZON_RECORD_MOTION=file:
+    /// eight little-endian doubles a sample (time, gyro, accelerometer, temperature), ten minutes at most.
+    private var recording: [Double]? = ProcessInfo.processInfo.environment["HORIZON_RECORD_MOTION"] == nil ? nil : []
 
     public init() {}
 
@@ -34,6 +37,9 @@ public final class PoseStore: @unchecked Sendable {
                 }
             }
             arrival = time
+            if let n = recording?.count, n < 8 * 600_000 {
+                for s in samples { recording! += [s.time, s.gyro.x, s.gyro.y, s.gyro.z, s.accel.x, s.accel.y, s.accel.z, s.temperature] }
+            }
             return (motion, due)
         }
         if let handler { for (t, v) in due { handler(t, v) } }
@@ -54,6 +60,11 @@ public final class PoseStore: @unchecked Sendable {
             clock.reset()
             arrival = 0
         }
+    }
+    public func saveRecording() {
+        guard let path = ProcessInfo.processInfo.environment["HORIZON_RECORD_MOTION"],
+              let r = lock.withLock({ () -> [Double]? in defer { recording = [] }; return recording }), !r.isEmpty else { return }
+        try? r.withUnsafeBytes { Data($0) }.write(to: URL(fileURLWithPath: path + "-\(Int(Date().timeIntervalSince1970)).f64"))
     }
     public var isReady: Bool { lock.withLock { tracker.isReady } }
     public var age: CFTimeInterval { lock.withLock { arrival == 0 ? .infinity : CACurrentMediaTime() - arrival } }

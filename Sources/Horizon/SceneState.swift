@@ -41,6 +41,8 @@ final class SceneState: @unchecked Sendable {
         set {
             lock.withLock {
                 scene.layout = newValue
+                // The others are dimmed for as long as one is focused.
+                if let f = scene.focusedSlot, !newValue.placements.contains(where: { $0.slot == f }) { scene.clearFocus(at: CACurrentMediaTime()) }
                 if !newValue.placements.contains(where: { $0.slot == steadySlot }) { steadySlot = newValue.placements.first?.slot ?? 0 }
                 pair = scene.pair(with: steadySlot, shown: pair)
             }

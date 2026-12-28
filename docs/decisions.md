@@ -27,6 +27,11 @@ What keeps monitors still, each found missing on the glasses once:
   also holds the serial number, so it is never printed or stored.
 - **Prediction to the light, not to the frame** (`HeadPredictor`, from Pocket XR), with sample times from the glasses' own clock. The last part, the
   look-ahead after macOS calls a frame shown, cannot be measured without a camera. 12 ms is an estimate; ⌃⌥− and ⌃⌥= change it live.
+- **The head read as late as possible.** macOS asks for a frame one refresh before its deadline; `SurfaceView` waits until 3 ms before it. A worn head
+  trembles at about 5 to 12 Hz, and predicting that over 37 ms makes a 10 Hz tremor 2.3 times larger instead of smaller; over 31 ms 1.8, over 20 ms 0.8.
+  So the way to less shake is less delay. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
+  still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
+  (`HORIZON_RECORD_MOTION`) should decide any further filter.
 - **Gravity averaged over 3 s in the world**, so the head's own accelerations do not tilt the room.
 
 Recentring moves the layout, never the sensor's calibration. After Start the monitors stay in front of the head until it rests, because Start

@@ -73,6 +73,29 @@ enum Windows {
         return Array(Set(names)).sorted()
     }
 
+    struct App: Identifiable { var id: pid_t, name: String }
+
+    /// Ordinary apps with a window on any display. Needs no permission.
+    static func open() -> [App] {
+        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let owners = Set(all.filter { $0[kCGWindowLayer as String] as? Int == 0 }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() && owners.contains($0.processIdentifier) }
+            .map { App(id: $0.processIdentifier, name: $0.localizedName ?? "App") }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    /// The window it used last, filling the monitor below the menu bar.
+    static func move(_ app: App, to display: CGDirectDisplayID) {
+        let b = CGDisplayBounds(display)
+        queue.async {
+            let e = AXUIElementCreateApplication(app.id)
+            AXUIElementSetMessagingTimeout(e, 0.5)
+            guard let w: AXUIElement = value(e, kAXFocusedWindowAttribute) ?? (value(e, kAXWindowsAttribute) as [AXUIElement]?)?.first else { return }
+            setFrame(w, CGRect(x: b.minX, y: b.minY + 32, width: b.width, height: b.height - 32))
+            AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        }
+    }
+
     static func moveAll(from: CGDirectDisplayID, to: CGDirectDisplayID) {
         queue.async { for w in find(on: [0: from]) { setFrame(w.window, place(w.fraction, in: CGDisplayBounds(to))) } }
     }

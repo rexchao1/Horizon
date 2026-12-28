@@ -32,6 +32,10 @@ public struct FrameStatistics: Sendable {
     public var poseToGlass = Timings()
     public var drawn = 0
     public var skipped = 0
+    /// Shown later than macOS had promised, so the head was predicted for the wrong moment.
+    public var missed = 0
+    /// How long before macOS's deadline the head is read, ms.
+    public var margin = 0.0
     /// Consecutive presented frames more than one and a half refreshes apart.
     public var late = 0
 }
@@ -101,6 +105,11 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var running = false
     private var forceDraw = true
     private var lastPresented: CFTimeInterval = 0
+    /// macOS asks for a frame a whole refresh before it must be ready, and drawing takes about 1.5 ms. The head is read
+    /// this long before that deadline instead: every millisecond not predicted is less shake. Grows when a frame comes
+    /// too late, and shrinks back over minutes.
+    private var margin = Driver.leastMargin
+    private static let leastMargin = 0.003
 
     // Render thread only.
     private var lastHead: simd_quatd?
@@ -124,7 +133,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         layer.maximumDrawableCount = 3
     }
 
-    var statistics: FrameStatistics { lock.withLock { stats } }
+    var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }
     func resetStatistics() { lock.withLock { stats = FrameStatistics(); lastPresented = 0 } }
 
     func resize(_ size: CGSize) {
@@ -169,6 +178,8 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     }
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        let spare = update.targetTimestamp - lock.withLock({ margin }) - CACurrentMediaTime()
+        if spare > 0.0002, spare < 0.05 { Thread.sleep(forTimeInterval: spare) }
         let began = CACurrentMediaTime()
         let input = provide(update.targetPresentationTimestamp)
         let version = compositor.version
@@ -195,10 +206,15 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
             self?.lock.withLock { self?.stats.gpu.add((b.gpuEndTime - b.gpuStartTime) * 1000) }
         }
         let period = max(update.targetPresentationTimestamp - update.targetTimestamp, 1.0 / 240)
+        let promised = update.targetPresentationTimestamp
         drawable.addPresentedHandler { [weak self] d in
             let t = d.presentedTime
             guard let self, t > 0 else { return }
             self.lock.withLock {
+                if t - promised > period / 2 {
+                    self.stats.missed += 1
+                    self.margin = min(self.margin + 0.001, period)
+                } else { self.margin = max(self.margin - 2e-7, Self.leastMargin) }
                 self.stats.poseToGlass.add((t - began) * 1000)
                 if self.lastPresented > 0 {
                     let gap = t - self.lastPresented

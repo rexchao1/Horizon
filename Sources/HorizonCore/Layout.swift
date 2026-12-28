@@ -93,6 +93,31 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         return copy
     }
 
+    /// Where one more monitor goes: beside those there are, else above them. Nil when there are four.
+    public var next: Placement? {
+        guard let slot = (0..<Slots.maximum).first(where: { s in !placements.contains { $0.slot == s } }) else { return nil }
+        guard let level = placements.min(by: { abs($0.pitch) < abs($1.pitch) }) else { return Placement(slot: slot, yaw: 0, pitch: 0) }
+        let row = placements.filter { abs($0.pitch - level.pitch) < 14 }.sorted { $0.yaw < $1.yaw }
+        func beside(_ p: Placement, _ side: Double) -> Placement {
+            var q = p
+            q.slot = slot
+            q.yaw += side * (p.apparentWidthDegrees + 1.5)
+            return q
+        }
+        func above(_ p: Placement) -> Placement {
+            var q = p
+            q.slot = slot
+            q.pitch += 29
+            return q
+        }
+        func isFree(_ q: Placement) -> Bool {
+            abs(q.yaw) < 100 && placements.allSatisfy { abs($0.pitch - q.pitch) > 20 || abs($0.yaw - q.yaw) >= ($0.apparentWidthDegrees + q.apparentWidthDegrees) / 2 }
+        }
+        // To the right unless that is much further to turn.
+        let choices: [(Placement, Double)] = [(beside(row.last!, 1), 0.0), (beside(row[0], -1), 10.0)] + row.map { (above($0), 60.0) }
+        return (choices.filter { isFree($0.0) }.min { abs($0.0.yaw) + $0.1 < abs($1.0.yaw) + $1.1 } ?? choices[0]).0.clamped()
+    }
+
     /// Files of version 1 assumed a 52° view, so a monitor of the standard size was cut off at the sides.
     /// Only sizes and places still as they came are changed.
     func fittedToTrueView() -> MonitorLayout {

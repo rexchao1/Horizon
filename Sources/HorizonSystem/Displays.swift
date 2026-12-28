@@ -325,11 +325,15 @@ public final class VirtualMonitors {
     /// What macOS really made, in pixels.
     public func pixels(slot: Int) -> (Int, Int)? { ids[slot].flatMap(CGDisplayCopyDisplayMode).map { ($0.pixelWidth, $0.pixelHeight) } }
 
-    public func removeAll(tuning: StartTuning = .current) async {
-        let old = Array(displays.values), gone = old.map(\.display.displayID)
-        displays = [:]
-        ids = [:]
-        answerTimes = [:]
+    public func removeAll(tuning: StartTuning = .current) async { await remove(Set(displays.keys), tuning: tuning) }
+
+    public func remove(_ slots: Set<Int>, tuning: StartTuning = .current) async {
+        let old = displays.values.filter { slots.contains($0.slot) }, gone = old.map(\.display.displayID)
+        for slot in slots {
+            displays[slot] = nil
+            ids[slot] = nil
+            answerTimes[slot] = nil
+        }
         guard !old.isEmpty else { return }
         let batches = tuning.removal == .parallel ? old.map { [$0] } : [old]
         try? await limited(3, "macOS") {

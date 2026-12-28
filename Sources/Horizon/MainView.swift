@@ -46,9 +46,13 @@ struct MainView: View {
                 Divider()
                 Button("Save as New Layout…") { newName = ""; naming = true }
                 Button("Delete “\(model.layout.name)”", role: .destructive) { model.deleteLayout() }.disabled(model.layouts.count < 2)
-            } label: { Text(model.layout.name).font(.system(size: 17, weight: .semibold)) }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(model.layout.name).font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Dusk.soft)
+                }
+            }
                 .menuStyle(.button).buttonStyle(.plain).fixedSize()
-                .disabled(model.session.isActive)
                 .help("Choose a layout")
             Spacer()
             status
@@ -113,11 +117,14 @@ struct MainView: View {
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("Monitors").font(.system(size: 13)).foregroundStyle(Dusk.soft)
-                    Picker("Monitors", selection: Binding(get: { model.layout.placements.count }, set: { model.setCount($0) })) {
-                        ForEach(1...Slots.maximum, id: \.self) { Text("\($0)").tag($0) }
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(model.session.isActive)
+                    Text("Held still by").font(.system(size: 13)).foregroundStyle(Dusk.soft)
+                    Picker("Held still by", selection: $model.mode) {
+                        Text("Horizon").tag(TrackingMode.around)
+                        Text("Glasses").tag(TrackingMode.steady)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
+                Text(model.mode == .around ? "All monitors around you.\nSet the glasses to Follow." : "Steadiest. Set the glasses to Anchor,\nand Ultrawide for two monitors.")
+                    .font(.system(size: 12)).foregroundStyle(Dusk.soft).multilineTextAlignment(.trailing).fixedSize()
                 if model.session.isActive {
                     Button("Stop") { model.stop() }.buttonStyle(LightButton()).disabled(model.session.phase == .stopping)
                         .help("Control-Option-Escape works anywhere")
@@ -144,6 +151,10 @@ struct MainView: View {
                 }.labelsHidden().frame(width: 216)
                 Text(legibility(p, optics)).font(.system(size: 12)).foregroundStyle(p.pixelsPerPoint(optics) < 0.8 ? Dusk.light : Dusk.soft)
             }
+            HStack(spacing: 14) {
+                if model.session.phase == .running { AppsMenu(session: model.session, slot: p.slot) }
+                if model.layout.placements.count > 1 { Button("Remove monitor") { model.removeMonitor(p.slot) } }
+            }
             HStack(spacing: 22) {
                 slider("Size", p.width, 0.5...3.2) { v in set { $0.width = v } } text: { String(format: "%.1f m", $0) }
                 slider("Distance", p.distance, 0.8...4) { v in set { $0.distance = v } } text: { String(format: "%.1f m", $0) }
@@ -166,6 +177,22 @@ struct MainView: View {
     }
 }
 
+/// Fills a monitor without having to find it with the pointer first.
+private struct AppsMenu: View {
+    let session: Session
+    let slot: Int
+    @State private var apps: [Windows.App] = []
+    var body: some View {
+        Menu("Bring an app here") {
+            if !Windows.isAllowed { Button("Allow Horizon to move windows…") { Windows.request() } }
+            ForEach(apps) { a in Button(a.name) { session.bring(a, to: slot) } }
+        }
+        .fixedSize()
+        .onHover { if $0 { apps = Windows.open() } }
+        .onAppear { apps = Windows.open() }
+    }
+}
+
 /// Follows the head at a gentle rate, and only while there is a head to follow.
 private struct LiveMap: View {
     @Bindable var model: AppModel
@@ -175,7 +202,7 @@ private struct LiveMap: View {
             let scene = model.session.scene
             let q = scene.headInLayout(at: CACurrentMediaTime())
             SkyMap(layout: model.layout, selected: $model.selected, head: q, optics: scene.optics, isLive: live,
-                   onMove: { model.update($0) }, onCommit: { model.commit() })
+                   onMove: { model.update($0) }, onCommit: { model.commit() }, onAdd: { model.addMonitor() })
         }
         .frame(maxHeight: .infinity)
     }

@@ -15,7 +15,8 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 6 | Drawing: sharp focus, right places, one-point lines intact | **Verified** offscreen | Render tests, stills viewed |
 | 7 | Head tracking maths | **Verified** on about half a minute of recorded motion from another One-series unit, and simulation | Tests |
 | 8 | Glasses found, 1920 × 1200 signal, output window | **Verified** | Worn |
-| 9 | Motion from the 1S; monitors stay put | **Failed** when worn: started too low, moved along with the head and in arcs, clearly worse than the glasses' Anchor. Causes found and corrected (decisions 1), **not yet worn again** | Worn; tests |
+| 9 | Motion from the 1S; monitors stay put | **Close to Anchor, not equal** when worn (one monitor, 120 Hz): no more arcs, but small fast shakes, and a slight warp in the bottom corners, cause unknown. The head was read 25 ms before the picture appeared; now read about 5 ms later, **not yet worn** | Worn; log; tests |
+| 9a | Adding and removing monitors while running | Builds, layout tested; **not run live** | Tests; `check-displays.sh` covers it |
 | 10 | Held by the X1's own anchor: one monitor, or two in Ultrawide | Drawing tested; **not tested on the glasses** | Tests; hardware test 5 |
 | 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |

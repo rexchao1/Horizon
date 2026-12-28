@@ -93,6 +93,7 @@ final class AppModel {
         layout = store.selected
         if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
         session.apply(layout: layout)
+        if session.isActive { registerHotKeys() }
         save()
     }
 
@@ -124,20 +125,26 @@ final class AppModel {
         selectLayout(store.selectedID)
     }
 
-    /// Adding or removing a monitor changes real displays, so it waits for the next start.
-    func setCount(_ n: Int) {
-        guard !session.isActive else { return }
-        let free = (0..<Slots.maximum).filter { s in !layout.placements.contains { $0.slot == s } }
-        while layout.placements.count > n { layout.placements.removeLast() }
-        for slot in free.prefix(max(0, n - layout.placements.count)) {
-            let edge = layout.placements.map { $0.yaw + $0.apparentWidthDegrees / 2 }.max() ?? -23
-            var p = Placement(slot: slot, yaw: 0, pitch: 0)
-            p.yaw = edge + 1.5 + p.apparentWidthDegrees / 2
-            layout.placements.append(p)
-        }
-        if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
+    /// Also while running: the session makes the real monitor follow.
+    func addMonitor() {
+        guard let p = layout.next else { return }
+        layout.placements.append(p)
+        selected = p.slot
+        monitorsChanged()
+    }
+
+    func removeMonitor(_ slot: Int) {
+        guard layout.placements.count > 1 else { return }
+        layout.placements.removeAll { $0.slot == slot }
+        if selected == slot { selected = layout.placements.first?.slot ?? 0 }
+        monitorsChanged()
+    }
+
+    private func monitorsChanged() {
         session.apply(layout: layout)
         commit()
+        // Each monitor has its own.
+        if session.isActive { registerHotKeys() }
     }
 
     private func save() {

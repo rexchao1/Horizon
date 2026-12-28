@@ -301,3 +301,27 @@ final class UltrawideTests: XCTestCase {
         XCTAssertEqual((panels[1].corners.map(\.x).min()! - panels[0].corners.map(\.x).max()!) * k, 24, accuracy: 0.01)
     }
 }
+
+final class AddMonitorTests: XCTestCase {
+    func testMonitorsAddedOneByOneNeverOverlap() {
+        for preset in MonitorLayout.presets {
+            var l = MonitorLayout(name: "", placements: [preset.placements[0]])
+            while let p = l.next {
+                for q in l.placements {
+                    XCTAssertNotEqual(p.slot, q.slot)
+                    XCTAssertTrue(abs(p.pitch - q.pitch) > 20 || abs(p.yaw - q.yaw) > 40, "\(p) on \(q)")
+                }
+                l.placements.append(p)
+            }
+            XCTAssertEqual(l.placements.count, 4)
+        }
+    }
+
+    func testARemovedMonitorComesBackBesideTheOthers() {
+        var l = MonitorLayout.presets[1]
+        l.placements.removeAll { $0.slot == 2 }
+        XCTAssertEqual(l.next!.slot, 2)
+        XCTAssertEqual(l.next!.yaw, 43, accuracy: 4)
+    }
+}
+

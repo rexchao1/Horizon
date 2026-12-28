@@ -144,6 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1))
                 check("and its picture goes on", s.captureStatistics.count == 4 && s.advice == nil)
             }
+            if round == 1 {
+                let kept = s.monitorIDs[0]
+                model.removeMonitor(3)
+                check("a monitor can be removed while running", await until(6) { s.monitorIDs.count == 3 && s.captureStatistics.count == 3 })
+                model.addMonitor()
+                check("and one added, with a picture", await until(8) { s.monitorIDs.count == 4 && s.captureStatistics.count == 4 && s.captureStatistics.values.allSatisfy { $0.frames > 0 } })
+                check("the others stayed", s.monitorIDs[0] == kept && s.advice == nil && s.phase == .running)
+            }
             CGWarpMouseCursorPosition(CGPoint(x: CGDisplayBounds(before.main).midX, y: CGDisplayBounds(before.main).midY))
             await s.stopAndWait()
             print("     stop: \(s.stopTimes)")
