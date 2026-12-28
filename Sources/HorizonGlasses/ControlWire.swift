@@ -35,7 +35,14 @@ public enum ControlWire {
         case stabilizer = 0x28A6
         case autoOff = 10246
         case sleepsWhenTakenOff = 10008
-        case chipTemperature = 10121
+        case chipTemperature = 10121 // °C, a 32-bit float
+        case speakerVolume = 10218 // percent; read only, so that the glasses' USB sound cannot be broken
+        // The screen the glasses hang up themselves. Named in XREAL's own library, used by GarfDev/xreal-one-control-panel (MIT)
+        // on a One; not seen on a 1S. 32-bit floats; a range is two of them.
+        case screenSizeRange = 0x289C
+        case screenSize = 0x289D
+        case screenDistanceRange = 0x289F
+        case screenDistance = 0x28A0
 
         /// Each project's own empty request, byte for byte, because each is only known to work on the
         /// calls that project makes.
@@ -54,14 +61,20 @@ public enum ControlWire {
     /// The glasses' own settings that Horizon may change. The glasses remember them, so what was there before is put back.
     public enum Setting: UInt16, CaseIterable, Sendable {
         case brightness = 10012, tint = 10023, colourTemperature = 10272, ultrawide = 10278, stabilizer = 0x28A7, autoOff = 10247, sleepsWhenTakenOff = 10009
+        /// 3D: the left half of the picture for the left eye, the right half for the right.
+        case sideBySide = 10274
+        /// Percent of the view, and tenths of a metre. The glasses keep them apart for 2D, 3D and Ultrawide.
+        case screenSize = 0x289E, screenDistance = 0x28A1
 
-        /// Never outside this, whatever is asked for.
+        /// Never outside this, whatever is asked for. The glasses may allow less: `GlassesControl.State.ranges`.
         public var range: ClosedRange<Int> {
             switch self {
             case .brightness: 0...9
             case .tint: 0...2 // clear, shade, theater
             case .colourTemperature: 0...8 // 4 is standard
-            case .ultrawide, .stabilizer, .sleepsWhenTakenOff: 0...1
+            case .ultrawide, .stabilizer, .sleepsWhenTakenOff, .sideBySide: 0...1
+            case .screenSize: 80...130
+            case .screenDistance: 10...100
             case .autoOff: 0...5 // 30 s, 5, 10, 20 min, 1 h, never
             }
         }
@@ -74,8 +87,29 @@ public enum ControlWire {
             case .stabilizer: .stabilizer
             case .autoOff: .autoOff
             case .sleepsWhenTakenOff: .sleepsWhenTakenOff
+            case .sideBySide: .stereo
+            case .screenSize: .screenSize
+            case .screenDistance: .screenDistance
             }
         }
+        var rangeQuery: Query? { self == .screenSize ? .screenSizeRange : self == .screenDistance ? .screenDistanceRange : nil }
+        /// Horizon's whole numbers in one of the glasses' units, for those sent as a float.
+        var scale: Float? { self == .screenSize ? 100 : self == .screenDistance ? 10 : nil }
+        /// The glasses' display goes away for a moment, and they call themselves busy for some seconds after.
+        var changesDisplay: Bool { self == .ultrawide || self == .sideBySide }
+
+        /// What an answer to `query` says, or nil if it cannot be real.
+        func value(in a: Answer) -> Int? {
+            guard let scale else { return a.value.flatMap { range.contains($0) ? $0 : nil } }
+            // Not held to the range: moved closer in 2D, the screen really is larger than the glasses let one choose.
+            return a.accepted ? a.real.flatMap { Self.whole($0 * scale) } : nil
+        }
+        func range(in a: Answer) -> ClosedRange<Int>? {
+            guard let scale, a.accepted, let low = a.real.flatMap({ Self.whole($0 * scale) }), let high = a.secondReal.flatMap({ Self.whole($0 * scale) }) else { return nil }
+            let l = max(low, range.lowerBound), h = min(high, range.upperBound)
+            return l <= h ? l...h : nil
+        }
+        private static func whole(_ v: Float) -> Int? { v.isFinite && (1...10_000).contains(v) ? Int(v.rounded()) : nil }
     }
 
     /// Allow-list two: these change something.
@@ -99,7 +133,9 @@ public enum ControlWire {
             case .sceneMode(let mode): [0x1A, 0x02, 0x08, mode.rawValue]
             case .follow: [0x1A, 0x02, 0x08, 0x01]
             case .recentreCanvas: [0x1A, 0x00]
-            case .setting(let s, let v): [0x1A, 0x02, 0x08, UInt8(min(max(v, s.range.lowerBound), s.range.upperBound))]
+            case .setting(let s, let v):
+                if let scale = s.scale { [0x1A, 0x05, 0x0D] + ControlWire.littleEndian((Float(ControlWire.clamp(v, s.range)) / scale).bitPattern) }
+                else { [0x1A, 0x02, 0x08, UInt8(ControlWire.clamp(v, s.range))] }
             }
         }
     }
@@ -125,6 +161,8 @@ public enum ControlWire {
         return Frame(type: heartbeatType, body: body)
     }
 
+    static func clamp(_ v: Int, _ r: ClosedRange<Int>) -> Int { min(max(v, r.lowerBound), r.upperBound) }
+    private static func littleEndian(_ v: UInt32) -> [UInt8] { [0, 8, 16, 24].map { UInt8(truncatingIfNeeded: v >> $0) } }
     private static func requestID(_ id: UInt32) -> [UInt8] { bigEndian(id | 0x8000_0000) }
     private static func bigEndian(_ v: UInt32) -> [UInt8] { [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: v >> $0) } }
 
@@ -135,11 +173,15 @@ public enum ControlWire {
         public var id: UInt32
         /// False when the glasses refused, or answered something unreadable.
         public var accepted: Bool
+        /// The glasses are still busy with a change of their display.
+        public var isBusy = false
         public var number: Int?
+        public var real: Float?
+        public var secondReal: Float?
         public var text: String?
 
         /// An empty answer is 0, because protobuf leaves zero out.
-        var value: Int? { !accepted ? nil : number ?? (text == nil ? 0 : nil) }
+        var value: Int? { !accepted ? nil : number ?? (text == nil && real == nil ? 0 : nil) }
         /// Anything but 0 or 1 is not understood, so it is not reported.
         var flag: Bool? { value == 0 ? false : value == 1 ? true : nil }
     }
@@ -216,13 +258,16 @@ public enum ControlWire {
             if case .bytes(let inner)? = fields(body[4...])?[4], let f = fields(inner[...]) {
                 switch f[1] {
                 case nil, .number(0): answer.accepted = true
+                case .number(5001): answer.isBusy = true
                 default: break
                 }
                 switch f[2] {
                 case .number(let n): answer.number = n
                 case .bytes(let b): answer.text = String(decoding: b, as: UTF8.self)
+                case .real(let r): answer.real = r
                 case nil: break
                 }
+                if case .real(let r)? = f[3] { answer.secondReal = r }
             }
             return .answer(answer)
         }
@@ -233,9 +278,9 @@ public enum ControlWire {
 
     // MARK: protobuf, just enough
 
-    private enum Value { case number(Int), bytes([UInt8]) }
+    private enum Value { case number(Int), bytes([UInt8]), real(Float) }
 
-    /// Field number to its last value, or nil if malformed. Fixed-width values are stepped over: none are used.
+    /// Field number to its last value, or nil if malformed. 64-bit values are stepped over: none are used.
     private static func fields(_ b: ArraySlice<UInt8>) -> [UInt64: Value]? {
         var rest = b
         var out: [UInt64: Value] = [:]
@@ -262,6 +307,7 @@ public enum ControlWire {
             case 1, 5:
                 let n = key & 7 == 1 ? 8 : 4
                 guard rest.count >= n else { return nil }
+                if n == 4 { out[key >> 3] = .real(Float(bitPattern: littleEndian(Array(rest.prefix(4)), 0))) }
                 rest = rest.dropFirst(n)
             default: return nil
             }

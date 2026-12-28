@@ -8,19 +8,47 @@ final class ControlSession: @unchecked Sendable {
         case buttons(Bool)
         case doubles(Set<GlassesButton>)
         case write(ControlWire.Write)
+        case set(ControlWire.Setting, Int, ticket: Int)
+        case borrow(ControlWire.Setting, Int)
+        case giveBack(ControlWire.Setting?)
         case stop
     }
 
     private enum Request {
         case query(ControlWire.Query)
-        case write(ControlWire.Write)
+        case write(Job)
 
         var type: UInt16 {
             switch self {
             case .query(let q): q.rawValue
-            case .write(let w): w.type
+            case .write(let j): j.write.type
             }
         }
+    }
+
+    /// A change on its way to the glasses.
+    private struct Job {
+        var write: ControlWire.Write
+        /// The newest `set` it answers for.
+        var ticket = 0
+        /// Wanted by Horizon itself, not by the user.
+        var isBorrow = false
+        var notBefore = 0.0
+        /// When to stop trying while the glasses say they are busy.
+        var giveUp: Double?
+
+        var setting: ControlWire.Setting? { if case .setting(let s, _) = write { s } else { nil } }
+    }
+
+    /// A setting Horizon changed by itself.
+    private struct Loan {
+        var owed: Owed.Loan
+        var wanted: Int
+        /// The glasses have been seen to hold the borrowed value.
+        var isConfirmed = false
+        var wasRefused = false
+        var isReturning = false
+        var next = 0.0
     }
 
     // The mailbox.
@@ -53,12 +81,27 @@ final class ControlSession: @unchecked Sendable {
     // One connection. One request at a time: the Aura refuses settings sent close together.
     private var asked: (request: Request, id: UInt32, due: TimeInterval)?
     private var queries: [ControlWire.Query] = []
-    private var writes: [ControlWire.Write] = []
+    /// To be asked at a later time, once the glasses have finished changing.
+    private var later: [(query: ControlWire.Query, at: Double)] = []
+    private var jobs: [Job] = []
     private var nextRefresh = 0.0
     private var hasAnswered = false
     /// Settings the glasses have answered about on this connection, and how many of those went unanswered since.
     private var known: Set<ControlWire.Query> = []
     private var unanswered = 0
+    /// How often a setting never answered about was asked. Waiting for it holds up everything else.
+    private var silence: [ControlWire.Query: Int] = [:]
+    /// Written to, and not read since.
+    private var stale: Set<ControlWire.Setting> = []
+    /// Newest `set` that waits for its setting to be read.
+    private var unread: [ControlWire.Setting: Int] = [:]
+
+    // What Horizon changes by itself. Outlives a connection.
+    private var wishes: [ControlWire.Setting: Int] = [:]
+    private var loans: [ControlWire.Setting: Loan] = [:]
+    /// Outlives a connection too: a `set` that was lost with it is over.
+    private var settled: [ControlWire.Setting: Int] = [:]
+
     private var counter: UInt32 = 0
 
     init(owner: GlassesControl, endpoint: ControlEndpoint, guardian: URL?, timing: GlassesControl.Timing) {
@@ -119,24 +162,35 @@ final class ControlSession: @unchecked Sendable {
             }
             pause = min(pause * 2, 4)
         }
-        guardian?.finish(restored: !owed)
+        tellGuardian()
+        guardian?.finish()
         ended.signal()
     }
 
     private func begin() {
         asked = nil
         queries = ControlWire.Query.allCases
-        writes = []
+        later = []
+        jobs = []
+        stale = []
+        silence = [:]
         nextRefresh = uptime() + timing.refresh
         nextGiveBack = 0
+        for s in loans.keys { loans[s]?.next = 0 }
         hasAnswered = false
         known = []
         unanswered = 0
     }
 
     private func lostConnection() {
+        if case .write(let j)? = asked?.request { over(j) }
         asked = nil
-        writes = []
+        jobs.forEach(over)
+        jobs = []
+        for (s, t) in unread { settled[s] = max(settled[s] ?? 0, t) }
+        unread = [:]
+        // Put back on the next connection, or by the guardian if there is none.
+        for s in loans.keys { loans[s]?.isReturning = true }
         gestures.reset()
         let old = state
         state = .init()
@@ -162,17 +216,15 @@ final class ControlSession: @unchecked Sendable {
                 // After unplugging, a dead connection can look open for minutes.
                 if unanswered >= 2 { throw ControlError(message: "The glasses stopped answering.") }
             }
-            if let g = guardian, !g.isReady, now >= guardianDue {
-                g.finish(restored: true)
-                guardian = nil
-                dropButtons("Horizon's button guardian did not start.")
-            }
+            if let g = guardian, !g.isReady, now >= guardianDue { lostGuardian("Horizon's button guardian did not start.") }
             if asked == nil, let next = nextRequest(now) {
                 counter = (counter + 1) & 0x7FFF_FFFF
                 asked = (next, counter, now + (stopping ? min(timing.answer, 0.6) : timing.answer))
                 switch next {
                 case .query(let q): try socket.send(ControlWire.frame(q, id: counter))
-                case .write(let w): try socket.send(ControlWire.frame(w, id: counter))
+                case .write(let j):
+                    if let s = j.setting { stale.insert(s) }
+                    try socket.send(ControlWire.frame(j.write, id: counter))
                 }
             }
             if stopping, asked == nil { return }
@@ -182,11 +234,7 @@ final class ControlSession: @unchecked Sendable {
             let due = min(nextBeat, asked?.due ?? .infinity, gestures.deadline ?? .infinity)
             let ready = waitReadable([wake.fileHandleForReading.fileDescriptor, socket.fd, guardian?.output ?? -1], timeout: due - uptime())
             now = uptime()
-            if ready[2], guardian?.readOutput() == false {
-                guardian?.finish(restored: true)
-                guardian = nil
-                dropButtons("Horizon's button guardian stopped.")
-            }
+            if ready[2], guardian?.readOutput() == false { lostGuardian("Horizon's button guardian stopped.") }
             for m in framer.append(ready[1] ? try socket.receive() : [], at: now) {
                 switch m {
                 case .answer(let a):
@@ -216,37 +264,162 @@ final class ControlSession: @unchecked Sendable {
                 state.buttonsProblem = nil
             case .buttons(false): dropButtons(nil)
             case .doubles(let b): gestures.doubleButtons = b
-            case .write(let w): if state.link == .connected { writes.append(w) }
+            case .write(let w): if state.link == .connected { add(Job(write: w)) }
+            case .set(let s, let v, let ticket):
+                wishes[s] = nil
+                // What the user wants is now what is put back, so it holds even if this change gets lost.
+                if loans[s] != nil {
+                    loans[s]!.owed.former = ControlWire.clamp(v, s.range)
+                    loans[s]!.isReturning = true
+                }
+                let j = Job(write: .setting(s, v), ticket: ticket)
+                if state.link == .connected { add(j) } else { over(j) }
+            case .borrow(let s, let v):
+                // The glasses keep these apart for each picture mode, so what to put back would be unclear.
+                guard s.scale == nil else { continue }
+                wishes[s] = ControlWire.clamp(v, s.range)
+            case .giveBack(let one):
+                for s in one.map({ [$0] }) ?? Array(Set(wishes.keys).union(loans.keys)) { giveBack(s) }
             case .stop:
                 stopping = true
+                for s in Set(wishes.keys).union(loans.keys) { giveBack(s) }
                 dropButtons(nil)
                 nextGiveBack = 0
                 asked = nil // The give-back does not wait its turn.
             }
         }
+        tellGuardian()
+    }
+
+    private func giveBack(_ s: ControlWire.Setting) {
+        wishes[s] = nil
+        jobs.removeAll { $0.isBorrow && $0.setting == s }
+        guard loans[s] != nil else { return }
+        loans[s]!.isReturning = true
+        loans[s]!.next = 0
+        // Read once more: the user may have changed it in the glasses' own menu a moment ago.
+        stale.insert(s)
+    }
+
+    /// Only the latest value of a setting is worth sending.
+    private func add(_ job: Job) {
+        guard let i = jobs.firstIndex(where: { $0.write.type == job.write.type }) else { return jobs.append(job) }
+        let old = jobs[i]
+        jobs[i] = job
+        jobs[i].ticket = max(job.ticket, old.ticket)
+        jobs[i].notBefore = old.notBefore
+    }
+
+    /// The change is no longer on its way, whatever became of it.
+    private func over(_ j: Job) {
+        if let s = j.setting, j.ticket > 0 { settled[s] = max(settled[s] ?? 0, j.ticket) }
+    }
+
+    private func readSoon(_ q: ControlWire.Query) { if !queries.contains(q) { queries.insert(q, at: 0) } }
+    private func readAgain(_ s: ControlWire.Setting, _ j: Job) {
+        if j.ticket > 0 { unread[s] = max(unread[s] ?? 0, j.ticket) }
+        // The glasses take half a second to move their screen; in between they would report something halfway.
+        if s.scale == nil { readSoon(s.query) } else { later.append((s.query, uptime() + timing.moving)) }
     }
 
     private func nextRequest(_ now: TimeInterval) -> Request? {
         if owed, !wantButtons, now >= nextGiveBack {
             // Once only when stopping: if that fails, the guardian does it.
             nextGiveBack = stopping ? .infinity : now + timing.giveBackAgain
-            return .write(.sceneMode(.glasses))
+            return .write(Job(write: .sceneMode(.glasses)))
         }
-        if stopping { return nil }
         if hasAnswered {
-            if wantButtons, !haveButtons, guardianIsReady(now) {
+            if !stopping, wantButtons, !haveButtons, guardianIsReady(now) {
                 owed = true // Before sending: from here on, any failure must be undone.
                 takeoverRefused = false
-                return .write(.sceneMode(.host))
+                tellGuardian()
+                return .write(Job(write: .sceneMode(.host)))
             }
-            if !writes.isEmpty { return .write(writes.removeFirst()) }
+            if let r = nextJob(now) ?? nextReturn(now) { return r }
+            if !stopping, let r = nextWish(now) { return r }
         }
+        if stopping { return nil }
+        for l in later where l.at <= now { readSoon(l.query) }
+        later.removeAll { $0.at <= now }
         if queries.isEmpty, now >= nextRefresh {
             nextRefresh = now + timing.refresh
-            queries = [.stereo, .ultrawide, .anchor, .spaceMode, .chipTemperature] + ControlWire.Setting.allCases.filter { $0 != .ultrawide }.map(\.query)
-            if !hasAnswered { queries.append(.firmwareVersion) }
+            queries = ControlWire.Query.allCases.filter { q in
+                // These do not change.
+                if q == .factoryCalibration || q == .firmwareVersion && hasAnswered { return false }
+                return !hasAnswered || silence[q, default: 0] < 2
+            }
         }
         return queries.isEmpty ? nil : .query(queries.removeFirst())
+    }
+
+    private func take(_ q: ControlWire.Query) -> Request {
+        queries.removeAll { $0 == q }
+        return .query(q)
+    }
+
+    private func nextJob(_ now: Double) -> Request? {
+        while let i = jobs.firstIndex(where: { $0.notBefore <= now }) {
+            var job = jobs[i]
+            guard case .setting(let s, let v) = job.write else { jobs.remove(at: i); return .write(job) }
+            // Ask before changing: only what the glasses say they have, and never beyond the limits they gave.
+            if !stopping, state.settings[s] == nil, queries.contains(s.query) { return take(s.query) }
+            if !stopping, let q = s.rangeQuery, queries.contains(q) { return take(q) }
+            jobs.remove(at: i)
+            guard let current = state.settings[s] else { over(job); continue }
+            // Turning Ultrawide on when it is on changes its shape on a One Pro.
+            if s.changesDisplay, current == v, !stale.contains(s), !stopping {
+                if loans[s]?.isReturning == true { loans[s] = nil; tellGuardian() }
+                unread[s] = max(unread[s] ?? 0, job.ticket)
+                return take(s.query)
+            }
+            job.write = .setting(s, ControlWire.clamp(v, state.ranges[s] ?? fallbackRange(s)))
+            return .write(job)
+        }
+        return nil
+    }
+
+    /// From XREAL's firmware, for when the glasses do not say.
+    private func fallbackRange(_ s: ControlWire.Setting) -> ClosedRange<Int> { s == .screenSize && state.isUltrawide == true ? 85...120 : s.range }
+
+    private func nextReturn(_ now: Double) -> Request? {
+        // Ultrawide last: the glasses are busy for seconds after it.
+        for (s, loan) in loans.sorted(by: { !$0.key.changesDisplay && $1.key.changesDisplay })
+        where loan.isReturning && now >= loan.next && !jobs.contains(where: { $0.setting == s }) {
+            guard !stale.contains(s), let current = state.settings[s] else { return take(s.query) }
+            if current == loan.owed.former || !loan.owed.values.contains(current) {
+                loans[s] = nil
+                tellGuardian()
+                continue
+            }
+            return .write(Job(write: .setting(s, loan.owed.former)))
+        }
+        return nil
+    }
+
+    private func nextWish(_ now: Double) -> Request? {
+        for (s, v) in wishes where !jobs.contains(where: { $0.setting == s }) {
+            // The user's own change is read back first, for that is what will be put back.
+            guard !stale.contains(s), let current = state.settings[s] else {
+                if known.contains(s.query), !stale.contains(s) || silence[s.query, default: 0] >= 2 { wishes[s] = nil; continue }
+                if queries.contains(s.query) || stale.contains(s), !later.contains(where: { $0.query == s.query }) { return take(s.query) }
+                continue
+            }
+            if loans[s] == nil {
+                guard current != v else { wishes[s] = nil; continue }
+                guard guardianIsReady(now) else { return nil }
+                loans[s] = Loan(owed: .init(former: current, values: []), wanted: v)
+            }
+            wishes[s] = nil
+            loans[s]!.wanted = v
+            loans[s]!.owed.values.insert(v)
+            loans[s]!.isConfirmed = false
+            loans[s]!.wasRefused = false
+            loans[s]!.isReturning = false
+            tellGuardian() // Before sending: from here on, any failure must be undone.
+            if current == v { continue }
+            return .write(Job(write: .setting(s, v), isBorrow: true))
+        }
+        return nil
     }
 
     /// nil means no answer came.
@@ -255,7 +428,16 @@ final class ControlSession: @unchecked Sendable {
         switch request {
         case .query(let q):
             if ok { hasAnswered = true }
-            if answer != nil { known.insert(q); unanswered = 0 } else if known.contains(q) { unanswered += 1 }
+            if answer != nil { known.insert(q); unanswered = 0; silence[q] = nil } else {
+                silence[q, default: 0] += 1
+                if known.contains(q) { unanswered += 1 }
+            }
+            // Busy is not an answer about the setting, so what was known stays.
+            if answer?.isBusy == true {
+                later.append((q, uptime() + timing.busy))
+                for s in loans.keys where s.query == q { loans[s]?.next = uptime() + timing.busy }
+                return
+            }
             switch q {
             case .firmwareVersion: state.firmware = ok ? answer?.text : nil
             case .factoryCalibration: state.calibration = ok ? answer?.text.flatMap(GlassesCalibration.init(json:)) : nil
@@ -263,28 +445,92 @@ final class ControlSession: @unchecked Sendable {
             case .ultrawide: state.isUltrawide = answer?.flag
             case .anchor: state.anchorOn = answer?.flag
             case .spaceMode: state.follow = answer?.flag
-            case .chipTemperature: state.chipTemperature = answer?.value
+            case .chipTemperature: state.chipTemperature = answer?.real.flatMap { (1...150).contains($0) ? Int($0.rounded()) : nil }
+            case .speakerVolume: state.speakerVolume = answer?.value.flatMap { (0...100).contains($0) ? $0 : nil }
             default: break
             }
-            if let s = ControlWire.Setting.allCases.first(where: { $0.query == q }) { state.settings[s] = answer?.value.flatMap { s.range.contains($0) ? $0 : nil } }
+            if let s = ControlWire.Setting.allCases.first(where: { $0.query == q }) { heard(s, answer.flatMap(s.value)) }
+            if let s = ControlWire.Setting.allCases.first(where: { $0.rangeQuery == q }) { state.ranges[s] = answer.flatMap(s.range) }
             if queries.isEmpty, !hasAnswered, wantButtons { dropButtons("The glasses do not answer, so their buttons were left alone.") }
-        case .write(.sceneMode(.host)):
+        case .write(let job):
+            finish(job, answer)
+        }
+    }
+
+    private func heard(_ s: ControlWire.Setting, _ value: Int?) {
+        state.settings[s] = value
+        if value != nil { stale.remove(s) }
+        // A newer change is still on its way, so this says nothing yet about how it ended.
+        guard !jobs.contains(where: { $0.setting == s }) else { return }
+        if let t = unread.removeValue(forKey: s) { settled[s] = max(settled[s] ?? 0, t) }
+        guard let loan = loans[s] else { return }
+        guard let value else { loans[s]!.next = uptime() + timing.giveBackAgain; return }
+        if loan.isReturning { return } // `nextReturn` decides.
+        if loan.owed.values.contains(value), value != loan.owed.former {
+            if value == loan.wanted, !loan.isConfirmed { loans[s]!.isConfirmed = true; loans[s]!.owed.values = [value] }
+        } else if loan.isConfirmed || value != loan.owed.former || loan.wasRefused {
+            // Changed on the glasses themselves, or never taken by them. Either way there is nothing to put back.
+            loans[s] = nil
+        }
+        tellGuardian()
+    }
+
+    private func finish(_ job: Job, _ answer: ControlWire.Answer?) {
+        let ok = answer?.accepted == true
+        switch job.write {
+        case .sceneMode(.host):
             if ok {
                 haveButtons = wantButtons
             } else {
                 takeoverRefused = answer != nil
                 dropButtons(answer == nil ? "The glasses did not confirm the button takeover." : "The glasses refused the button takeover.")
             }
-        case .write(.sceneMode(.glasses)):
+        case .sceneMode(.glasses):
             // Refusing both ways means the first one changed nothing either.
             if ok || (answer != nil && takeoverRefused) {
                 owed = false
-                releaseGuardian()
+                tellGuardian()
             }
-        case .write(.setting(let s, _)): queries.append(s.query)
-        case .write(.follow), .write(.recentreCanvas):
-            queries = [.stereo, .ultrawide, .anchor, .spaceMode]
+        case .follow, .recentreCanvas:
+            if answer?.isBusy == true, tryAgain(job) { return }
+            for q: ControlWire.Query in [.stereo, .ultrawide, .anchor, .spaceMode] { readSoon(q) }
+        case .setting(let s, let v):
+            let now = uptime()
+            if let loan = loans[s], loan.isReturning, loan.owed.former == v {
+                if ok { loans[s] = nil; tellGuardian() }
+                // When stopping one try must do. The guardian has more time.
+                else { loans[s]!.next = stopping ? .infinity : now + (answer?.isBusy == true ? timing.busy : timing.giveBackAgain) }
+            }
+            if answer?.isBusy == true, job.isBorrow || job.ticket > 0, tryAgain(job) { return }
+            if !ok, job.isBorrow { loans[s]?.wasRefused = answer != nil }
+            readAgain(s, job)
+            guard ok else { return }
+            // In 2D the screen looks smaller further away.
+            if s == .screenDistance { later.append((.screenSize, now + timing.moving)) }
+            if s.changesDisplay {
+                for q: ControlWire.Query in [.stereo, .ultrawide, .anchor, .spaceMode, .screenSizeRange, .screenSize, .screenDistanceRange, .screenDistance] {
+                    later.append((q, now + timing.moving))
+                }
+            }
         }
+    }
+
+    /// Later, while the glasses are busy with a change of their display. False once that has taken too long.
+    private func tryAgain(_ job: Job) -> Bool {
+        let now = uptime(), giveUp = job.giveUp ?? now + timing.busyLimit
+        guard now < giveUp, !stopping else { return false }
+        if let i = jobs.firstIndex(where: { $0.write.type == job.write.type }) {
+            jobs[i].ticket = max(jobs[i].ticket, job.ticket)
+            jobs[i].notBefore = now + timing.busy
+            return true
+        }
+        // The user, or Horizon itself, has changed their mind meanwhile.
+        if job.isBorrow, let s = job.setting, loans[s]?.isReturning != false { return false }
+        var again = job
+        again.giveUp = giveUp
+        again.notBefore = now + timing.busy
+        jobs.append(again)
+        return true
     }
 
     // MARK: the buttons
@@ -295,8 +541,27 @@ final class ControlSession: @unchecked Sendable {
             guard let guardianURL else { throw ControlError(message: "") }
             guardian = try Guardian(executable: guardianURL, endpoint: endpoint)
             guardianDue = now + timing.guardianStart
-        } catch { dropButtons("Horizon's button guardian is missing, so the buttons were left alone.") }
+        } catch {
+            if wantButtons { dropButtons("Horizon's button guardian is missing, so the buttons were left alone.") }
+            wishes = [:] // Nothing is changed that a crash would leave behind.
+        }
         return false
+    }
+
+    private func lostGuardian(_ problem: String) {
+        guardian?.finish()
+        guardian = nil
+        wishes = [:]
+        for s in loans.keys { giveBack(s) }
+        if wantButtons || owed { dropButtons(problem) }
+    }
+
+    /// Before every change it must know how to undo, and after every one undone.
+    private func tellGuardian() {
+        var o = Owed()
+        o.buttons = owed
+        o.loans = loans.mapValues(\.owed)
+        guardian?.tell(o)
     }
 
     /// Horizon no longer wants the buttons. If the glasses may have been told otherwise, `nextRequest` puts it right.
@@ -305,12 +570,6 @@ final class ControlSession: @unchecked Sendable {
         haveButtons = false
         gestures.reset()
         state.buttonsProblem = problem
-        if !owed { releaseGuardian() }
-    }
-
-    private func releaseGuardian() {
-        guardian?.finish(restored: true)
-        guardian = nil
     }
 
     private func report(_ found: [ButtonGesture]) { for g in found { owner?.report(g, from: self) } }
@@ -322,6 +581,8 @@ final class ControlSession: @unchecked Sendable {
 
     private func publish() {
         state.buttons = haveButtons ? .horizon : wantButtons ? .takingOver : owed ? .givingBack : .glasses
+        state.borrowed = loans.mapValues(\.owed.former)
+        state.settled = settled
         owner?.publish(state, from: self)
     }
 }

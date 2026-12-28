@@ -9,12 +9,19 @@ final class ControlWireTests: XCTestCase {
         let frames = ControlWire.Query.allCases.map { ControlWire.frame($0, id: 1) } + writes.map { ControlWire.frame($0, id: 1) }
             + [ControlWire.heartbeat(nanoseconds: 1)]
         let types = Set(frames.map { Int($0.bytes[0]) << 8 | Int($0.bytes[1]) })
-        XCTAssertEqual(types, [10000, 0x271D, 0x271F, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279, 10011, 10022, 10271, 0x28A6, 10246, 10008, 10121])
+        XCTAssertEqual(types, [10000, 0x271D, 0x271F, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279, 10011, 10022, 10271, 0x28A6, 10246, 10008, 10121, 10218, 0x289C, 0x289D, 0x289F, 0x28A0])
         // A setting takes one small number in its own range, whatever is asked for.
-        XCTAssertEqual(Set(ControlWire.Setting.allCases.map(\.rawValue)), [10012, 10023, 10272, 10278, 0x28A7, 10247, 10009])
-        for s in ControlWire.Setting.allCases {
+        XCTAssertEqual(Set(ControlWire.Setting.allCases.map(\.rawValue)), [10012, 10023, 10272, 10278, 0x28A7, 10247, 10009, 10274, 0x289E, 0x28A1])
+        for s in ControlWire.Setting.allCases where s.scale == nil {
             XCTAssertEqual(ControlWire.frame(.setting(s, 99), id: 1).bytes.suffix(4), [0x1A, 2, 8, UInt8(s.range.upperBound)])
             XCTAssertEqual(ControlWire.frame(.setting(s, -1), id: 1).bytes.suffix(4), [0x1A, 2, 8, 0])
+        }
+        XCTAssertEqual(ControlWire.frame(.setting(.screenDistance, 40), id: 1).bytes.suffix(7), [0x1A, 5, 0x0D, 0, 0, 0x80, 0x40])
+        XCTAssertEqual(ControlWire.frame(.setting(.screenDistance, 9999), id: 1).bytes, ControlWire.frame(.setting(.screenDistance, 100), id: 1).bytes)
+        XCTAssertEqual(ControlWire.frame(.setting(.screenSize, 0), id: 1).bytes, ControlWire.frame(.setting(.screenSize, 80), id: 1).bytes)
+        for never: UInt16 in [10079, 10325, 10326, 10327, 10328, 10001, 10034, 10035, 10234, 10235, 10092] {
+            XCTAssertNil(ControlWire.Query(rawValue: never))
+            XCTAssertNil(ControlWire.Setting(rawValue: never))
         }
         for forbidden: UInt16 in [10079, 10325, 10326, 10327, 10328, 10274, 10278, 10405] {
             XCTAssertNil(ControlWire.Query(rawValue: forbidden))
@@ -68,6 +75,17 @@ final class ControlWireTests: XCTestCase {
         XCTAssertEqual(f.append(FakeGlasses.frame(10273, [0x80, 0, 0, 1]), at: 0), [], "the glasses' own request")
         XCTAssertEqual(f.append(FakeGlasses.key(9, down: true), at: 0), [])
         XCTAssertEqual(f.append(FakeGlasses.frame(0x272E, [1, 0, 0, 0]), at: 0), [])
+    }
+
+    /// The chip's temperature as a 1S with firmware 1.8.1 sent it, a range, and "busy".
+    func testFloatsAndBusy() {
+        var f = ControlWire.Framer()
+        XCTAssertEqual(f.append(FakeGlasses.answer(10121, id: id, [0x15, 0, 0, 0x38, 0x42]), at: 0), [.answer(.init(type: 10121, id: 9, accepted: true, real: 46))])
+        let range = f.append(FakeGlasses.answer(0x289F, id: id, [0x15, 0, 0, 0x80, 0x3F, 0x1D, 0, 0, 0x20, 0x41]), at: 0)
+        XCTAssertEqual(range, [.answer(.init(type: 0x289F, id: 9, accepted: true, real: 1, secondReal: 10))])
+        if case .answer(let a)? = range.first { XCTAssertEqual(ControlWire.Setting.screenDistance.range(in: a), 10...100) }
+        XCTAssertEqual(f.append(FakeGlasses.answer(10278, id: id, [0x08, 0x89, 0x27]), at: 0), [.answer(.init(type: 10278, id: 9, accepted: false, isBusy: true))])
+        XCTAssertNil(ControlWire.Setting.screenSize.value(in: .init(type: 1, id: 1, accepted: true, real: .nan)))
     }
 
     func testEmptyIsZeroAndUnknownIsNothing() {

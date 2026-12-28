@@ -4,6 +4,7 @@ import HorizonGlassesSimulator
 
 /// Stands in for a 1S: a display macOS takes for the glasses, and their control link on this Mac. Run the app with
 /// HORIZON_GLASSES=simulated and HORIZON_REPLAY_MOTION. Adds a display, so ask first.
+/// With --link-only there is no display, only the control link: enough for `horizon-probe settings`.
 /// Lines on standard input act on it: "unplug SECONDS", "press N", "quit".
 enum SimulatedGlasses {
     nonisolated(unsafe) static var display: HZVirtualDisplay?
@@ -19,29 +20,24 @@ enum SimulatedGlasses {
     static func main() throws {
         setvbuf(stdout, nil, _IOLBF, 0)
         let glasses = FakeGlasses(port: 52997)
-        // Ids and ranges as xreal-sense (MIT) read them from a real 1S.
-        glasses.use([
-            .init(read: 10011, write: 10012, count: 10010, value: 5, steps: 10), // brightness
-            .init(read: 10022, write: 10023, count: 10021, value: 0, steps: 3), // tint
-            .init(read: 10271, write: 10272, count: 10270, value: 4, steps: 9), // colour temperature
-            .init(read: 10277, write: 10278, count: nil, value: 0, steps: 2), // ultrawide
-            .init(read: 0x28A6, write: 0x28A7, count: nil, value: 0, steps: 2), // stabilizer
-            .init(read: 10246, write: 10247, count: nil, value: 2, steps: 6), // switches itself off after
-            .init(read: 10008, write: 10009, count: nil, value: 1, steps: 2), // sleeps when taken off
-            .init(read: 10121, write: 0, count: nil, value: 57, steps: 1), // chip temperature
-        ])
+        glasses.use(FakeGlasses.settings1S)
+        glasses.busyFor = 4
+        // Only the control link, so no display is added: for the settings.
+        let linkOnly = arguments.contains("--link-only")
         let queue = DispatchQueue(label: "plug")
         glasses.onWrite = { type, value in
             print("setting \(type) = \(value)")
-            guard type == 10278 else { return }
+            guard type == 10278, !linkOnly else { return }
             queue.async {
                 unplug()
                 Thread.sleep(forTimeInterval: 2)
                 try? plugIn(ultrawide: value == 1)
             }
         }
-        try plugIn(ultrawide: false)
-        print("READY \(display!.displayID)")
+        if linkOnly { print("READY without a display") } else {
+            try plugIn(ultrawide: false)
+            print("READY \(display!.displayID)")
+        }
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term.setEventHandler { unplug(); exit(0) }
@@ -50,7 +46,7 @@ enum SimulatedGlasses {
             while let line = readLine() {
                 let w = line.split(separator: " ").map(String.init), n = w.count > 1 ? Double(w[1]) ?? 0 : 0
                 switch w.first {
-                case "unplug": queue.async { unplug(); glasses.drop(); Thread.sleep(forTimeInterval: n); try? plugIn(ultrawide: false) }
+                case "unplug": queue.async { unplug(); glasses.drop(); Thread.sleep(forTimeInterval: n); if !linkOnly { try? plugIn(ultrawide: false) } }
                 case "press": glasses.press(UInt8(n), down: true); glasses.press(UInt8(n), down: false)
                 case "quit": unplug(); exit(0)
                 default: print("? \(line)")
