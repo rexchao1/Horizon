@@ -146,6 +146,11 @@ struct Evaluation {
             await step("focus off", 1, moving: true) { session.scene.clearFocus() }
             await step("other layout", 2, moving: true) { model.selectLayout(MonitorLayout.threeAndTop.id) } _: { all() }
             await step("two layouts at once", 2, moving: true) { model.selectLayout(MonitorLayout.four.id); model.selectLayout(MonitorLayout.two.id) } _: { all() }
+            await step("one above the other", 2, moving: true) { model.selectLayout(MonitorLayout.oneAbove.id) } _: { all() }
+            if let a = session.monitorIDs[0], let b = session.monitorIDs[1] {
+                let (p, q) = (CGDisplayBounds(a), CGDisplayBounds(b))
+                say(p.minY >= q.maxY || q.minY >= p.maxY, "and so for the pointer")
+            }
             await step("back to desk", 2, moving: true) { model.selectLayout(MonitorLayout.threeAndTop.id) } _: { all() }
             session.link.nod(to: 8)
             try? await Task.sleep(for: .seconds(1))
@@ -157,6 +162,10 @@ struct Evaluation {
             await step("paused", 3, black: true) {}
             print("     pictures while paused: \(session.captureStatistics.mapValues(\.frames))")
             await step("go on", 1) { model.isPaused = false }
+            session.link.nod(to: -32)
+            try? await Task.sleep(for: .milliseconds(450))
+            await step("a glance down", 1, moving: true) { session.link.nod(to: 0) }
+            say(!session.isAway, "a glance changes nothing")
             await step("look at the Mac", 1.5, black: true, moving: true) { session.link.nod(to: -32) } _: { session.isAway }
             await step("look up again", 1, moving: true) { session.link.nod(to: 0) } _: { !session.isAway }
             model.clearsWhenLookingAway = false
@@ -176,7 +185,7 @@ struct Evaluation {
             session.link.nod(to: 0)
             say(await until(4) { inGlasses(.tint) == 2 }, "and comes back")
             session.link.nod(to: -32)
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(450))
             session.link.nod(to: 0)
             say(!(await until(2) { inGlasses(.tint) != 2 }), "a glance leaves the tint alone")
             for (cool, name) in [(true, "cool"), (false, "not cool")] {
