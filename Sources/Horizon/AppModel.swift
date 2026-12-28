@@ -27,6 +27,10 @@ enum HorizonAction: String, CaseIterable, Identifiable {
     }
 }
 
+extension String {
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}
+
 @MainActor @Observable
 final class AppModel {
     let session: Session
@@ -138,7 +142,10 @@ final class AppModel {
         guard let undo, before != layout else { return }
         undo.registerUndo(withTarget: self) { m in
             MainActor.assumeIsolated {
+                // A layout deleted since then stays deleted, and one renamed keeps its new name.
+                guard let now = m.layouts.first(where: { $0.id == before.id }) else { return }
                 m.layout = before
+                m.layout.name = now.name
                 m.changed(change)
             }
         }
@@ -146,6 +153,7 @@ final class AppModel {
     }
 
     func saveCopy(named name: String) {
+        guard !name.isBlank else { return }
         store.selected = layout
         layout = store.duplicateSelected(name: name)
         layouts = store.layouts
@@ -153,6 +161,7 @@ final class AppModel {
     }
 
     func renameLayout(_ id: UUID, to name: String) {
+        guard !name.isBlank else { return }
         store.rename(id, to: name)
         layouts = store.layouts
         if layout.id == id { layout.name = store.selected.name }

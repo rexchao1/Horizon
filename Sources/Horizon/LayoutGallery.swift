@@ -72,7 +72,7 @@ struct LayoutTile: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .alert("Rename this layout", isPresented: $isRenaming) {
             TextField("Name", text: $newName)
-            Button("Rename") { model.renameLayout(layout.id, to: newName) }
+            Button("Rename") { model.renameLayout(layout.id, to: newName) }.disabled(newName.isBlank)
             Button("Cancel", role: .cancel) {}
         }
     }

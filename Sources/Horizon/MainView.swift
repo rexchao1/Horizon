@@ -50,7 +50,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in looks += 1 }
         .alert("Save these monitors as", isPresented: $isNaming) {
             TextField("Name", text: $newName)
-            Button("Save") { if !newName.isEmpty { model.saveCopy(named: newName) } }
+            Button("Save") { model.saveCopy(named: newName) }.disabled(newName.isBlank)
             Button("Cancel", role: .cancel) {}
         }
     }

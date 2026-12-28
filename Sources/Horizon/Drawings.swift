@@ -132,6 +132,17 @@ struct Drawings {
         guard model.layout == before else { throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Undo of a removal failed"]) }
         undo.redo()
         guard model.layout == after else { throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Redo failed"]) }
+        // What was deleted or renamed since then is left so.
+        model.saveCopy(named: "Kept")
+        let kept = model.layout.id
+        step { model.removeMonitor(1) }
+        model.renameLayout(kept, to: "Renamed")
+        undo.undo()
+        guard model.layout.name == "Renamed" else { throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Undo took back a name"]) }
+        step { model.removeMonitor(1) }
+        model.deleteLayout(kept)
+        undo.undo()
+        guard !model.layouts.contains(where: { $0.id == kept }), model.layout.id != kept else { throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Undo brought back a deleted layout"]) }
         print("Undo and redo work")
     }
 }
