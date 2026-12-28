@@ -25,7 +25,7 @@ struct SkyMap: View {
         func point(_ yaw: Double, _ pitch: Double) -> CGPoint { CGPoint(x: size.width / 2 + yaw * scale, y: size.height * SkyMap.horizon - pitch * scale) }
     }
     /// What was there when the hand went down. The scale stays too, or the map would shrink away under the pointer.
-    private struct Hold { var layout: MonitorLayout, start: Placement, space: Space }
+    private struct Hold { var layout: MonitorLayout, start: Placement, space: Space, now: MonitorLayout }
 
     @State private var hold: Hold?
     @State private var guides: [SnapGuide] = []
@@ -111,7 +111,7 @@ struct SkyMap: View {
         return ZStack {
             RoundedRectangle(cornerRadius: 8).fill(Dusk.shelf.opacity(0.75))
             RoundedRectangle(cornerRadius: 8).fill(LinearGradient(colors: [Dusk.pane.opacity(isSelected ? 0.85 : 0.50), Dusk.pane.opacity(isSelected ? 0.50 : 0.26)], startPoint: .top, endPoint: .bottom))
-            RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Dusk.light : Dusk.soft.opacity(over == p.slot ? 0.8 : 0.4), lineWidth: isSelected ? 2 : 1)
+            RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Dusk.light : Dusk.soft.opacity(over == p.slot ? 0.8 : 0.4), lineWidth: focused == p.slot ? 3 : isSelected ? 2 : 1)
             Text("\(p.slot + 1)").font(.system(size: max(16, min(h * 0.32, 54)), weight: .light)).foregroundStyle(isSelected ? Dusk.text : Dusk.soft)
         }
         .frame(width: w, height: h)
@@ -120,7 +120,7 @@ struct SkyMap: View {
         .pointerStyle(isHeld ? .grabActive : .grabIdle)
         .gesture(move(p, s))
         .simultaneousGesture(TapGesture().onEnded { selected = p.slot; focused = p.slot })
-        .focusable().focused($focused, equals: p.slot).ring(focused == p.slot, 8)
+        .focusable().focused($focused, equals: p.slot).focusEffectDisabled()
         .onMoveCommand { d in
             var q = p
             switch d {
@@ -171,7 +171,7 @@ struct SkyMap: View {
 
     private func move(_ p: Placement, _ s: Space) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global).onChanged { d in
-            if hold == nil { hold = Hold(layout: layout, start: p, space: s); selected = p.slot }
+            if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot }
             guard let hold, let i = hold.layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
             var q = hold.start
             q.yaw += d.translation.width / hold.space.scale
@@ -182,12 +182,13 @@ struct SkyMap: View {
             guides = snapped.1
             var l = hold.layout
             l.placements[i] = snapped.0.clamped()
+            self.hold?.now = l
             onChange(l)
         }.onEnded { _ in
-            guard let start = hold?.start else { return }
+            guard let held = hold else { return }
             hold = nil
             guides = []
-            onChange(layout.dropped(p.slot, from: start))
+            onChange(held.now.dropped(p.slot, from: held.start))
             onCommit("Move monitor")
         }
     }
@@ -210,7 +211,7 @@ struct SkyMap: View {
             .frame(width: 22, height: 22).contentShape(.rect)
             .pointerStyle(.frameResize(position: x < 0 ? (y < 0 ? .topLeading : .bottomLeading) : (y < 0 ? .topTrailing : .bottomTrailing)))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { d in
-                if hold == nil { hold = Hold(layout: layout, start: p, space: s); selected = p.slot }
+                if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot }
                 guard let hold, let i = hold.layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
                 // Along the diagonal, from the centre, which stays where it is.
                 let w = hold.start.apparentWidthDegrees * hold.space.scale / 2, h = hold.start.apparentHeightDegrees * hold.space.scale / 2

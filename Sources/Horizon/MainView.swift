@@ -43,7 +43,7 @@ struct MainView: View {
         .foregroundStyle(Dusk.text)
         .tint(Dusk.light)
         .environment(\.colorScheme, .dark)
-        .frame(minWidth: 900, minHeight: 640)
+        .frame(minWidth: 920, minHeight: 640)
         .onAppear { model.undo = undo }
         .onChange(of: undo) { _, new in model.undo = new }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in looks += 1 }

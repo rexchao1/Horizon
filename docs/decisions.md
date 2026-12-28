@@ -8,7 +8,7 @@ panel. The plan was to use it wherever possible. Two facts limit it:
 - It holds **one** picture: whatever arrives over the cable. That is 1920 × 1200, or 3840 × 1080 in ultrawide, about two monitors.
 - No known interface gives its fused head position to the Mac. The glasses send raw gyroscope and accelerometer readings instead, about 1000 a second.
 
-Four separately placed 1920 × 1200 monitors do not fit in one picture. So there are two modes, switched with ⌃⌥S:
+Four separately placed 1920 × 1200 monitors do not fit in one picture. So there are two modes. Horizon chooses; the wearer is never asked who holds the picture:
 
 - **Monitors around you** (default). Horizon fuses the motion readings and draws all four. Glasses in Follow, stabilizer off, or both would move the picture.
 - **Held by the glasses.** Glasses in Anchor. Horizon sends one full-size monitor untouched and the X1 holds it. Also the fallback when the glasses send no motion.
@@ -84,5 +84,15 @@ sent pixel for pixel. The glasses' own enhancement is a separate setting that Ho
 ## 6. Interface
 
 A dusk sky with one horizon line: the map *is* the space around you, and monitors are dragged where they should hang.
+The warm colour means "here": what is chosen, or the one thing to press.
+
+- **Layouts are pictures, always in sight.** The wearer used one monitor because they could not find how to open another. Built-in layouts cannot be
+  deleted, and "Put back" undoes changes to them. Files from before this turn a changed built-in layout into one of the user's own ("My single").
+- **One size control.** The picture is mono, so width and distance look the same. Distance stays at 1.6 m; `Placement.size` is the angle.
+- **Yaw is not width.** Above or below the horizon a monitor reaches further to the sides, so the old four (upper two 29° up, 44° apart) covered each
+  other. `Placement.footprint` counts this. Use it, and the ray test in `LayoutGeometryTests`, for any new layout.
+- **Views read `AppModel.look`**, plain values, so `--render-ui` can draw every state without glasses. Add a drawing for each new state.
+  SwiftUI passes no clicks or drags to a window that is not on screen, so those need a person or a visible window.
+
 In the glasses black is transparent, so Horizon draws nothing there but the monitors and one short note at a time.
 A nod or a button never answers an agent; it only opens the app that asks.

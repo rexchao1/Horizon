@@ -66,8 +66,8 @@ struct Drawings {
         model.selected = 1
         model.saveCopy(named: "Film evening")
         try main(on, "own-layouts")
-        try main(on, "smallest", NSSize(width: 900, height: 640))
-        try main(Look(glasses: "XREAL 1S", mayRecord: false), "smallest-permission", NSSize(width: 900, height: 640))
+        try main(on, "smallest", NSSize(width: 920, height: 640))
+        try main(Look(glasses: "XREAL 1S", mayRecord: false), "smallest-permission", NSSize(width: 920, height: 640))
         try main(on, "large", NSSize(width: 1600, height: 1000))
 
         try draw(MenuPanel(model: model), nil, "menu-stopped", look: idle, model)

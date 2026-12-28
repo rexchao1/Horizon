@@ -55,7 +55,7 @@ struct MenuPanel: View {
 
     private var layouts: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-            ForEach(model.layouts) { LayoutTile(model: model, layout: $0, pictureHeight: 28, namesRecommended: false) }
+            ForEach(model.layouts) { LayoutTile(model: model, layout: $0, pictureHeight: 28, isFull: false) }
         }
     }
 

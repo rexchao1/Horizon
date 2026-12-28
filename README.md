@@ -34,7 +34,7 @@ monitors itself. If the screens ever look wrong: quit Horizon, unplug the glasse
 | 1 to 4 | Focus a monitor: it comes to the front, pixel for pixel. Again to leave |
 | F, Tab | Focus the one you look at, or the next one |
 | R, ⇧R | Recenter, or recenter and set this head position as level |
-| S | One steady monitor, held by the glasses' own chip, or all of them around you |
+| H | Pause, or show the picture again |
 | P | Bring the pointer to where you look |
 | E | Text enhancement, on or off |
 | G | Glance: time, agents, music |
