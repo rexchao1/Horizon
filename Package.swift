@@ -13,9 +13,12 @@ let package = Package(
         .target(name: "HorizonCore", swiftSettings: swift5),
         .target(name: "HorizonRender", dependencies: ["HorizonCore"], swiftSettings: swift5),
         .target(name: "HorizonSystem", dependencies: ["HorizonCore", "CVirtualDisplay"], swiftSettings: swift5),
+        // Optional hands-free inputs. Nothing here prompts or touches a device until start().
+        .target(name: "HorizonInputs", swiftSettings: swift5),
         .executableTarget(name: "Horizon", dependencies: ["HorizonCore", "HorizonRender", "HorizonSystem"], swiftSettings: swift5),
         .executableTarget(name: "horizon-probe", dependencies: ["HorizonCore", "HorizonRender", "HorizonSystem"], swiftSettings: swift5),
         .testTarget(name: "HorizonCoreTests", dependencies: ["HorizonCore"], resources: [.copy("Fixtures")], swiftSettings: swift5),
+        .testTarget(name: "HorizonInputsTests", dependencies: ["HorizonInputs"], swiftSettings: swift5),
         .testTarget(name: "HorizonRenderTests", dependencies: ["HorizonRender", "HorizonCore"], swiftSettings: swift5),
     ]
 )
