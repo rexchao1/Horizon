@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HorizonCore
 
 /// The control thread. Everything but the mailbox belongs to that thread alone.
 final class ControlSession: @unchecked Sendable {
@@ -257,6 +258,7 @@ final class ControlSession: @unchecked Sendable {
             if answer != nil { known.insert(q); unanswered = 0 } else if known.contains(q) { unanswered += 1 }
             switch q {
             case .firmwareVersion: state.firmware = ok ? answer?.text : nil
+            case .factoryCalibration: state.calibration = ok ? answer?.text.flatMap(GlassesCalibration.init(json:)) : nil
             case .stereo: state.is3D = answer?.flag
             case .ultrawide: state.isUltrawide = answer?.flag
             case .anchor: state.anchorOn = answer?.flag

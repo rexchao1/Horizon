@@ -8,7 +8,7 @@ final class ControlWireTests: XCTestCase {
         let frames = ControlWire.Query.allCases.map { ControlWire.frame($0, id: 1) } + writes.map { ControlWire.frame($0, id: 1) }
             + [ControlWire.heartbeat(nanoseconds: 1)]
         let types = Set(frames.map { Int($0.bytes[0]) << 8 | Int($0.bytes[1]) })
-        XCTAssertEqual(types, [10000, 0x271D, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279])
+        XCTAssertEqual(types, [10000, 0x271D, 0x271F, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279])
         for forbidden: UInt16 in [10079, 10325, 10326, 10327, 10328, 10274, 10278, 10405] {
             XCTAssertNil(ControlWire.Query(rawValue: forbidden))
             XCTAssertFalse(types.contains(Int(forbidden)))

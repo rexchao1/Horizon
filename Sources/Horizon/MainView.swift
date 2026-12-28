@@ -173,7 +173,7 @@ private struct LiveMap: View {
         let live = model.session.phase == .running && model.session.isGlassesSession
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !live)) { _ in
             let scene = model.session.scene
-            let q = Angles.yawPitch(of: scene.head(at: CACurrentMediaTime()))
+            let q = scene.headInLayout(at: CACurrentMediaTime())
             SkyMap(layout: model.layout, selected: $model.selected, head: q, optics: scene.optics, isLive: live,
                    onMove: { model.update($0) }, onCommit: { model.commit() })
         }

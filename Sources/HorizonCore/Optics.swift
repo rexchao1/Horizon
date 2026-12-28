@@ -5,24 +5,25 @@ import simd
 public struct Optics: Equatable, Sendable {
     public var pixelsWide: Int
     public var pixelsHigh: Int
-    public var diagonalFOVDegrees: Double
+    /// Focal lengths in pixels. Too short a focal length and monitors drift along with every turn of the head.
+    public var focal: SIMD2<Double>
 
-    public init(pixelsWide: Int, pixelsHigh: Int, diagonalFOVDegrees: Double) {
+    public init(pixelsWide: Int, pixelsHigh: Int, focal: SIMD2<Double>) {
         self.pixelsWide = pixelsWide
         self.pixelsHigh = pixelsHigh
-        self.diagonalFOVDegrees = diagonalFOVDegrees
+        self.focal = focal
     }
 
-    /// Published XREAL 1S figures: 1920 × 1200 per eye, 52° diagonal.
-    public static let xreal1S = Optics(pixelsWide: 1920, pixelsHigh: 1200, diagonalFOVDegrees: 52)
+    /// The factory's figures of one 1S: 42.2° × 27.3°, 49° diagonal, not the advertised 52°. The connected glasses' own replace them.
+    public static let xreal1S = Optics(pixelsWide: 1920, pixelsHigh: 1200, focal: SIMD2(2487, 2467))
+
+    /// The calibration counts in the glasses' own pixels.
+    public init(_ c: GlassesCalibration) {
+        self.init(pixelsWide: 1920, pixelsHigh: 1200, focal: c.focal * (1920 / Double(c.pixels.x)))
+    }
 
     /// Tangents of half the horizontal and vertical field of view.
-    public var halfTangents: SIMD2<Double> {
-        let diagonal = tan(diagonalFOVDegrees * .pi / 360)
-        let w = Double(pixelsWide), h = Double(pixelsHigh)
-        let length = (w * w + h * h).squareRoot()
-        return SIMD2(diagonal * w / length, diagonal * h / length)
-    }
+    public var halfTangents: SIMD2<Double> { SIMD2(Double(pixelsWide), Double(pixelsHigh)) / 2 / focal }
 
     public var horizontalFOVDegrees: Double { atan(halfTangents.x) * 360 / .pi }
     public var verticalFOVDegrees: Double { atan(halfTangents.y) * 360 / .pi }

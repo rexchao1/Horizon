@@ -4,9 +4,10 @@ Horizon as a whole is **GPL-3.0** (see `../LICENSE`), because it adapts parts of
 
 | Project | Licence | What Horizon uses |
 | --- | --- | --- |
-| [Pocket XR for Mac](https://github.com/pocket-xr/pocket-xr-mac) `1231572` | GPL-3.0 | Adapted code: glasses control protocol and USB ids. Adapted know-how: virtual display and output window workarounds. Files that adapt its code say so at the top. |
+| [Pocket XR for Mac](https://github.com/pocket-xr/pocket-xr-mac) `1231572` | GPL-3.0 | Adapted code: glasses control protocol, USB ids, motion prediction. Adapted know-how: virtual display and output window workarounds. Files that adapt its code say so at the top. |
 | [one-xr](https://github.com/Skarian/one-xr) | MIT | Motion stream facts, and two seconds of its recorded stream as a test fixture (`Tests/HorizonCoreTests/Fixtures`). |
 | [xr-tools](https://github.com/0xcaff/xr-tools), [xreal-one-cli](https://github.com/georgehorrell/xreal-one-cli), [xreal_one_driver](https://github.com/rohitsangwan01/xreal_one_driver) | MIT | Protocol facts (buttons, axes). |
+| [xreal-spatial-desk](https://github.com/jerryfane/xreal-spatial-desk) | MIT | Facts only: the command that reads the factory calibration, and what its fields mean. |
 | [AR Workspace Manager for XREAL](https://github.com/dripster82/ar_workspace_manager_for_xreal) | PolyForm Noncommercial | **No code.** It was read, and its published findings informed design. Its licence cannot be combined with GPL-3.0 in one distributed app, so do not copy from it. |
 
 Personal use is unrestricted. If Horizon is ever given to anyone else, its full source must be offered to them under GPL-3.0.

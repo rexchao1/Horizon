@@ -33,18 +33,18 @@ enum Freshness {
     }
 
     static let motions: [Motion] = [
-        // Peaks: 47° in 0.3 s is 294°/s, in 0.45 s 196°/s, in 0.8 s 110°/s.
-        Motion(name: "fast glance, from rest", seconds: 8, look: path([Step(at: 5, yaw: 47, pitch: 0, takes: 0.3, overshoot: 0.1)])),
-        Motion(name: "medium glance, from rest", seconds: 8, look: path([Step(at: 5, yaw: -47, pitch: 0, takes: 0.45, overshoot: 0.06)])),
-        Motion(name: "calm glance, from rest", seconds: 8, look: path([Step(at: 5, yaw: 0, pitch: 31, takes: 0.8)])),
-        Motion(name: "glance, back after 2 s", seconds: 12, look: path([Step(at: 5, yaw: 47, pitch: 0, takes: 0.35, overshoot: 0.08), Step(at: 7.5, yaw: 0, pitch: 0, takes: 0.35, overshoot: 0.08)])),
-        Motion(name: "sweep across all, 94°", seconds: 8, look: path(from: (-47, 0), [Step(at: 5, yaw: 47, pitch: 0, takes: 0.6, overshoot: 0.05)])),
-        Motion(name: "Arc: far monitor, 94°", layout: MonitorLayout.presets[3], seconds: 8, look: path(from: (23.5, 0), [Step(at: 5, yaw: -70.5, pitch: 0, takes: 0.6, overshoot: 0.05)])),
-        Motion(name: "Quad: diagonal", layout: MonitorLayout.presets[2], seconds: 8, look: path(from: (-23.5, 0), [Step(at: 5, yaw: 23.5, pitch: 31, takes: 0.4, overshoot: 0.08)])),
-        Motion(name: "slow pan, 10°/s", seconds: 16, look: { t in (min(max(t - 3, 0) * 10, 94) - 47, 0) }),
-        Motion(name: "reversals", seconds: 9, look: path([Step(at: 5, yaw: 30, pitch: 0, takes: 0.3), Step(at: 5.2, yaw: -40, pitch: 0, takes: 0.35), Step(at: 5.5, yaw: 47, pitch: 5, takes: 0.4)])),
+        // Peaks: 44° in 0.3 s is 288°/s, in 0.45 s 196°/s, in 0.8 s 110°/s.
+        Motion(name: "fast glance, from rest", seconds: 8, look: path([Step(at: 5, yaw: 44, pitch: 0, takes: 0.3, overshoot: 0.1)])),
+        Motion(name: "medium glance, from rest", seconds: 8, look: path([Step(at: 5, yaw: -44, pitch: 0, takes: 0.45, overshoot: 0.06)])),
+        Motion(name: "calm glance, from rest", seconds: 8, look: path([Step(at: 5, yaw: 0, pitch: 29, takes: 0.8)])),
+        Motion(name: "glance, back after 2 s", seconds: 12, look: path([Step(at: 5, yaw: 44, pitch: 0, takes: 0.35, overshoot: 0.08), Step(at: 7.5, yaw: 0, pitch: 0, takes: 0.35, overshoot: 0.08)])),
+        Motion(name: "sweep across all, 88°", seconds: 8, look: path(from: (-44, 0), [Step(at: 5, yaw: 44, pitch: 0, takes: 0.6, overshoot: 0.05)])),
+        Motion(name: "Arc: far monitor, 88°", layout: MonitorLayout.presets[3], seconds: 8, look: path(from: (22, 0), [Step(at: 5, yaw: -66, pitch: 0, takes: 0.6, overshoot: 0.05)])),
+        Motion(name: "Quad: diagonal", layout: MonitorLayout.presets[2], seconds: 8, look: path(from: (-22, 0), [Step(at: 5, yaw: 22, pitch: 29, takes: 0.4, overshoot: 0.08)])),
+        Motion(name: "slow pan, 10°/s", seconds: 16, look: { t in (min(max(t - 3, 0) * 10, 88) - 44, 0) }),
+        Motion(name: "reversals", seconds: 9, look: path([Step(at: 5, yaw: 30, pitch: 0, takes: 0.3), Step(at: 5.2, yaw: -40, pitch: 0, takes: 0.35), Step(at: 5.5, yaw: 44, pitch: 5, takes: 0.4)])),
         Motion(name: "looking around, 20 s", seconds: 25, look: path((0..<11).map { i in
-            let targets = [(47.0, 0.0), (0, 0), (0, 31), (-47, 0), (47, 0), (0, 31), (47, 0), (0, 0), (-47, 0), (0, 31), (0, 0)]
+            let targets = [(44.0, 0.0), (0, 0), (0, 29), (-44, 0), (44, 0), (0, 29), (44, 0), (0, 0), (-44, 0), (0, 29), (0, 0)]
             return Step(at: 4 + Double(i) * 1.9, yaw: targets[i].0, pitch: targets[i].1, takes: 0.32 + 0.05 * Double(i % 4), overshoot: 0.07)
         })),
         Motion(name: "still", seconds: 20, look: { t in (0.15 * sin(1.7 * t), 0.2 * sin(1.3 * t)) }),
@@ -251,7 +251,7 @@ enum Freshness {
         var policy = CapturePolicy()
         policy.lowerAfter = 1
         return { tracker, scene, t in
-            let head = tracker.orientation()
+            let head = tracker.orientation
             return policy.update(Dictionary(uniqueKeysWithValues: scene.panels(at: t).map { ($0.slot, SpatialScene.visibility(of: $0, head: head, optics: scene.optics)) }), at: t)
         }
     })
@@ -260,7 +260,7 @@ enum Freshness {
         Setup(name: name, every: 1.0 / 120, make: {
             var policy = CapturePolicy(), forecast = HeadForecast()
             return { tracker, scene, t in
-                let head = tracker.orientation()
+                let head = tracker.orientation
                 let poses = forecast.poses(head: head, velocity: tracker.angularVelocity, at: t)
                 return policy.update(scene.visibility(head: head, forecast: poses, at: t, standby: standby), at: t)
             }

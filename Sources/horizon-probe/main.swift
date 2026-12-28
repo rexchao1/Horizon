@@ -27,6 +27,7 @@ case "replay": try replay()
 case "text": try textQuality()
 case "imu": imu()
 case "control": control()
+case "calibration": calibration()
 case "freshness": try Freshness.main()
 case "displays":
     guard flag("changes-my-displays") else {
@@ -56,6 +57,7 @@ default:
     horizon-probe control --seconds N [--take-buttons]
                                                Reads the glasses' settings and button presses. Only with
                                                --take-buttons does it change anything: Horizon gets the buttons, then gives them back.
+    horizon-probe calibration                  What the factory measured on these glasses. Reads only; leaves out the serial number.
     horizon-probe displays --count N [--hidpi] [--cycles N] [--seconds N] [--hang] --changes-my-displays
                                                Creates real virtual monitors, measures them, removes them.
     """)
@@ -148,10 +150,10 @@ func replay() throws {
     for (i, s) in samples.enumerated() {
         tracker.add(s)
         if tracker.isStill { still += 1 }
-        let up = tracker.orientation().act(tracker.mount.toHead.act(simd_normalize(s.accel)))
+        let up = tracker.orientation.act(tracker.mount.toHead.act(simd_normalize(s.accel)))
         tilt.add(acos(min(1, up.y)) * 180 / .pi)
         if i % 2000 == 0 {
-            let r = Angles.yawPitch(of: tracker.orientation())
+            let r = Angles.yawPitch(of: tracker.orientation)
             print("  t \(f(s.time - samples[0].time, 1)) s  yaw \(f(r.yaw, 1))  pitch \(f(r.pitch, 1))  bias \(tracker.bias.x.formatted()) \(tracker.bias.y.formatted()) \(tracker.bias.z.formatted())")
         }
     }
@@ -171,12 +173,34 @@ func imu() {
     print("Hold still for two seconds, then turn RIGHT (yaw must rise), then look UP (pitch must rise).")
     for i in 0..<(seconds * 4) {
         Thread.sleep(forTimeInterval: 0.25)
-        if i == 8 { store.level() }
+        if i == 8 { store.recenter() }
         let r = Angles.yawPitch(of: store.orientation(at: CACurrentMediaTime()))
         print("  \(link.status)  yaw \(f(r.yaw, 1))  pitch \(f(r.pitch, 1))  \(f(store.speed, 1))°/s  age \(f(store.age * 1000, 1)) ms  samples \(link.statistics.imu)")
     }
-    print("Sensor tilt used: \(f(store.mount.pitchDegrees, 1))°")
     link.stop()
+}
+
+func calibration() {
+    let glasses = GlassesControl()
+    glasses.start()
+    let end = Date(timeIntervalSinceNow: 12)
+    while Date() < end, glasses.state.calibration == nil { Thread.sleep(forTimeInterval: 0.1) }
+    let state = glasses.state
+    glasses.stop()
+    guard let c = state.calibration else {
+        print("No usable calibration. Link \(state.link), firmware \(state.firmware ?? "no answer").")
+        exit(1)
+    }
+    func say(_ v: SIMD3<Double>, _ digits: Int = 4) -> String { "\(f(v.x, digits)) \(f(v.y, digits)) \(f(v.z, digits))" }
+    for (name, e) in [("left", c.left), ("right", c.right)] {
+        let q = e.sensorFromPicture, turn = q.axis * q.angle * 180 / .pi
+        print("\(name): focal \(f(e.focal.x, 1)) \(f(e.focal.y, 1))  centre \(f(e.centre.x, 1)) \(f(e.centre.y, 1))  turned against the sensor \(q.angle == 0 ? "0" : say(turn, 2))°")
+    }
+    let half = SIMD2(Double(c.pixels.x), Double(c.pixels.y)) / 2 / c.focal
+    print("picture \(c.pixels.x) x \(c.pixels.y)  view \(f(2 * atan(half.x) * 180 / .pi)) x \(f(2 * atan(half.y) * 180 / .pi))°, diagonal \(f(2 * atan(simd_length(half)) * 180 / .pi))°")
+    print("gyro bias \(say(c.gyroBias, 5)) rad/s, by temperature: " + c.gyroBiasByTemperature.map { "\(f($0.temperature, 0))°C \(say($0.bias, 5))" }.joined(separator: ", "))
+    print("gyro matrix \([c.gyroMatrix.transpose.columns.0, c.gyroMatrix.transpose.columns.1, c.gyroMatrix.transpose.columns.2].map { say($0) }.joined(separator: " | "))")
+    print("accelerometer bias \(say(c.accelBias))")
 }
 
 /// Never prints the factory calibration: it holds the serial number.

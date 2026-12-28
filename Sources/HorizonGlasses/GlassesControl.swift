@@ -1,4 +1,5 @@
 import Foundation
+import HorizonCore
 
 /// The glasses' control channel. Reads their settings and changes nothing until asked: the only writes are
 /// `takeOverButtons`, `giveBackButtons`, `follow` and `recentreCanvas`.
@@ -24,6 +25,7 @@ public final class GlassesControl: @unchecked Sendable {
     public struct State: Equatable, Sendable {
         public var link = Link.off
         public var firmware: String?
+        public var calibration: GlassesCalibration?
         public var is3D: Bool?
         public var isUltrawide: Bool?
         public var anchorOn: Bool?

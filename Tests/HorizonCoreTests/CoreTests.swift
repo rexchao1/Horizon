@@ -6,9 +6,9 @@ import XCTest
 final class OpticsAndSceneTests: XCTestCase {
     let optics = Optics.xreal1S
 
-    func testPublished1SFieldOfView() {
-        XCTAssertEqual(optics.horizontalFOVDegrees, 44.9, accuracy: 0.1)
-        XCTAssertEqual(optics.verticalFOVDegrees, 28.97, accuracy: 0.1)
+    func testMeasured1SFieldOfView() {
+        XCTAssertEqual(optics.horizontalFOVDegrees, 42.2, accuracy: 0.1)
+        XCTAssertEqual(optics.verticalFOVDegrees, 27.3, accuracy: 0.1)
     }
 
     func testPixelExactWidthFillsTheViewAtAnyDistance() {

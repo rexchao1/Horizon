@@ -23,6 +23,7 @@ final class SceneState: @unchecked Sendable {
     private var steadySlot = 0
     private var enhances = true
     private var live = false
+    private var placing = false
     private var rehearsalHead = (yaw: 0.0, pitch: 0.0)
     private var note: (from: CFTimeInterval, until: CFTimeInterval)?
 
@@ -56,7 +57,32 @@ final class SceneState: @unchecked Sendable {
     }
     var currentSteadySlot: Int { lock.withLock { steadySlot } }
     var focusedSlot: Int? { lock.withLock { mode == .steady ? steadySlot : scene.focusedSlot } }
-    var optics: Optics { lock.withLock { scene.optics } }
+    var optics: Optics {
+        get { lock.withLock { scene.optics } }
+        set { lock.withLock { scene.optics = newValue } }
+    }
+
+    /// While true the monitors stay in front of the head, so the wearer can choose where they will hang.
+    var isPlacing: Bool {
+        get { lock.withLock { placing } }
+        set { lock.withLock { placing = newValue; if newValue { scene.place(yaw: 0, pitch: 0) } } }
+    }
+
+    /// Hangs the monitors where the head looks, or with `level` straight ahead at the height of the horizon.
+    func place(level: Bool = false) {
+        pose.recenter()
+        let pitch = level ? 0 : Angles.yawPitch(of: pose.orientation(at: CACurrentMediaTime())).pitch
+        lock.withLock {
+            placing = false
+            scene.place(yaw: 0, pitch: pitch)
+        }
+    }
+
+    /// The head as the layout counts it, for the map.
+    func headInLayout(at time: CFTimeInterval) -> (yaw: Double, pitch: Double) {
+        let q = Angles.yawPitch(of: head(at: time))
+        return lock.withLock { (Angles.wrap(q.yaw - scene.origin.yaw), q.pitch - scene.origin.pitch) }
+    }
 
     func turnRehearsal(yaw: Double, pitch: Double) {
         lock.withLock { rehearsalHead = (Angles.wrap(yaw), min(max(pitch, -60), 60)) }
@@ -64,7 +90,8 @@ final class SceneState: @unchecked Sendable {
     var rehearsal: (yaw: Double, pitch: Double) { lock.withLock { rehearsalHead } }
 
     func head(at time: CFTimeInterval) -> simd_quatd {
-        let (live, r) = lock.withLock { (self.live, rehearsalHead) }
+        let (live, placing, r) = lock.withLock { (self.live, self.placing, rehearsalHead) }
+        if live, placing { return simd_quatd(ix: 0, iy: 0, iz: 0, r: 1) }
         return live ? pose.orientation(at: time) : Angles.orientation(yawDegrees: r.yaw, pitchDegrees: r.pitch)
     }
 

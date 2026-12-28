@@ -47,7 +47,7 @@ final class IMUStreamTests: XCTestCase {
         var worst = 0.0
         for s in parser.append(Self.recording) {
             tracker.add(s)
-            let up = tracker.orientation().act(tracker.mount.toHead.act(simd_normalize(s.accel)))
+            let up = tracker.orientation.act(tracker.mount.toHead.act(simd_normalize(s.accel)))
             worst = max(worst, acos(min(1, up.y)) * 180 / .pi)
         }
         XCTAssertTrue(tracker.isReady)
@@ -59,7 +59,7 @@ final class HeadTrackerTests: XCTestCase {
     /// Feeds a scripted head motion through a simulated One series sensor.
     func simulate(_ tracker: inout HeadTracker, from t0: Double, seconds: Double, rate: Double = 1000, bias: SIMD3<Double> = .zero,
                   tilt: Double = 0, pose: (Double) -> simd_quatd) {
-        let mount = SensorMount(pitchDegrees: tilt).toHead
+        let mount = SensorMount(sensorFromPicture: simd_quatd(angle: tilt * .pi / 180, axis: SIMD3(1, 0, 0))).toHead
         let dt = 1 / rate
         for i in 0..<Int(seconds * rate) {
             let t = Double(i) * dt
@@ -78,9 +78,9 @@ final class HeadTrackerTests: XCTestCase {
         var t = HeadTracker()
         simulate(&t, from: 1, seconds: 1, pose: still())
         simulate(&t, from: 2, seconds: 1) { Angles.orientation(yawDegrees: 40 * $0, pitchDegrees: 0) }
-        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).yaw, 40, accuracy: 0.2)
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation).yaw, 40, accuracy: 0.2)
         simulate(&t, from: 3, seconds: 1) { Angles.orientation(yawDegrees: 40, pitchDegrees: 20 * $0) }
-        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, 20, accuracy: 0.2)
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation).pitch, 20, accuracy: 0.2)
     }
 
     /// Through the tracker, so a wrong axis or sign in the forecast shows.
@@ -90,12 +90,12 @@ final class HeadTrackerTests: XCTestCase {
             var t = HeadTracker(), forecast = HeadForecast(), time = 1.0
             simulate(&t, from: 1, seconds: 2, pose: still())
             time = 3
-            _ = forecast.poses(head: t.orientation(), velocity: t.angularVelocity, at: time)
-            XCTAssertEqual(scene.visibility(head: t.orientation(), forecast: forecast.poses(head: t.orientation(), velocity: t.angularVelocity, at: time + 0.008), at: time),
+            _ = forecast.poses(head: t.orientation, velocity: t.angularVelocity, at: time)
+            XCTAssertEqual(scene.visibility(head: t.orientation, forecast: forecast.poses(head: t.orientation, velocity: t.angularVelocity, at: time + 0.008), at: time),
                            [0: .visible, 1: .near, 2: .near, 3: .near])
             // A turn of 100°/s, caught after 1°, before the neighbour 2.3° away is in view.
             simulate(&t, from: time, seconds: 0.01) { Angles.orientation(yawDegrees: yaw * 100 * $0, pitchDegrees: pitch * 100 * $0) }
-            let head = t.orientation()
+            let head = t.orientation
             XCTAssertNotEqual(SpatialScene.visibility(of: scene.panels(at: 0).first { $0.slot == ahead }!, head: head, optics: .xreal1S), .visible)
             let wanted = scene.visibility(head: head, forecast: forecast.poses(head: head, velocity: t.angularVelocity, at: time + 0.016), at: time)
             XCTAssertEqual(wanted.filter { $0.value == .visible }.keys.sorted(), [0, ahead])
@@ -108,7 +108,7 @@ final class HeadTrackerTests: XCTestCase {
         simulate(&t, from: 0, seconds: 3, bias: bias, pose: still())
         t.recenter()
         simulate(&t, from: 3, seconds: 60, bias: bias, pose: still())
-        XCTAssertLessThan(Angles.between(t.orientation(), Angles.orientation(yawDegrees: 0, pitchDegrees: 0)), 0.1)
+        XCTAssertLessThan(Angles.between(t.orientation, Angles.orientation(yawDegrees: 0, pitchDegrees: 0)), 0.1)
     }
 
     func testSlowUnevenTurnIsNotLearnedAsBias() {
@@ -116,7 +116,7 @@ final class HeadTrackerTests: XCTestCase {
         simulate(&t, from: 0, seconds: 3, pose: still())
         // Speeds up gently from rest: quiet within each half second, different between them.
         simulate(&t, from: 3, seconds: 4) { Angles.orientation(yawDegrees: 0.35 * $0 * $0, pitchDegrees: 0) }
-        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).yaw, 5.6, accuracy: 0.3)
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation).yaw, 5.6, accuracy: 0.3)
         XCTAssertLessThan(simd_length(t.bias), 0.002)
     }
 
@@ -125,31 +125,57 @@ final class HeadTrackerTests: XCTestCase {
         simulate(&t, from: 0, seconds: 1, pose: still(0, 15))
         simulate(&t, from: 1, seconds: 1) { Angles.orientation(yawDegrees: 30 * $0, pitchDegrees: 15) }
         t.recenter()
-        let r = Angles.yawPitch(of: t.orientation())
+        let r = Angles.yawPitch(of: t.orientation)
         XCTAssertEqual(r.yaw, 0, accuracy: 0.01)
         XCTAssertEqual(r.pitch, 15, accuracy: 0.2)
     }
 
-    func testLevelCancelsSensorTilt() {
-        // The recorded One series sensor reads about 27° down; a level turn must then stay level.
-        var t = HeadTracker()
-        simulate(&t, from: 0, seconds: 1, tilt: -27, pose: still())
-        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, -27, accuracy: 0.2)
-        t.level()
-        XCTAssertEqual(t.mount.pitchDegrees, -27, accuracy: 0.2)
-        simulate(&t, from: 1, seconds: 1, tilt: -27) { Angles.orientation(yawDegrees: 50 * $0, pitchDegrees: 0) }
-        XCTAssertLessThan(Angles.between(t.orientation(), Angles.orientation(yawDegrees: 50, pitchDegrees: 0)), 0.5)
+    /// Seen on the glasses: a tilt of 7° taken from the wearer's posture made the monitor move in arcs.
+    func testCalibrationKeepsTurnsLevel() throws {
+        let c = try XCTUnwrap(GlassesCalibration(json: Self.json(pitch: -7)))
+        XCTAssertNil(GlassesCalibration(json: Self.json(pitch: -7).replacingOccurrences(of: "2490", with: "24900")))
+        let bias = SIMD3(0.001, 0.002, 0.003)
+        func worst(_ calibrated: Bool) -> Double {
+            var t = HeadTracker()
+            if calibrated { t.calibrate(c) }
+            simulate(&t, from: 0, seconds: 1, bias: bias, tilt: -7, pose: still())
+            t.recenter()
+            var worst = 0.0
+            for i in 0..<8 {
+                let from = 10.0 * Double(i)
+                simulate(&t, from: 1 + Double(i) / 8, seconds: 0.125, bias: bias, tilt: -7) { Angles.orientation(yawDegrees: from + 80 * $0, pitchDegrees: 0) }
+                worst = max(worst, Angles.between(t.orientation, Angles.orientation(yawDegrees: from + 10, pitchDegrees: 0)))
+            }
+            return worst
+        }
+        XCTAssertLessThan(worst(true), 0.05)
+        XCTAssertGreaterThan(worst(false), 5)
     }
 
-    func testPredictionReducesLatencyErrorAndIsBounded() {
-        var t = HeadTracker()
-        simulate(&t, from: 0, seconds: 1, pose: still())
+    static func json(pitch: Double) -> String {
+        let q = simd_quatd(angle: pitch * .pi / 180, axis: SIMD3(1, 0, 0)), k = "[2490,0,960,0,2470,600,0,0,1]", turn = "[\(q.imag.x),0,0,\(q.real)]", one = "[1,0,0,0,1,0,0,0,1]"
+        return #"{"FSN":"x","IMU":{"device_1":{"gyro_bias_temp_data":[{"temp":24,"bias":[0.001,0.002,0.003]}],"imu_intrinsics":{"gyro_bias":[0,0,0],"gyro_calib_mat":\#(one),"accl_bias":[0,0,0],"accl_calib_mat":\#(one)}}},"display":{"resolution":[1920,1200],"k_left_display":\#(k),"k_right_display":\#(k),"target_q_left_display":\#(turn),"target_q_right_display":\#(turn)}}"#
+    }
+
+    func testPredictionReachesTheFrameAndIsBounded() {
+        var p = HeadPredictor()
         let pose: (Double) -> simd_quatd = { Angles.orientation(yawDegrees: 100 * $0, pitchDegrees: 0) }
-        simulate(&t, from: 1, seconds: 0.5, pose: pose)
-        let truth = pose(0.5 + 0.016)
-        XCTAssertLessThan(Angles.between(t.orientation(ahead: 0.016), truth), 0.15)
-        XCTAssertGreaterThan(Angles.between(t.orientation(), truth), 1.4)
-        XCTAssertLessThan(Angles.between(t.orientation(ahead: 5), t.orientation()), 3.2)
+        for i in 0...500 { p.add(pose(Double(i) / 1000), SIMD3(0, -100 * .pi / 180, 0), Double(i) / 1000) }
+        XCTAssertLessThan(Angles.between(p.predict(0.53)!, pose(0.53)), 0.05)
+        XCTAssertLessThan(Angles.between(p.predict(5)!, pose(0.5)), 8.1)
+    }
+
+    func testSampleClockIgnoresBursts() {
+        var c = SampleClock()
+        _ = c.toHost(100, arrived: 7.002)
+        XCTAssertEqual(c.toHost(100.001, arrived: 7.001), 7.001, accuracy: 1e-6)
+        XCTAssertEqual(c.toHost(100.002, arrived: 7.012), 7.002, accuracy: 1e-5)
+    }
+
+    func testPlacingBringsTheMonitorToTheGaze() {
+        var scene = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 5, pitch: 8)]), optics: .xreal1S)
+        scene.place(yaw: 0, pitch: -12)
+        XCTAssertLessThan(Angles.between(scene.panels(at: 0)[0].orientation, Angles.orientation(yawDegrees: 0, pitchDegrees: -12)), 1e-4)
     }
 
     /// The sign was wrong until it was tried on a real 1S.
@@ -164,16 +190,16 @@ final class HeadTrackerTests: XCTestCase {
         simulate(&t, from: 0, seconds: 2, pose: still())
         let bias = t.bias
         simulate(&t, from: 10, seconds: 0.2, pose: still(0, -50))
-        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, -50, accuracy: 0.5)
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation).pitch, -50, accuracy: 0.5)
         XCTAssertLessThan(simd_length(t.bias - bias), 0.001)
     }
 
     func testGapDoesNotSpin() {
         var t = HeadTracker()
         simulate(&t, from: 0, seconds: 1, pose: still())
-        let before = t.orientation()
+        let before = t.orientation
         t.add(IMUSample(time: 9, gyro: SIMD3(2, 2, 2), accel: SIMD3(0, -9.81, 0)))
         t.add(IMUSample(time: 3, gyro: SIMD3(2, 2, 2), accel: SIMD3(0, -9.81, 0)))
-        XCTAssertLessThan(Angles.between(before, t.orientation(ahead: 0.02)), 0.01)
+        XCTAssertLessThan(Angles.between(before, t.orientation), 0.01)
     }
 }

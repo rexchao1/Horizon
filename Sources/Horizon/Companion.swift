@@ -129,6 +129,8 @@ final class Companion {
         schedule()
     }
 
+    func say(_ title: String, _ detail: String) { present(title: title, detail: detail, seconds: 2) }
+
     private func present(title: String, detail: String, urgent: Bool = false, seconds: Double) {
         guard session.phase == .running else { return }
         session.compositor.setNote(NoteCard.make(title: title, detail: detail, isUrgent: urgent))

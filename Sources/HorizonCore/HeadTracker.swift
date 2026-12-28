@@ -1,18 +1,17 @@
 import Foundation
 import simd
 
-/// How the motion sensor sits in the frame: sensor axes to head axes (+x right, +y up, −z forward).
-public struct SensorMount: Codable, Equatable, Sendable {
-    /// Added by `level`: the sensor's tilt relative to the picture, in degrees.
-    public var pitchDegrees: Double
-    public init(pitchDegrees: Double = 0) { self.pitchDegrees = pitchDegrees }
+/// How the motion sensor sits against the picture: sensor axes to head axes (+x right, +y up, −z forward).
+public struct SensorMount: Equatable, Sendable {
+    /// From the factory calibration. A wrong value here makes monitors swing in arcs as the head turns, so it is never
+    /// guessed from how the wearer happens to hold their head.
+    public var sensorFromPicture: simd_quatd
+    public init(sensorFromPicture: simd_quatd = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)) { self.sensorFromPicture = sensorFromPicture }
 
     /// XREAL 1S: right = +X, up = −Y, back = −Z. Measured on a worn 1S (firmware 1.8.1): turning right,
     /// looking up and looking down all read true. Drivers for the One have right = −X and back = +Z,
     /// which on the 1S turns up into down.
-    public var toHead: simd_quatd {
-        simd_quatd(angle: pitchDegrees * .pi / 180, axis: SIMD3(1, 0, 0)) * simd_quatd(angle: .pi, axis: SIMD3(1, 0, 0))
-    }
+    public var toHead: simd_quatd { simd_quatd(angle: .pi, axis: SIMD3(1, 0, 0)) * sensorFromPicture.inverse }
 }
 
 /// 3DoF orientation from gyro and accelerometer.
@@ -25,7 +24,10 @@ public struct HeadTracker: Sendable {
     public private(set) var bias = SIMD3<Double>.zero
     public private(set) var isStill = false
 
+    private var calibration: GlassesCalibration?
     private var world = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    /// Which way the accelerometer has pointed lately, in the world.
+    private var steadyUp = SIMD3<Double>(0, 1, 0)
     private var yawOffset = 0.0
     private var lastTime: Double?
     /// rad/s in head axes, lightly smoothed.
@@ -46,22 +48,37 @@ public struct HeadTracker: Sendable {
     static let restAgreement = 0.003
     /// A still head cannot be told from a very slow turn, so only accept plausible bias.
     static let plausibleBias = 0.05
+    /// What the factory correction may leave over.
+    static let plausibleRest = 0.012
+    /// Seconds over which the accelerometer is averaged in the world, where a head's own accelerations cancel out.
+    /// The idea is VQF's (Laidig and Seel, 2023).
+    static let gravityMemory = 3.0
 
     public init(mount: SensorMount = SensorMount()) { self.mount = mount }
 
-    /// Head orientation in the recentred world, extrapolated `ahead` seconds.
-    public func orientation(ahead: TimeInterval = 0) -> simd_quatd {
-        var q = world
-        let t = min(max(ahead, 0), 0.03)
-        let speed = simd_length(angularVelocity)
-        if t > 0, speed > 1e-4 { q = q * simd_quatd(angle: speed * t, axis: angularVelocity / speed) }
-        return (simd_quatd(angle: yawOffset, axis: SIMD3(0, 1, 0)) * q).normalized
+    /// Head orientation in the recentred world at the last sample. `HeadPredictor` takes it further.
+    public var orientation: simd_quatd { (simd_quatd(angle: yawOffset, axis: SIMD3(0, 1, 0)) * world).normalized }
+    /// The last sample's rate without bias, in head axes, rad/s.
+    public private(set) var rate = SIMD3<Double>.zero
+
+    /// The same glasses, better known: what they show goes on without a jump of more than the correction itself.
+    public mutating func calibrate(_ c: GlassesCalibration) {
+        guard c != calibration else { return }
+        let old = mount.toHead
+        calibration = c
+        mount = SensorMount(sensorFromPicture: c.sensorFromPicture)
+        world = (world * (old * mount.toHead.inverse)).normalized
+        bias = .zero
+        hasBias = true
+        previousMean = nil
+        resetWindow(at: lastTime ?? 0)
     }
 
     /// Degrees per second.
     public var angularSpeed: Double { simd_length(angularVelocity) * 180 / .pi }
 
-    public mutating func add(_ sample: IMUSample) {
+    public mutating func add(_ raw: IMUSample) {
+        let sample = calibration?.corrected(raw) ?? raw
         let m = mount.toHead
         let gyro = m.act(sample.gyro), accel = m.act(sample.accel)
         guard let last = lastTime else {
@@ -75,35 +92,36 @@ public struct HeadTracker: Sendable {
             resetWindow(at: sample.time)
             previousMean = nil
             angularVelocity = .zero
+            rate = .zero
             // After a long gap the head may be anywhere. Take pitch and roll from gravity at once:
             // easing towards them would be slow, and would be learned as bias.
             let size = simd_length(accel)
             if dt <= 0 || dt >= 1, size > 1 {
                 world = (simd_quatd(from: simd_normalize(world.act(accel / size)), to: SIMD3(0, 1, 0)) * world).normalized
+                steadyUp = SIMD3(0, 1, 0)
             }
             return
         }
         lastTime = sample.time
         observeStillness(gyro: gyro, accel: accel, time: sample.time)
 
-        let rate = gyro - bias
+        rate = gyro - bias
         // About 4 ms of smoothing, only for prediction; integration uses the raw rate.
         angularVelocity += (rate - angularVelocity) * min(1, dt / 0.004)
         let speed = simd_length(rate)
         if speed > 1e-9 { world = world * simd_quatd(angle: speed * dt, axis: rate / speed) }
 
-        let size = simd_length(accel)
-        if abs(size - Self.gravity) < 1.0 {
-            let measuredUp = world.act(accel / size)
-            let axis = simd_cross(measuredUp, SIMD3(0, 1, 0))
-            let sine = simd_length(axis)
+        steadyUp += (world.act(accel / Self.gravity) - steadyUp) * min(1, dt / Self.gravityMemory)
+        let size = simd_length(steadyUp)
+        if size > 0.5 {
+            let axis = simd_cross(steadyUp / size, SIMD3(0, 1, 0)), sine = simd_length(axis)
             if sine > 1e-9 {
-                // Slow while moving, when the accelerometer also feels the motion itself.
-                let gain = isStill ? 1.0 : 0.25
                 // Lasting disagreement with gravity is gyro bias. This covers pitch and roll only:
                 // the error never has a component about the vertical.
                 if simd_length(rate) < 1 { bias -= world.inverse.act(axis) * 0.03 * dt }
-                world = simd_quatd(angle: asin(min(1, sine)) * min(1, gain * dt), axis: axis / sine) * world
+                let turn = simd_quatd(angle: asin(min(1, sine)) * min(1, dt), axis: axis / sine)
+                world = turn * world
+                steadyUp = turn.act(steadyUp)
             }
         }
         world = world.normalized
@@ -115,23 +133,12 @@ public struct HeadTracker: Sendable {
         yawOffset = Angles.yawPitch(of: world).yaw * .pi / 180
     }
 
-    /// Also treats the present head pitch as level, which cancels the sensor's tilt in the frame.
-    public mutating func level() {
-        let pitch = Angles.yawPitch(of: world).pitch
-        mount.pitchDegrees += pitch
-        world = world * simd_quatd(angle: -pitch * .pi / 180, axis: SIMD3(1, 0, 0))
-        let tilt = simd_quatd(angle: pitch * .pi / 180, axis: SIMD3(1, 0, 0))
-        bias = tilt.act(bias)
-        angularVelocity = .zero
-        resetWindow(at: lastTime ?? 0)
-        recenter()
-    }
-
     private mutating func start(_ time: Double, _ accel: SIMD3<Double>) {
         lastTime = time
         let size = simd_length(accel)
         guard size > 1 else { lastTime = nil; return }
         world = simd_quatd(from: accel / size, to: SIMD3(0, 1, 0))
+        steadyUp = SIMD3(0, 1, 0)
         resetWindow(at: time)
         recenter()
         isReady = true
@@ -155,7 +162,7 @@ public struct HeadTracker: Sendable {
         let mean = gyroSum / n
         let variance = gyroSquares / n - mean * mean
         let spread = max(0, variance.max()).squareRoot()
-        isStill = n > 20 && spread < Self.stillSpread && simd_length(mean) < Self.plausibleBias
+        isStill = n > 20 && spread < Self.stillSpread && simd_length(mean) < (calibration == nil ? Self.plausibleBias : Self.plausibleRest)
             && abs(simd_length(accelSum / n) - Self.gravity) < 0.6
         // One quiet window can be a slow, smooth turn, and learning that as bias makes the view
         // drift. A resting sensor repeats the same reading; two windows must agree.

@@ -8,6 +8,10 @@ import simd
 public final class PoseStore: @unchecked Sendable {
     private let lock = NSLock()
     private var tracker = HeadTracker()
+    private var clock = SampleClock()
+    private var predictor = HeadPredictor()
+    private var calibration: GlassesCalibration?
+    private var lead = 0.0
     private var arrival: CFTimeInterval = 0
     private var motion: (@Sendable (Double, SIMD3<Double>) -> Void)?
     private var lastMotion = 0.0
@@ -23,6 +27,7 @@ public final class PoseStore: @unchecked Sendable {
             var due: [(Double, SIMD3<Double>)] = []
             for s in samples {
                 tracker.add(s)
+                predictor.add(tracker.orientation, tracker.rate, clock.toHost(s.time, arrived: time))
                 if motion != nil, abs(s.time - lastMotion) >= 0.0095 {
                     lastMotion = s.time
                     due.append((s.time, tracker.angularVelocity))
@@ -34,12 +39,22 @@ public final class PoseStore: @unchecked Sendable {
         if let handler { for (t, v) in due { handler(t, v) } }
     }
 
-    /// Predicts from the last sample's arrival to `time`. Capped inside the tracker at 30 ms.
-    public func orientation(at time: CFTimeInterval) -> simd_quatd { lock.withLock { tracker.orientation(ahead: time - arrival) } }
-    public func recenter() { lock.withLock { tracker.recenter() } }
-    public func level() { lock.withLock { tracker.level() } }
-    public func reset(mount: SensorMount) { lock.withLock { tracker = HeadTracker(mount: mount); arrival = 0 } }
-    public var mount: SensorMount { lock.withLock { tracker.mount } }
+    /// Where the head will be when light from a frame shown at `time` leaves the glasses, `displayLead` later.
+    public func orientation(at time: CFTimeInterval) -> simd_quatd { lock.withLock { predictor.predict(time + lead) ?? tracker.orientation } }
+    /// Seconds from the moment macOS calls a frame shown to the middle of its light: half the panel's own
+    /// scan and whatever the glasses add. It cannot be read from them; see docs/decisions.md.
+    public var displayLead: Double { get { lock.withLock { lead } } set { lock.withLock { lead = min(max(newValue, 0), 0.05) } } }
+    public func recenter() { lock.withLock { tracker.recenter(); predictor.reset() } }
+    public func calibrate(_ c: GlassesCalibration) { lock.withLock { calibration = c; tracker.calibrate(c); predictor.reset() } }
+    public func reset() {
+        lock.withLock {
+            tracker = HeadTracker()
+            if let calibration { tracker.calibrate(calibration) }
+            predictor.reset()
+            clock.reset()
+            arrival = 0
+        }
+    }
     public var isReady: Bool { lock.withLock { tracker.isReady } }
     public var age: CFTimeInterval { lock.withLock { arrival == 0 ? .infinity : CACurrentMediaTime() - arrival } }
     /// rad/s about the head's own axes. Zero when the motion has stopped coming, so nothing is predicted from it.

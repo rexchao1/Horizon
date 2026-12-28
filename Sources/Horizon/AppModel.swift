@@ -39,6 +39,8 @@ final class AppModel {
     var mode: TrackingMode { didSet { defaults.set(mode.rawValue, forKey: "mode"); if session.isActive { session.setMode(mode) } } }
     var sharp: Bool { didSet { defaults.set(sharp, forKey: "sharp"); session.sharp = sharp } }
     var enhancesText: Bool { didSet { defaults.set(enhancesText, forKey: "enhancesText"); session.scene.enhancesText = enhancesText } }
+    /// Milliseconds. See `PoseStore.displayLead`.
+    var displayLead: Double { didSet { defaults.set(displayLead, forKey: "displayLead"); session.pose.displayLead = displayLead / 1000 } }
     var movesPointer: Bool { didSet { defaults.set(movesPointer, forKey: "movesPointer"); session.movesPointer = movesPointer } }
     var showsMusic: Bool { didSet { defaults.set(showsMusic, forKey: "music"); companion.setMusic(showsMusic) } }
     var usesGestures: Bool { didSet { defaults.set(usesGestures, forKey: "gestures"); applyGestures() } }
@@ -63,6 +65,7 @@ final class AppModel {
         mode = TrackingMode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .around
         sharp = defaults.object(forKey: "sharp") as? Bool ?? true
         enhancesText = defaults.object(forKey: "enhancesText") as? Bool ?? true
+        displayLead = defaults.object(forKey: "displayLead") as? Double ?? 12
         movesPointer = defaults.object(forKey: "movesPointer") as? Bool ?? true
         showsMusic = defaults.bool(forKey: "music")
         usesGestures = defaults.bool(forKey: "gestures")
@@ -73,6 +76,9 @@ final class AppModel {
         session.sharp = sharp
         session.scene.enhancesText = enhancesText
         session.movesPointer = movesPointer
+        session.pose.displayLead = displayLead / 1000
+        // Written by an earlier version, from the pose of the head. It made monitors swing.
+        defaults.removeObject(forKey: "mountPitch")
         session.chosenGlasses = defaults.string(forKey: "chosenGlasses")
         session.refreshGlasses()
         if store.isBlocked { saveProblem = "Your saved layouts cannot be read, so changes will not be saved. The file was left alone." }
@@ -147,13 +153,8 @@ final class AppModel {
         session.refreshGlasses()
     }
 
-    var mount: SensorMount {
-        get { SensorMount(pitchDegrees: defaults.double(forKey: "mountPitch")) }
-        set { defaults.set(newValue.pitchDegrees, forKey: "mountPitch") }
-    }
-
     func start() {
-        session.start(layout: layout, mode: mode, mount: mount)
+        session.start(layout: layout, mode: mode)
         guard session.isActive else { return }
         registerHotKeys()
         if session.glasses != nil { startControl() }
@@ -177,7 +178,6 @@ final class AppModel {
         await givingBack?.value
     }
 
-    func level() { if let m = session.level() { mount = m } }
 
     private func startControl() {
         let c = GlassesControl(onState: { [weak self] s in Task { @MainActor in self?.controlChanged(s) } },
@@ -191,6 +191,7 @@ final class AppModel {
     private func controlChanged(_ s: GlassesControl.State) {
         let isNew = s.link == .connected && glassesState.link != .connected
         glassesState = control == nil ? .init() : s
+        if let c = glassesState.calibration { session.use(c) }
         if isNew, usesButtons { control?.takeOverButtons() }
     }
 
@@ -240,13 +241,18 @@ final class AppModel {
         }
     }
 
+    private func changeLead(by step: Double) {
+        displayLead = min(max(displayLead + step, 0), 48)
+        companion.say("Look-ahead \(Int(displayLead)) ms", "More if monitors trail behind your head, less if they run ahead.")
+    }
+
     /// Only held while a session runs, so Horizon takes nothing from other apps the rest of the time.
     private func registerHotKeys() {
         let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4]
         var keys: [HotKeys.Key: () -> Void] = [
             .init(code: kVK_Escape): { [weak self] in self?.stop() },
             .init(code: kVK_ANSI_R): { [weak self] in self?.run(.recenter) },
-            .init(code: kVK_ANSI_R, shift: true): { [weak self] in self?.level() },
+            .init(code: kVK_ANSI_R, shift: true): { [weak self] in self?.session.recenter(level: true) },
             .init(code: kVK_ANSI_F): { [weak self] in self?.run(.focus) },
             .init(code: kVK_Tab): { [weak self] in self?.run(.nextMonitor) },
             .init(code: kVK_ANSI_G): { [weak self] in self?.run(.glance) },
@@ -255,6 +261,8 @@ final class AppModel {
                 self.mode = self.session.scene.trackingMode == .steady ? .around : .steady
             },
             .init(code: kVK_ANSI_E): { [weak self] in self?.enhancesText.toggle() },
+            .init(code: kVK_ANSI_Minus): { [weak self] in self?.changeLead(by: -3) },
+            .init(code: kVK_ANSI_Equal): { [weak self] in self?.changeLead(by: 3) },
             .init(code: kVK_ANSI_P): { [weak self] in if let s = self?.session, let slot = s.scene.gazedSlot() { s.movePointer(to: slot) } },
             .init(code: kVK_ANSI_0, shift: true): { [weak self] in self?.session.moveFrontWindow(to: nil) },
         ]

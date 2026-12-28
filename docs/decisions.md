@@ -16,12 +16,25 @@ Four separately placed 1920 × 1200 monitors do not fit in one picture. So there
 The custom tracking still has to earn its place against the X1: step 5 of the hardware test. If "around you" is visibly
 worse, make "steady" the default. The tracking knows rotation only: leaning does not move the monitors.
 
+What keeps monitors still, each found missing on the glasses once:
+
+- **The factory calibration**, read from the glasses at every start (10015, read only): how the sensor sits against the picture, the true
+  field of view, gyro and accelerometer corrections. Never derive the sensor's tilt from how the wearer holds their head: 7° of error makes
+  monitors swing in arcs. Never use the advertised 52°: the 1S shows 49°, and monitors then follow the head by 7% of every turn. The answer
+  also holds the serial number, so it is never printed or stored.
+- **Prediction to the light, not to the frame** (`HeadPredictor`, from Pocket XR), with sample times from the glasses' own clock. The last part, the
+  look-ahead after macOS calls a frame shown, cannot be measured without a camera. 12 ms is an estimate; ⌃⌥− and ⌃⌥= change it live.
+- **Gravity averaged over 3 s in the world**, so the head's own accelerations do not tilt the room.
+
+Recentring moves the layout, never the sensor's calibration. After Start the monitors stay in front of the head until it rests, because Start
+is pressed while looking down at the Mac.
+
 ## 2. Parts of Pocket XR on our own core, not a fork
 
 | | Pocket XR for Mac | AR Workspace Manager | RealWarp |
 | --- | --- | --- | --- |
 | Licence | GPL-3.0 | PolyForm Noncommercial | Closed, paid |
-| Used | Control protocol, USB ids, display workarounds | Lessons only | Nothing |
+| Used | Control protocol, USB ids, display workarounds, motion prediction | Lessons only | Nothing |
 | Why not as a whole | Assumes 16:9; captures monitors nobody looks at at full rate; phone streaming host on by default | Licence cannot be combined with GPL; assumes 16:9; no tests | No source |
 
 At 16:10, the 16:9 assumption puts the world lock off by about 7% and 27% respectively.

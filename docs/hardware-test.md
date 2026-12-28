@@ -14,8 +14,8 @@ probe=build/Horizon.app/Contents/MacOS/horizon-probe
    Expect about 1000 more samples each second, yaw rising to the right, pitch rising upwards. Back at the start both should be within 2° of zero.
 3. **Settings and buttons, reading only.** Run `$probe control --seconds 30`; press every button; change Follow and Anchor in the menu.
    Expect the glasses to react as usual, and a "heard 10030" line for each press and release. PRESS lines appear only in step 8.
-4. **One monitor.** Glasses in Follow, stabilizer off. In Horizon choose the Single layout, Start, then ⌃⌥⇧R while looking straight ahead.
-   Turn your head slowly, then quickly. The monitor should stay put, without swimming, tilting or shaking. Read 12-point text, dark on white
+4. **One monitor.** Glasses in Follow, stabilizer off. In Horizon choose the Single layout, Start, then look where you want it and hold still.
+   Turn your head slowly, then quickly. The monitor should stay put, without swimming, tilting or shaking. If it trails the head, ⌃⌥=; if it runs ahead, ⌃⌥−. Read 12-point text, dark on white
    and light on dark, with text enhancement on and off (⌃⌥E).
 5. **Which holds better?** Set the glasses to Anchor and press ⌃⌥S. Compare with step 4. This decides the default mode.
    Set them back to Follow and press ⌃⌥S again.

@@ -36,13 +36,13 @@ final class RenderTests: XCTestCase {
         c.update(slot: 3, image: solid(0, 1, 0))
         let panels = SpatialScene(layout: MonitorLayout.presets[1], optics: .xreal1S).panels(at: 0)
         // Between centre and right: red on the left of the view, blue on the right, a gap between.
-        var (n, pixel) = try render(c, panels, Angles.orientation(yawDegrees: 23.5, pitchDegrees: 0))
+        var (n, pixel) = try render(c, panels, Angles.orientation(yawDegrees: 22, pitchDegrees: 0))
         XCTAssertEqual(n, 2)
         XCTAssertGreaterThan(pixel(400, 600)[2], 200)
         XCTAssertGreaterThan(pixel(1500, 600)[0], 200)
         XCTAssertLessThan(pixel(960, 600).prefix(3).max()!, 40)
         // Looking up between centre and top: green above.
-        (n, pixel) = try render(c, panels, Angles.orientation(yawDegrees: 0, pitchDegrees: 15.5))
+        (n, pixel) = try render(c, panels, Angles.orientation(yawDegrees: 0, pitchDegrees: 14.5))
         XCTAssertGreaterThan(pixel(960, 200)[1], 200)
         XCTAssertGreaterThan(pixel(960, 1000)[2], 200)
         // Behind: nothing drawn.

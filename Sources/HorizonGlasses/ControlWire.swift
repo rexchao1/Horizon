@@ -22,6 +22,8 @@ public enum ControlWire {
     /// Allow-list one: these only read.
     public enum Query: UInt16, CaseIterable, Sendable {
         case firmwareVersion = 0x271D
+        /// About 190 KB of JSON, read once per connection. From xreal-spatial-desk (MIT), proven on the One.
+        case factoryCalibration = 0x271F
         case stereo = 10273 // 0 2D, 1 side by side 3D
         case ultrawide = 10277
         case anchor = 10404 // Spatial Anchor
@@ -31,7 +33,7 @@ public enum ControlWire {
         /// calls that project makes.
         var body: [UInt8] {
             switch self {
-            case .firmwareVersion: [0x18, 0x00]
+            case .firmwareVersion, .factoryCalibration: [0x18, 0x00]
             case .stereo, .ultrawide, .anchor, .spaceMode: [0x1A, 0x00]
             }
         }

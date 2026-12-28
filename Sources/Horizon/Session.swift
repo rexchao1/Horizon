@@ -15,6 +15,9 @@ final class Session {
     private(set) var motionAdvice: String?
     private(set) var windowAdvice: String?
     @ObservationIgnored private var lostSince: CFTimeInterval?
+    @ObservationIgnored private var placingSince: CFTimeInterval?
+    @ObservationIgnored private var restingSince: CFTimeInterval?
+    @ObservationIgnored private var nextReport = 0.0
     private(set) var glasses: DisplayFacts?
     private(set) var monitorIDs: [Int: CGDirectDisplayID] = [:]
     private(set) var isGlassesSession = false
@@ -79,7 +82,7 @@ final class Session {
     // MARK: Start and stop
 
     /// Nothing about the Mac changes until this is called.
-    func start(layout: MonitorLayout, mode: TrackingMode, mount: SensorMount) {
+    func start(layout: MonitorLayout, mode: TrackingMode) {
         guard !model.isActive else { return }
         startTimes = Timeline(at: CACurrentMediaTime())
         refreshGlasses()
@@ -98,7 +101,8 @@ final class Session {
         wantedMode = mode
         scene.layout = layout
         scene.trackingMode = glasses == nil ? .around : mode
-        pose.reset(mount: mount)
+        pose.reset()
+        placingSince = nil
         isGlassesSession = glasses != nil
         run(model.handle(.start(needsGlasses: isGlassesSession)))
     }
@@ -410,15 +414,32 @@ final class Session {
     }
 
     /// Black everywhere looks like a failure, so say where the monitors are.
+    /// Start is pressed on the Mac, usually looking down at it. So the monitors first stay in front of the head, and
+    /// hang where it comes to rest.
+    private func chooseThePlace(at now: CFTimeInterval) {
+        guard window != nil, scene.usesGlassesMotion, scene.trackingMode == .around else { return }
+        guard let since = placingSince else {
+            placingSince = now
+            restingSince = nil
+            scene.isPlacing = true
+            compositor.setNote(NoteCard.make(title: "Look where you want your monitors", detail: "Hold still for a moment. ⌃⌥R brings them to where you look.", isUrgent: false))
+            scene.showNote(for: 4)
+            return
+        }
+        guard scene.isPlacing else { return }
+        if pose.speed > 6 { restingSince = nil } else if restingSince == nil { restingSince = now }
+        if now - since > 2.5, let r = restingSince, now - r > 0.5 { scene.place() } else if now - since > 8 { scene.place() }
+    }
+
     private func pointTheWay(at now: CFTimeInterval) {
-        guard isGlassesSession, window != nil, scene.trackingMode == .around, scene.usesGlassesMotion else { return }
+        guard isGlassesSession, window != nil, scene.trackingMode == .around, scene.usesGlassesMotion, !scene.isPlacing else { return }
         guard let way = scene.wayToNearest(at: now) else { lostSince = nil; return }
         let since = lostSince ?? now
         if lostSince == nil { lostSince = now }
         // Once each time, and not for a glance down at the keyboard.
         guard since > 0, now - since > 2 else { return }
         lostSince = -1
-        compositor.setNote(NoteCard.make(title: "Look \(way)", detail: "Your monitors are there. ⌃⌥⇧R brings them to where you look.", isUrgent: false))
+        compositor.setNote(NoteCard.make(title: "Look \(way)", detail: "Your monitors are there. ⌃⌥R brings them to where you look.", isUrgent: false))
         scene.showNote(for: 4)
     }
 
@@ -485,9 +506,9 @@ final class Session {
         guard isGlassesSession else { return }
         let age = pose.age
         if !scene.usesGlassesMotion, pose.isReady, age < 0.3 {
-            pose.recenter()
             scene.usesGlassesMotion = true
             scene.trackingMode = wantedMode
+            scene.place()
             motionAdvice = nil
         } else if motionAdvice == nil, !pose.isReady || age > 1.5 {
             scene.usesGlassesMotion = false
@@ -526,7 +547,9 @@ final class Session {
         if case .waitingForGlasses = phase { run(model.handle(.tick(now))) }
         guard phase == .running else { return }
         followMotion()
+        chooseThePlace(at: now)
         pointTheWay(at: now)
+        report(at: now)
         revive(at: now)
         matchResolutions()
         if isGlassesSession, glasses != nil, window == nil, now >= nextResume { resume() }
@@ -595,6 +618,19 @@ final class Session {
         if movesPointer { movePointer(to: slot) }
     }
 
+    /// What decides how still the monitors stand, every ten seconds, for whoever started Horizon from a terminal.
+    private func report(at now: CFTimeInterval) {
+        guard isGlassesSession, let s = window?.surface, now >= nextReport else { return }
+        defer { nextReport = now + 10; s.resetStatistics() }
+        guard nextReport > 0 else { return }
+        let f = s.statistics, m = link.statistics
+        func ms(_ v: Double) -> String { String(format: "%.1f", v) }
+        FileHandle.standardError.write(Data("""
+        picture: every \(ms(f.interval.percentile(0.5))) ms, p99 \(ms(f.interval.percentile(0.99))), \(f.late) late of \(f.drawn); head to frame \(ms(f.poseToGlass.percentile(0.5))) ms, p99 \(ms(f.poseToGlass.percentile(0.99))); \
+        GPU \(ms(f.gpu.percentile(0.5))) ms, p99 \(ms(f.gpu.percentile(0.99))) | motion: \(m.imu) samples, \(m.rejected) rejected, newest \(ms(pose.age * 1000)) ms old | lead \(ms(pose.displayLead * 1000)) ms\n
+        """.utf8))
+    }
+
     func toggleFocus() {
         if scene.trackingMode == .around, scene.focusedSlot != nil { scene.clearFocus() } else if let slot = scene.gazedSlot() { focus(slot) }
     }
@@ -622,17 +658,15 @@ final class Session {
         if let target { Windows.moveFront(to: target) }
     }
 
-    func recenter() {
+    func recenter(level: Bool = false) {
         // A focused monitor hangs where it was brought up, which would no longer be in front.
         if scene.trackingMode == .around { scene.clearFocus() }
-        if scene.usesGlassesMotion { pose.recenter() } else { scene.turnRehearsal(yaw: 0, pitch: 0) }
+        if scene.usesGlassesMotion { scene.place(level: level) } else { scene.turnRehearsal(yaw: 0, pitch: 0) }
     }
 
-    func level() -> SensorMount? {
-        guard scene.usesGlassesMotion else { return nil }
-        if scene.trackingMode == .around { scene.clearFocus() }
-        pose.level()
-        return pose.mount
+    func use(_ c: GlassesCalibration) {
+        pose.calibrate(c)
+        scene.optics = Optics(c)
     }
 
     /// How long macOS took to answer when making each monitor.

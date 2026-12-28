@@ -31,7 +31,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     public var resolution: Resolution
     public var id: Int { slot }
 
-    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.3, resolution: Resolution = .standard) {
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.2, resolution: Resolution = .standard) {
         self.slot = slot
         self.yaw = yaw
         self.pitch = pitch
@@ -66,7 +66,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         p.yaw = yaw.isFinite ? Angles.wrap(yaw) : 0
         p.pitch = fit(pitch, -60...60, 0)
         p.distance = fit(distance, 0.5...6, 1.6)
-        p.width = fit(width, 0.3...6, 1.3)
+        p.width = fit(width, 0.3...6, 1.2)
         return p
     }
 }
@@ -93,27 +93,40 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         return copy
     }
 
+    /// Files of version 1 assumed a 52° view, so a monitor of the standard size was cut off at the sides.
+    /// Only sizes and places still as they came are changed.
+    func fittedToTrueView() -> MonitorLayout {
+        var copy = self
+        let turns: [Double: Double] = [47: 44, 23.5: 22, 70.5: 66]
+        for (i, p) in placements.enumerated() where p.width == 1.3 && p.distance == 1.6 {
+            copy.placements[i].width = 1.2
+            if let yaw = turns[abs(p.yaw)] { copy.placements[i].yaw = p.yaw < 0 ? -yaw : yaw }
+            if p.pitch == 31 { copy.placements[i].pitch = 29 }
+        }
+        return copy
+    }
+
     public static let presets: [MonitorLayout] = [
         MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, name: "Single", placements: [
             Placement(slot: 0, yaw: 0, pitch: 0),
         ]),
         MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!, name: "Desk", placements: [
             Placement(slot: 0, yaw: 0, pitch: 0),
-            Placement(slot: 1, yaw: -47, pitch: 0),
-            Placement(slot: 2, yaw: 47, pitch: 0),
-            Placement(slot: 3, yaw: 0, pitch: 31),
+            Placement(slot: 1, yaw: -44, pitch: 0),
+            Placement(slot: 2, yaw: 44, pitch: 0),
+            Placement(slot: 3, yaw: 0, pitch: 29),
         ]),
         MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!, name: "Quad", placements: [
-            Placement(slot: 0, yaw: -23.5, pitch: 0),
-            Placement(slot: 1, yaw: 23.5, pitch: 0),
-            Placement(slot: 2, yaw: -23.5, pitch: 31),
-            Placement(slot: 3, yaw: 23.5, pitch: 31),
+            Placement(slot: 0, yaw: -22, pitch: 0),
+            Placement(slot: 1, yaw: 22, pitch: 0),
+            Placement(slot: 2, yaw: -22, pitch: 29),
+            Placement(slot: 3, yaw: 22, pitch: 29),
         ]),
         MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!, name: "Arc", placements: [
-            Placement(slot: 0, yaw: -23.5, pitch: 0),
-            Placement(slot: 1, yaw: 23.5, pitch: 0),
-            Placement(slot: 2, yaw: -70.5, pitch: 0),
-            Placement(slot: 3, yaw: 70.5, pitch: 0),
+            Placement(slot: 0, yaw: -22, pitch: 0),
+            Placement(slot: 1, yaw: 22, pitch: 0),
+            Placement(slot: 2, yaw: -66, pitch: 0),
+            Placement(slot: 3, yaw: 66, pitch: 0),
         ]),
     ]
 }
@@ -121,7 +134,7 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
 /// Saved layouts in one JSON file. An unreadable file is set aside, never overwritten.
 public final class LayoutStore {
     struct File: Codable {
-        var version = 1
+        var version = 2
         var selected: UUID?
         var layouts: [MonitorLayout]
     }
@@ -143,9 +156,9 @@ public final class LayoutStore {
             isBlocked = (error as? CocoaError)?.code != .fileReadNoSuchFile
             return
         }
-        if let file = try? JSONDecoder().decode(File.self, from: data), file.version == 1 {
+        if let file = try? JSONDecoder().decode(File.self, from: data), (1...2).contains(file.version) {
             var ids = Set<UUID>()
-            let good = file.layouts.map { $0.sanitized() }.filter { !$0.placements.isEmpty && ids.insert($0.id).inserted }
+            let good = file.layouts.map { (file.version == 1 ? $0.fittedToTrueView() : $0).sanitized() }.filter { !$0.placements.isEmpty && ids.insert($0.id).inserted }
             if !good.isEmpty { layouts = good }
             selectedID = layouts.first { $0.id == file.selected }?.id ?? layouts[0].id
         } else {

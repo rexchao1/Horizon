@@ -74,6 +74,8 @@ public struct SpatialScene: Sendable {
     public var layout: MonitorLayout
     public var optics: Optics
     public static let transition: TimeInterval = 0.18
+    /// Where the layout's own zero hangs in the world: set by recentring, in degrees.
+    public private(set) var origin = (yaw: 0.0, pitch: 0.0)
 
     private struct Focus: Sendable {
         var slot: Int
@@ -87,6 +89,13 @@ public struct SpatialScene: Sendable {
     public init(layout: MonitorLayout, optics: Optics) {
         self.layout = layout
         self.optics = optics
+    }
+
+    /// Hangs the layout so that its middle is where the wearer looks. Each monitor is lifted by itself and stays
+    /// level with the room. A single monitor is its own middle, wherever it stands in the layout.
+    public mutating func place(yaw: Double, pitch: Double) {
+        let middle = layout.placements.count == 1 ? layout.placements[0] : nil
+        origin = (yaw - (middle?.yaw ?? 0), min(max(pitch, -50), 50) - (middle?.pitch ?? 0))
     }
 
     public var focusedSlot: Int? { focus?.ended == nil ? focus?.slot : nil }
@@ -121,7 +130,7 @@ public struct SpatialScene: Sendable {
         let k = focus.map { amount($0, at: time) } ?? 0
         var result: [PanelState] = []
         for p in layout.placements {
-            var state = PanelState(slot: p.slot, orientation: Angles.orientation(yawDegrees: p.yaw, pitchDegrees: p.pitch),
+            var state = PanelState(slot: p.slot, orientation: Angles.orientation(yawDegrees: p.yaw + origin.yaw, pitchDegrees: p.pitch + origin.pitch),
                                    distance: p.distance, width: p.width, brightness: 1)
             if let focus, k > 0 {
                 if p.slot == focus.slot {
