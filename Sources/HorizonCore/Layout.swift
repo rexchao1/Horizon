@@ -19,6 +19,15 @@ public enum Resolution: String, Codable, CaseIterable, Sendable {
     public var pointsHigh: Int { pointsWide * 5 / 8 }
 }
 
+/// How wide a monitor is for its height. `Resolution` says how much fits on it, so text is as large on either.
+public enum Shape: String, Codable, CaseIterable, Sendable {
+    /// 16:10, like the glasses.
+    case normal
+    /// Two of those side by side without a gap: 3840 × 1200 at the standard size.
+    case ultrawide
+    public var aspect: Double { self == .ultrawide ? Slots.aspect * 2 : Slots.aspect }
+}
+
 /// Where one monitor stands around the wearer.
 public struct Placement: Codable, Equatable, Identifiable, Sendable {
     /// 0...3. Also the virtual display's serial, so windows return to the same monitor.
@@ -29,15 +38,19 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     public var distance: Double
     public var width: Double
     public var resolution: Resolution
+    /// Setting it alone leaves the width; `reshape` keeps the monitor as high as it was.
+    public var shape: Shape
     public var id: Int { slot }
 
-    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.2, resolution: Resolution = .standard) {
+    /// Without a width: as wide as its shape is at the height of a standard monitor.
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double? = nil, resolution: Resolution = .standard, shape: Shape = .normal) {
         self.slot = slot
         self.yaw = yaw
         self.pitch = pitch
         self.distance = distance
-        self.width = width
+        self.width = width ?? 0.75 * shape.aspect
         self.resolution = resolution
+        self.shape = shape
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,13 +62,25 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         width = try c.decode(Double.self, forKey: .width)
         // An unknown value from a later version must not lose the whole layout.
         resolution = (try? c.decode(Resolution.self, forKey: .resolution)) ?? .standard
+        // Not in files from before there were ultrawide ones.
+        shape = (try? c.decode(Shape.self, forKey: .shape)) ?? .normal
     }
 
+    public var height: Double { width / shape.aspect }
+    public var pointsWide: Int { shape == .ultrawide ? resolution.pointsWide * 2 : resolution.pointsWide }
+    public var pointsHigh: Int { resolution.pointsHigh }
     public var apparentWidthDegrees: Double { atan(width / 2 / distance) * 360 / .pi }
+    public var apparentHeightDegrees: Double { atan(height / 2 / distance) * 360 / .pi }
+
+    /// The other shape at the same height and text size.
+    public mutating func reshape(_ new: Shape) {
+        width *= new.aspect / shape.aspect
+        shape = new
+    }
 
     /// Glasses pixels per monitor point. Below 1, small text loses detail.
     public func pixelsPerPoint(_ optics: Optics) -> Double {
-        width / optics.pixelExactWidth(distance: distance, pointsWide: resolution.pointsWide)
+        width / optics.pixelExactWidth(distance: distance, pointsWide: pointsWide)
     }
 
     public func clamped() -> Placement {
@@ -93,31 +118,6 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         return copy
     }
 
-    /// Where one more monitor goes: beside those there are, else above them. Nil when there are four.
-    public var next: Placement? {
-        guard let slot = (0..<Slots.maximum).first(where: { s in !placements.contains { $0.slot == s } }) else { return nil }
-        guard let level = placements.min(by: { abs($0.pitch) < abs($1.pitch) }) else { return Placement(slot: slot, yaw: 0, pitch: 0) }
-        let row = placements.filter { abs($0.pitch - level.pitch) < 14 }.sorted { $0.yaw < $1.yaw }
-        func beside(_ p: Placement, _ side: Double) -> Placement {
-            var q = p
-            q.slot = slot
-            q.yaw += side * (p.apparentWidthDegrees + 1.5)
-            return q
-        }
-        func above(_ p: Placement) -> Placement {
-            var q = p
-            q.slot = slot
-            q.pitch += 29
-            return q
-        }
-        func isFree(_ q: Placement) -> Bool {
-            abs(q.yaw) < 100 && placements.allSatisfy { abs($0.pitch - q.pitch) > 20 || abs($0.yaw - q.yaw) >= ($0.apparentWidthDegrees + q.apparentWidthDegrees) / 2 }
-        }
-        // To the right unless that is much further to turn.
-        let choices: [(Placement, Double)] = [(beside(row.last!, 1), 0.0), (beside(row[0], -1), 10.0)] + row.map { (above($0), 60.0) }
-        return (choices.filter { isFree($0.0) }.min { abs($0.0.yaw) + $0.1 < abs($1.0.yaw) + $1.1 } ?? choices[0]).0.clamped()
-    }
-
     /// Files of version 1 assumed a 52° view, so a monitor of the standard size was cut off at the sides.
     /// Only sizes and places still as they came are changed.
     func fittedToTrueView() -> MonitorLayout {
@@ -131,42 +131,65 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         return copy
     }
 
-    public static let presets: [MonitorLayout] = [
-        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, name: "Single", placements: [
-            Placement(slot: 0, yaw: 0, pitch: 0),
-        ]),
-        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!, name: "Desk", placements: [
-            Placement(slot: 0, yaw: 0, pitch: 0),
-            Placement(slot: 1, yaw: -44, pitch: 0),
-            Placement(slot: 2, yaw: 44, pitch: 0),
-            Placement(slot: 3, yaw: 0, pitch: 29),
-        ]),
-        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!, name: "Quad", placements: [
-            Placement(slot: 0, yaw: -22, pitch: 0),
-            Placement(slot: 1, yaw: 22, pitch: 0),
-            Placement(slot: 2, yaw: -22, pitch: 29),
-            Placement(slot: 3, yaw: 22, pitch: 29),
-        ]),
-        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!, name: "Arc", placements: [
-            Placement(slot: 0, yaw: -22, pitch: 0),
-            Placement(slot: 1, yaw: 22, pitch: 0),
-            Placement(slot: 2, yaw: -66, pitch: 0),
-            Placement(slot: 3, yaw: 66, pitch: 0),
-        ]),
+    private static func builtIn(_ n: Int, _ name: String, _ placements: [Placement]) -> MonitorLayout {
+        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000\(n)")!, name: name, placements: placements)
+    }
+
+    public static let one = builtIn(1, "One", [Placement(slot: 0, yaw: 0, pitch: 0)])
+    public static let two = builtIn(5, "Two", [Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0)])
+    public static let oneAbove = builtIn(6, "Stacked", [Placement(slot: 0, yaw: 0, pitch: 0), Placement(slot: 1, yaw: 0, pitch: 29)])
+    public static let three = builtIn(7, "Three", [Placement(slot: 0, yaw: 0, pitch: 0), Placement(slot: 1, yaw: -44, pitch: 0), Placement(slot: 2, yaw: 44, pitch: 0)])
+    public static let threeAndTop = builtIn(2, "Three + top", [
+        Placement(slot: 0, yaw: 0, pitch: 0), Placement(slot: 1, yaw: -44, pitch: 0), Placement(slot: 2, yaw: 44, pitch: 0), Placement(slot: 3, yaw: 0, pitch: 29),
+    ])
+    /// Half above and half below the horizon. With the upper two 29° up they would cover each other: see `Placement.footprint`.
+    public static let four = builtIn(3, "Four", [
+        Placement(slot: 0, yaw: -23.5, pitch: -14.5), Placement(slot: 1, yaw: 23.5, pitch: -14.5),
+        Placement(slot: 2, yaw: -23.5, pitch: 14.5), Placement(slot: 3, yaw: 23.5, pitch: 14.5),
+    ])
+    /// The side monitors are smaller but hold less, so their text is as sharp as on the main one.
+    public static let mainAndSides = builtIn(8, "Main + two", [
+        Placement(slot: 0, yaw: 0, pitch: 0),
+        Placement(slot: 1, yaw: -39, pitch: 0, width: 0.9, resolution: .large), Placement(slot: 2, yaw: 39, pitch: 0, width: 0.9, resolution: .large),
+    ])
+    /// Wider than the view, so one turns to its ends.
+    public static let ultrawide = builtIn(9, "Ultrawide", [Placement(slot: 0, yaw: 0, pitch: 0, shape: .ultrawide)])
+    /// Offered by earlier versions. The furthest two are too far to turn to.
+    static let fourInARow = builtIn(4, "Four in a row", [
+        Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: -66, pitch: 0), Placement(slot: 3, yaw: 66, pitch: 0),
+    ])
+
+    /// What the app offers, in this order.
+    public static let gallery: [MonitorLayout] = [one, two, oneAbove, three, threeAndTop, four, mainAndSides, ultrawide]
+    /// The one to start with: one straight ahead, and one to each side.
+    public static let recommended = three
+    /// For tests and measurements, which count on the first four.
+    public static let presets: [MonitorLayout] = [one, threeAndTop, four, fourInARow, two, oneAbove, three, mainAndSides, ultrawide]
+
+    /// The built-in layouts before there was a gallery, by the same ids.
+    static let former: [MonitorLayout] = [
+        builtIn(1, "Single", one.placements), builtIn(2, "Desk", threeAndTop.placements),
+        builtIn(3, "Quad", [Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: -22, pitch: 29), Placement(slot: 3, yaw: 22, pitch: 29)]),
+        builtIn(4, "Arc", fourInARow.placements),
     ]
 }
 
 /// Saved layouts in one JSON file. An unreadable file is set aside, never overwritten.
+/// The built-in ones are always there. The file holds only those the user changed, and the user's own.
 public final class LayoutStore {
     struct File: Codable {
         var version = 2
         var selected: UUID?
         var layouts: [MonitorLayout]
+        /// Missing in files from before the gallery, where a built-in layout and the user's changes to it were the same thing.
+        /// Not a new version, because earlier builds set aside versions they do not know.
+        var gallery: Int?
     }
 
     public let url: URL
-    public private(set) var layouts: [MonitorLayout]
-    public private(set) var selectedID: UUID
+    /// The built-in ones, as the user left them, then the user's own.
+    public private(set) var layouts = MonitorLayout.gallery
+    public private(set) var selectedID = MonitorLayout.recommended.id
     /// Set when an unreadable file was moved aside on load.
     public private(set) var recoveredFrom: URL?
     /// The file is there but could be neither read nor moved aside, so it must not be written over.
@@ -174,8 +197,6 @@ public final class LayoutStore {
 
     public init(directory: URL) {
         url = directory.appendingPathComponent("layouts.json")
-        layouts = MonitorLayout.presets
-        selectedID = MonitorLayout.presets[0].id
         let data: Data
         do { data = try Data(contentsOf: url) } catch {
             isBlocked = (error as? CocoaError)?.code != .fileReadNoSuchFile
@@ -184,13 +205,31 @@ public final class LayoutStore {
         if let file = try? JSONDecoder().decode(File.self, from: data), (1...2).contains(file.version) {
             var ids = Set<UUID>()
             let good = file.layouts.map { (file.version == 1 ? $0.fittedToTrueView() : $0).sanitized() }.filter { !$0.placements.isEmpty && ids.insert($0.id).inserted }
-            if !good.isEmpty { layouts = good }
-            selectedID = layouts.first { $0.id == file.selected }?.id ?? layouts[0].id
+            var chosen = file.selected
+            for l in good { take(l, isFormer: file.gallery == nil, selected: &chosen) }
+            if let chosen, layouts.contains(where: { $0.id == chosen }) { selectedID = chosen } else if file.gallery == nil, let first = good.first { selectedID = first.id }
+            if !layouts.contains(where: { $0.id == selectedID }) { selectedID = MonitorLayout.recommended.id }
         } else {
             let aside = directory.appendingPathComponent("layouts-unreadable-\(Int(Date().timeIntervalSince1970)).json")
             if (try? FileManager.default.moveItem(at: url, to: aside)) != nil { recoveredFrom = aside } else { isBlocked = true }
         }
     }
+
+    private func take(_ l: MonitorLayout, isFormer: Bool, selected: inout UUID?) {
+        if isFormer, let old = MonitorLayout.former.first(where: { $0.id == l.id }) {
+            let isKept = l.placements != old.placements || (l.id == MonitorLayout.fourInARow.id && selected == l.id)
+            guard isKept else { return }
+            // What the user made of a built-in one becomes their own, and the built-in one is whole again.
+            let isSame = l.placements == old.placements
+            let mine = MonitorLayout(name: isSame ? MonitorLayout.fourInARow.name : l.name == old.name ? "My \(l.name.lowercased())" : l.name, placements: l.placements)
+            layouts.append(mine)
+            if selected == l.id { selected = mine.id }
+        } else if let i = layouts.firstIndex(where: { $0.id == l.id }) { layouts[i].placements = l.placements } else { layouts.append(l) }
+    }
+
+    public static func isBuiltIn(_ id: UUID) -> Bool { MonitorLayout.gallery.contains { $0.id == id } }
+    /// A built-in layout that no longer stands as it came.
+    public static func isChanged(_ l: MonitorLayout) -> Bool { MonitorLayout.gallery.first { $0.id == l.id }.map { $0.placements != l.placements } ?? false }
 
     public var selected: MonitorLayout {
         get { layouts.first { $0.id == selectedID } ?? layouts[0] }
@@ -203,17 +242,29 @@ public final class LayoutStore {
 
     public func select(_ id: UUID) { if layouts.contains(where: { $0.id == id }) { selectedID = id } }
 
+    /// The user's changes to a built-in layout move into the copy, and the built-in one is as it came.
     @discardableResult
     public func duplicateSelected(name: String) -> MonitorLayout {
         let copy = MonitorLayout(name: name, placements: selected.placements)
+        putBack()
         selected = copy
         return copy
     }
 
-    public func deleteSelected() {
-        guard layouts.count > 1 else { return }
-        layouts.removeAll { $0.id == selectedID }
-        selectedID = layouts[0].id
+    /// A changed built-in layout as it came.
+    public func putBack() {
+        if let i = layouts.firstIndex(where: { $0.id == selectedID }), let original = MonitorLayout.gallery.first(where: { $0.id == selectedID }) { layouts[i] = original }
+    }
+
+    public func rename(_ id: UUID, to name: String) {
+        if !Self.isBuiltIn(id), !name.isEmpty, let i = layouts.firstIndex(where: { $0.id == id }) { layouts[i].name = name }
+    }
+
+    /// Only the user's own.
+    public func delete(_ id: UUID) {
+        guard !Self.isBuiltIn(id) else { return }
+        layouts.removeAll { $0.id == id }
+        if selectedID == id { selectedID = MonitorLayout.recommended.id }
     }
 
     public func save() throws {
@@ -221,6 +272,7 @@ public final class LayoutStore {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(File(selected: selectedID, layouts: layouts)).write(to: url, options: .atomic)
+        let kept = layouts.filter { !Self.isBuiltIn($0.id) || Self.isChanged($0) }
+        try encoder.encode(File(selected: selectedID, layouts: kept, gallery: 1)).write(to: url, options: .atomic)
     }
 }

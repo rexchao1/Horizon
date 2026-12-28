@@ -10,7 +10,10 @@ public struct PanelState: Equatable, Sendable {
     public var brightness: Double
     /// Metres to the right within the monitor's own plane.
     public var aside = 0.0
-    public var height: Double { width / Slots.aspect }
+    public var aspect = Slots.aspect
+    /// 0 lets everything behind it through.
+    public var opacity = 1.0
+    public var height: Double { width / aspect }
 
     /// Panel space (unit square centred on zero) to world.
     public var model: simd_double4x4 {
@@ -133,10 +136,10 @@ public struct SpatialScene: Sendable {
         var result: [PanelState] = []
         for p in layout.placements {
             var state = PanelState(slot: p.slot, orientation: Angles.orientation(yawDegrees: p.yaw + origin.yaw, pitchDegrees: p.pitch + origin.pitch),
-                                   distance: p.distance, width: p.width, brightness: 1)
+                                   distance: p.distance, width: p.width, brightness: 1, aspect: p.shape.aspect)
             if let focus, k > 0 {
                 if p.slot == focus.slot {
-                    let exact = optics.fillingWidth(distance: p.distance)
+                    let exact = optics.fillingWidth(distance: p.distance) * p.shape.aspect / Slots.aspect
                     state.orientation = simd_slerp(state.orientation, focus.orientation, k)
                     state.width += (exact - state.width) * k
                 } else {
@@ -154,15 +157,18 @@ public struct SpatialScene: Sendable {
 
     /// One monitor filling the view, fixed to the head: for when the glasses' own chip holds the picture.
     public func steadyPanel(_ slot: Int) -> [PanelState] {
-        guard layout.placements.contains(where: { $0.slot == slot }) else { return [] }
-        return [PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1)]
+        guard let p = layout.placements.first(where: { $0.slot == slot }) else { return [] }
+        return [PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1, aspect: p.shape.aspect)]
     }
 
     /// The two monitors to show on the glasses' ultrawide picture: `slot` and its closest neighbour, left one first.
     /// Those already shown stay when `slot` is one of them, so that work between two monitors moves nothing.
     public func pair(with slot: Int, shown: [Int] = []) -> [Int] {
-        let all = layout.placements
-        guard let p = all.first(where: { $0.slot == slot }) else { return [] }
+        let placed = layout.placements
+        guard let p = placed.first(where: { $0.slot == slot }) else { return [] }
+        // An ultrawide monitor fills that picture by itself.
+        if p.shape == .ultrawide { return [slot] }
+        let all = placed.filter { $0.shape == .normal }
         if shown.count == min(2, all.count), shown.contains(slot), shown.allSatisfy({ s in all.contains { $0.slot == s } }) { return shown }
         // Beside before above, and of two equally close the one nearer the middle.
         func cost(_ q: Placement) -> Double { abs(q.yaw - p.yaw) + 3 * abs(q.pitch - p.pitch) + abs(q.yaw) / 1000 }
@@ -171,11 +177,11 @@ public struct SpatialScene: Sendable {
     }
 
     /// Those monitors side by side, as large as the picture allows: 90% on 3840 × 1080. For when the chip holds it.
-    public static func widePanels(_ slots: [Int], canvas: Optics) -> [PanelState] {
+    public static func widePanels(_ slots: [Int], canvas: Optics, shape: Shape = .normal) -> [PanelState] {
         let perPixel = 1 / canvas.focal.x, gap = 24.0
-        let wide = min(Double(canvas.pixelsHigh) * Slots.aspect, (Double(canvas.pixelsWide) - gap) / 2)
+        let wide = shape == .ultrawide ? min(Double(canvas.pixelsHigh) * shape.aspect, Double(canvas.pixelsWide)) : min(Double(canvas.pixelsHigh) * Slots.aspect, (Double(canvas.pixelsWide) - gap) / 2)
         return slots.enumerated().map { i, slot in
-            var p = PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: wide * perPixel, brightness: 1)
+            var p = PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: wide * perPixel, brightness: 1, aspect: shape.aspect)
             p.aside = (Double(i) - Double(slots.count - 1) / 2) * (wide + gap) * perPixel
             return p
         }
