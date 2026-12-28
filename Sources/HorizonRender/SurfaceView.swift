@@ -36,8 +36,10 @@ public struct FrameStatistics: Sendable {
     public var missed = 0
     /// How long before the refresh the head is read, ms. 0 when macOS decides.
     public var margin = 0.0
-    /// Refreshes left out because the last picture was still waiting.
-    public var held = 0
+    /// From reading the head to the GPU starting, and from it finishing to the picture appearing, ms.
+    public var gpuWait = Timings(), flip = Timings()
+    /// Waiting, drawing and flipping of the pictures that came more than 2 ms late.
+    public var slow: [SIMD3<Double>] = []
     /// How long after the refresh each picture appeared, ms. The spread is what prediction cannot make up for.
     public var slip = Timings()
     /// Drawing began this much later than planned, ms.
@@ -132,6 +134,8 @@ private final class RefreshClock: NSObject, @unchecked Sendable {
     @objc private func tick(_ l: CADisplayLink) { lock.withLock { last = (l.timestamp, l.targetTimestamp - l.timestamp) } }
 }
 
+private final class Parts: @unchecked Sendable { var end = 0.0, busy = 0.0, wait = 0.0 }
+
 private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     let layer = CAMetalLayer()
     private let compositor: Compositor
@@ -151,8 +155,6 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     /// How long after the refresh pictures appear.
     private var slip = 0.0
     private var adapts = true
-    /// Pictures sent but not yet on the glasses.
-    private var waiting = 0
     /// Begun this much too late, a picture still makes its refresh more often than not; skipping it never does.
     private static let tolerance = 0.0025
 
@@ -182,7 +184,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
-        layer.displaySyncEnabled = screen == nil || ProcessInfo.processInfo.environment["HORIZON_SYNC"] == "1"
+        layer.displaySyncEnabled = screen == nil
     }
 
     var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }
@@ -242,7 +244,6 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         defer { refresh.stop() }
         let fixed = ProcessInfo.processInfo.environment["HORIZON_MARGIN"].flatMap(Double.init).map { $0 / 1000 }
         lock.withLock { margin = fixed ?? 0.005; adapts = fixed == nil }
-        let queue = ProcessInfo.processInfo.environment["HORIZON_QUEUE"].flatMap(Int.init) ?? 9
         var last = 0.0, drawable: CAMetalDrawable?
         while lock.withLock({ running }) {
             autoreleasepool {
@@ -259,8 +260,6 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 if spare > 0 { Thread.sleep(forTimeInterval: spare) }
                 lock.withLock { stats.tardy.add((CACurrentMediaTime() - next + margin) * 1000) }
                 guard let d = drawable else { return }
-                // One more behind those that wait would be late, and so would every one after it.
-                if lock.withLock({ waiting > queue }) { lock.withLock { stats.held += 1 }; return }
                 if draw(on: { d }, for: next + slip, refreshAt: next, period: period) { drawable = nil }
             }
         }
@@ -290,13 +289,19 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         let drawable = target()
         compositor.encode(into: drawable.texture, buffer: buffer, panels: input.panels, head: input.head,
                           optics: input.optics, highlighted: input.highlighted, noteOpacity: input.noteOpacity, enhance: input.enhance, background: background)
+        let parts = Parts()
         buffer.addCompletedHandler { [weak self] b in
-            self?.lock.withLock { self?.stats.gpu.add((b.gpuEndTime - b.gpuStartTime) * 1000) }
+            self?.lock.withLock {
+                self?.stats.gpu.add((b.gpuEndTime - b.gpuStartTime) * 1000)
+                self?.stats.gpuWait.add((b.gpuStartTime - began) * 1000)
+                parts.end = b.gpuEndTime
+                parts.busy = b.gpuEndTime - b.gpuStartTime
+                parts.wait = b.gpuStartTime - began
+            }
         }
         let head = input.head
         drawable.addPresentedHandler { [weak self] d in
             guard let self else { return }
-            self.lock.withLock { self.waiting -= 1 }
             let t = d.presentedTime
             guard t > 0 else { return }
             self.lock.withLock {
@@ -307,10 +312,16 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                     self.stats.slip.add(off * 1000)
                     if abs(off) < period / 2 {
                         if self.adapts { self.margin = min(max(self.margin + (off > 0.0002 ? 1e-5 : -1e-5), 0.003), period - 0.0005) }
-                        self.slip += (off - self.slip) * 0.02
+                        // The middle one, not the mean: a few very late ones must not spoil the aim of all others.
+                        self.slip += off > self.slip ? 5e-5 : -5e-5
                     }
                 }
                 self.stats.poseToGlass.add((t - began) * 1000)
+                if parts.end > 0 {
+                    self.stats.flip.add((t - parts.end) * 1000)
+                    // What held up the slow ones.
+                    if let refreshAt, t - refreshAt > 0.002 { self.stats.slow.append(SIMD3(parts.wait, parts.busy, t - parts.end) * 1000) }
+                }
                 if self.lastPresented > 0 {
                     let gap = t - self.lastPresented
                     self.stats.interval.add(gap * 1000)
@@ -320,7 +331,6 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
             }
             self.onShown?(head, t)
         }
-        lock.withLock { waiting += 1 }
         buffer.present(drawable)
         buffer.commit()
         let cpu = (CACurrentMediaTime() - began) * 1000

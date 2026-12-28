@@ -156,6 +156,11 @@ public final class Compositor: @unchecked Sendable {
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
         guard let device else { throw CompositorError.unavailable("no GPU") }
         guard let queue = device.makeCommandQueue() else { throw CompositorError.unavailable("no command queue") }
+        // Ahead of other apps' drawing: a picture that waits for them misses its refresh. Not a public call, so only if it is there.
+        let set = NSSelectorFromString("setGPUPriority:"), object = queue as AnyObject
+        if ProcessInfo.processInfo.environment["HORIZON_GPU"] != "ordinary", object.responds(to: set), let method = object.method(for: set) {
+            _ = unsafeBitCast(method, to: (@convention(c) (AnyObject, Selector, UInt) -> Bool).self)(object, set, 0)
+        }
         self.device = device
         self.queue = queue
         spares = Spares(device: device)
