@@ -35,8 +35,11 @@ even when nothing changes; the app does not, so its idle cost should be lower bu
 | All four moving at once | 53 to 58 a second each at best; single monitors fell to 30 to 44 in some runs. 11 to 14% of one core |
 | Nothing moving | 5 to 7% of one core (the tool) |
 | Fresh picture on a monitor that was out of view | 59 to 109 ms |
-| Start, four monitors | 3.8 to 4.1 s, of which 1.6 s are fixed waits |
+| Start, four monitors | 3.8 to 4.1 s before the start was made parallel; the new start is **not measured yet**. Goal: under 1.0 s |
 | Memory, tool with four monitors | about 585 MB |
+
+Both live checks print when each part of the start was done. To compare ways of starting without building again, set
+`HORIZON_START`, for example `creation=single` or `arrangedQuiet=300`; the names are in `StartReadiness.swift`.
 
 Not measured: head motion to light in the glasses, drift, and long sessions. All need the 1S.
 

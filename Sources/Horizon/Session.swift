@@ -45,6 +45,15 @@ final class Session {
     @ObservationIgnored private var arranged: [Int: Resolution] = [:]
     @ObservationIgnored private var lastPointerSlot: Int?
     @ObservationIgnored private var displayCheck: Task<Void, Never>?
+    @ObservationIgnored private let tuning = StartTuning.current
+    @ObservationIgnored private var keeper = ArrangementKeeper(.current)
+    /// Puts late overrides by macOS right during the first seconds.
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+    /// What can be recorded, asked for while the monitors are still being arranged.
+    @ObservationIgnored private var earlyContent: Task<SCShareableContent, Error>?
+    /// When each part of the last start and stop was done.
+    @ObservationIgnored private(set) var startTimes = Timeline(at: 0)
+    @ObservationIgnored private(set) var stopTimes = Timeline(at: 0)
     @ObservationIgnored private var wantedMode = TrackingMode.around
     @ObservationIgnored var sharp = true
     @ObservationIgnored var movesPointer = true
@@ -71,6 +80,7 @@ final class Session {
     /// Nothing about the Mac changes until this is called.
     func start(layout: MonitorLayout, mode: TrackingMode, mount: SensorMount) {
         guard !model.isActive else { return }
+        startTimes = Timeline(at: CACurrentMediaTime())
         refreshGlasses()
         guard ScreenRecording.isAllowed else {
             needsScreenRecording = true
@@ -101,6 +111,7 @@ final class Session {
     }
 
     private func run(_ actions: [SessionModel.Action]) {
+        if model.phase == .running, case .starting = phase { startTimes.mark("running", at: CACurrentMediaTime()) }
         phase = model.phase
         for action in actions {
             switch action {
@@ -120,6 +131,8 @@ final class Session {
                 // Let the running step reach a stopping point first, so nothing appears after it was undone.
                 let running = work
                 running?.cancel()
+                keeping?.cancel()
+                stopTimes = Timeline(at: CACurrentMediaTime())
                 work = Task { [weak self] in
                     await running?.value
                     for step in steps { await self?.undo(step) }
@@ -139,32 +152,58 @@ final class Session {
             guard VirtualMonitors.isSupported else { throw SystemError("This version of macOS does not offer virtual displays.") }
             activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled], reason: "Horizon session")
             monitors.onLost = { [weak self] slot in self?.monitorLost(slot) }
-            for p in scene.layout.placements {
-                try await monitors.create(slot: p.slot, resolution: p.resolution, sharp: sharp)
-                try Task.checkCancellation()
-            }
+            keeper = ArrangementKeeper(tuning)
+            // Only listens. Early, because the first readings take a moment; `tracking` waits for them.
+            if isGlassesSession { link.start() }
+            // The first question starts macOS's recording service, which can happen meanwhile.
+            Task { _ = try? await SCShareable.content() }
+            try await monitors.create(scene.layout.placements.map { .init(slot: $0.slot, resolution: $0.resolution, sharp: sharp) }, tuning: tuning)
+            try Task.checkCancellation()
+            startTimes.mark("created", at: CACurrentMediaTime())
             monitorIDs = monitors.ids
+            earlyContent = tuning.earlyContent > 0 ? Task { try await SCShareable.content() } : nil
             // Arranged too early, macOS has not placed them yet and does it over (found by Pocket XR).
-            try await Task.sleep(for: .seconds(1))
+            // This catches most of that; `keeper` puts the rest right.
+            try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)
         case .arrangement:
             try await arrange()
-            try await Task.sleep(for: .milliseconds(600))
+            startTimes.mark("arranged", at: CACurrentMediaTime())
+        case .capture:
+            // Side by side: a stream follows its monitor when that is moved.
+            async let settled: Void = settle()
+            try await startCaptures()
+            startTimes.mark("streams started", at: CACurrentMediaTime())
+            try await settled
+            matchPixels()
             Windows.putBack(remembered, on: monitors.ids)
             remembered = []
-        case .capture:
-            let content = try await SCShareable.content()
-            for (slot, id) in monitors.ids {
-                try await startCapture(slot, id, content)
-                try Task.checkCancellation()
-            }
+            try await waitForPictures()
         case .tracking:
             guard isGlassesSession else { break }
-            link.start()
-            for _ in 0..<60 where !pose.isReady { try await Task.sleep(for: .milliseconds(100)) }
+            let end = CACurrentMediaTime() + 6
+            while !pose.isReady, CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(20)) }
             followMotion()
         case .presentation:
-            if isGlassesSession { try openWindow() }
+            if isGlassesSession {
+                // AppKit hears of a changed display later than everyone else.
+                let end = CACurrentMediaTime() + 2
+                while let g = glasses, Displays.screen(for: g.id) == nil, CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(20)) }
+                // Their signal has just been changed. If they are gone, `displaysChanged` must still find that out.
+                let had = glasses
+                refreshGlasses()
+                if glasses == nil { glasses = had }
+                try openWindow()
+            }
             startTimer()
+            keeping = Task { [weak self] in
+                guard let keeper = self?.keeper else { return }
+                try? await keeper.watch(while: {
+                    switch self?.phase {
+                    case .starting, .running: true
+                    default: false
+                    }
+                }, again: { await self?.arrangeAgain() })
+            }
         }
     }
 
@@ -188,11 +227,17 @@ final class Session {
             await withTaskGroup(of: Void.self) { g in for c in captures.values { g.addTask { await c.stop() } } }
             captures = [:]
             policy = CapturePolicy()
+            stopTimes.mark("streams stopped", at: CACurrentMediaTime())
         case .arrangement:
+            await keeping?.value
+            keeping = nil
             if remembered.isEmpty { remembered = await Windows.remember(on: monitors.ids) }
         case .virtualDisplays:
             monitors.onLost = nil
-            await monitors.removeAll()
+            earlyContent = nil
+            link.stop()
+            await monitors.removeAll(tuning: tuning)
+            stopTimes.mark("monitors removed", at: CACurrentMediaTime())
             monitorIDs = [:]
             if changedDisplays {
                 Displays.restoreSaved()
@@ -200,6 +245,7 @@ final class Session {
             }
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
             activity = nil
+            stopTimes.mark("displays restored", at: CACurrentMediaTime())
             showRehearsalPictures()
             refreshGlasses()
         }
@@ -219,13 +265,17 @@ final class Session {
                 apart.unmirror = mirrors
                 changedDisplays = true
                 try Displays.apply(apart)
-                try await Task.sleep(for: .milliseconds(800))
+                // A real display may need a while to find its signal; `keeper` puts right what comes later.
+                try await Displays.waitUntilQuiet(tuning.apartQuiet, limit: tuning.apartLimit, poll: tuning.poll) {
+                    let there = Set(Displays.online())
+                    return mirrors.allSatisfy { there.contains($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+                }
             }
         }
         let real = Displays.online().filter { !ours.contains($0) && $0 != glasses?.id && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
         // The Mac's own screen is the anchor whatever macOS currently calls the main display.
         guard let anchor = real.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? real.first else { throw SystemError("No screen of this Mac's own is on.") }
-        var change = Displays.Change()
+        var change = Displays.Change(), modes: [CGDirectDisplayID: CGDisplayMode] = [:]
         // If the glasses had become the main display, the Mac's own screen takes that place back.
         let glassesWereMain = glasses?.id == CGMainDisplayID()
         let shift = glassesWereMain ? CGDisplayBounds(anchor).origin : .zero
@@ -236,15 +286,78 @@ final class Session {
         for p in scene.layout.placements {
             guard let id = monitors.ids[p.slot] else { continue }
             change.origins[id] = plan.origins[p.slot]
-            if let mode = try monitors.modeChange(slot: p.slot, resolution: p.resolution, sharp: sharp) { change.modes[id] = mode }
+            if let mode = try monitors.modeChange(slot: p.slot, resolution: p.resolution, sharp: sharp) { modes[id] = mode }
         }
+        // What was asked about them before is then no longer true.
+        if !modes.isEmpty { earlyContent = nil }
         if let g = glasses?.id {
             change.origins[g] = plan.glasses
-            if let mode = Displays.glassesMode(g) { change.modes[g] = mode }
+            if let mode = Displays.glassesMode(g) { modes[g] = mode }
+        }
+        change.modes = modes
+        // What it should look like then. The Mac's own displays are to stay where they are.
+        var expected = Displays.places(ours.union(real).union(glasses.map { [$0.id] } ?? []))
+        for id in expected.keys {
+            if let mode = modes[id] { expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: mode.width, height: mode.height), pixelsWide: mode.pixelWidth) }
+            expected[id]!.bounds.origin = change.origins[id] ?? bounds(id).origin
         }
         changedDisplays = true
         arranged = resolutions
         try Displays.apply(change)
+        keeper.arranged(expected)
+    }
+
+    /// Until the arrangement holds, for a limited time. One that macOS insists on is accepted.
+    private func settle() async throws {
+        let held = try await keeper.settle { await arrangeAgain() }
+        startTimes.mark(held ? "arrangement holds" : "ARRANGEMENT NOT AS PLANNED", at: CACurrentMediaTime())
+    }
+
+    private func arrangeAgain() async {
+        // Those arrange by themselves.
+        guard resuming == nil, resizing == nil else { return }
+        startTimes.mark("macOS overrode it, arranging again", at: CACurrentMediaTime())
+        try? await arrange()
+        matchPixels()
+    }
+
+    /// Starts every stream that is missing. While displays are still changing macOS may refuse one, so it is tried again.
+    private func startCaptures() async throws {
+        let giveUp = CACurrentMediaTime() + 2
+        while true {
+            do {
+                let early = try? await earlyContent?.value
+                earlyContent = nil
+                let known = Set(early?.displays.map(\.displayID) ?? [])
+                let content = if let early, known.isSuperset(of: monitors.ids.values) { early } else { try await SCShareable.content() }
+                try Task.checkCancellation()
+                let missing = monitors.ids.filter { captures[$0.key]?.hasEnded ?? true }
+                if tuning.streams == .parallel {
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        for (slot, id) in missing { group.addTask { try await self.startCapture(slot, id, content) } }
+                        try await group.waitForAll()
+                    }
+                } else { for (slot, id) in missing { try await startCapture(slot, id, content) } }
+                return try Task.checkCancellation()
+            } catch {
+                guard !Task.isCancelled, CACurrentMediaTime() < giveUp else { throw error }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    /// Until every monitor has sent a picture. One that sends none for long must not keep the others from being used.
+    private func waitForPictures() async throws {
+        let end = CACurrentMediaTime() + tuning.pictureLimit / 1000
+        while let slot = monitors.ids.keys.first(where: { (captures[$0]?.statistics.frames ?? 0) == 0 }) {
+            guard CACurrentMediaTime() < end else {
+                startTimes.mark("NO PICTURE FROM MONITOR \(slot + 1)", at: CACurrentMediaTime())
+                return
+            }
+            if captures.values.contains(where: \.hasEnded) { try await startCaptures() }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        startTimes.mark("every first picture", at: CACurrentMediaTime())
     }
 
     private func startCapture(_ slot: Int, _ id: CGDirectDisplayID, _ content: SCShareableContent) async throws {
@@ -261,8 +374,10 @@ final class Session {
 
     private func monitorLost(_ slot: Int) {
         monitorIDs = monitors.ids
-        guard phase == .running else { return }
-        stop()
+        switch phase {
+        case .starting, .running: stop()
+        default: return
+        }
         advice = "macOS removed monitor \(slot + 1), so Horizon stopped. Your windows are back on this Mac."
     }
 
@@ -512,6 +627,11 @@ final class Session {
         pose.level()
         return pose.mount
     }
+
+    /// How long macOS took to answer when making each monitor.
+    var monitorAnswerTimes: String { monitors.answerTimes.sorted { $0.key < $1.key }.map { "\($0.key + 1): \($0.value)" }.joined(separator: ", ") }
+    var arrangementHolds: Bool { keeper.isAsPlanned }
+    var tuningDescription: String { tuning.description }
 
     var captureStatistics: [Int: MonitorCapture.Statistics] { captures.mapValues(\.statistics) }
 

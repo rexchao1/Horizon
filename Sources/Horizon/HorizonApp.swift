@@ -98,21 +98,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return done()
         }
         func check(_ name: String, _ ok: Bool) { print("\(ok ? "PASS" : "FAIL") \(name)") }
-        model.start()
-        try? await Task.sleep(for: .milliseconds(900))
-        await s.stopAndWait()
-        try? await Task.sleep(for: .seconds(1))
-        check("stopped during start: displays exactly as before", Displays.snapshot() == before)
+        print("Settings: \(s.tuningDescription)")
+        // In the middle of making the monitors, of arranging, and of starting the streams.
+        for delay in [60, 250, 450, 700] {
+            model.start()
+            try? await Task.sleep(for: .milliseconds(delay))
+            let phase = s.phase
+            await s.stopAndWait()
+            try? await Task.sleep(for: .seconds(1))
+            check("stopped \(delay) ms into the start (\(phase)): displays exactly as before", Displays.snapshot() == before)
+        }
+        var starts: [Double] = []
         for round in 1...3 {
-            let t = CACurrentMediaTime()
             model.start()
             let ran = await until(20) { s.phase == .running }
-            check("round \(round): running with \(s.monitorIDs.count) monitors after \(String(format: "%.1f", CACurrentMediaTime() - t)) s, phase \(s.phase)", ran && s.monitorIDs.count == model.layout.placements.count)
+            check("round \(round): running with \(s.monitorIDs.count) monitors, phase \(s.phase)", ran && s.monitorIDs.count == model.layout.placements.count)
+            print("     start: \(s.startTimes)")
+            print("     each monitor, made + set up: \(s.monitorAnswerTimes)")
+            if ran, let total = s.startTimes.marks.last(where: { $0.name == "running" })?.milliseconds {
+                starts.append(total)
+                check("in under 1.0 s: \(Int(total)) ms", total < 1000)
+                check("every monitor had sent a picture by then", s.startTimes.marks.contains { $0.name == "every first picture" })
+            }
             check("no shortcut refused", model.refusedShortcuts == 0)
             check("the Mac's own display did not move", CGDisplayBounds(before.main).origin == .zero && CGMainDisplayID() == before.main)
             guard ran else { break }
+            // Longer than macOS takes to arrange things over when it does so late.
+            try? await Task.sleep(for: .seconds(2))
+            check("the arrangement still holds 2 s later", s.arrangementHolds)
+            print("     since the start: \(s.startTimes)")
             check("every monitor sends a picture", await until(4) { s.captureStatistics.count == s.monitorIDs.count && s.captureStatistics.values.allSatisfy { $0.frames > 0 } })
-            if round == 3 { print("READY \(getpid())"); return }
+            if round == 3 {
+                print("     starts: \(starts.map { "\(Int($0))" }.joined(separator: ", ")) ms")
+                print("READY \(getpid())")
+                return
+            }
             s.focus(1)
             try? await Task.sleep(for: .seconds(1))
             check("focus and pointer reach monitor 2", s.scene.focusedSlot == 1 && s.slotUnderPointer() == 1)
@@ -126,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             CGWarpMouseCursorPosition(CGPoint(x: CGDisplayBounds(before.main).midX, y: CGDisplayBounds(before.main).midY))
             await s.stopAndWait()
+            print("     stop: \(s.stopTimes)")
             try? await Task.sleep(for: .seconds(1))
             check("round \(round): displays exactly as before", Displays.snapshot() == before)
         }

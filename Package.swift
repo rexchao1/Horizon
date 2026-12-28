@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     targets: [
         // Thin wrapper over the private CGVirtualDisplay classes. Nothing else may touch them.
-        .target(name: "CVirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
+        .target(name: "CVirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation"), .linkedFramework("QuartzCore")]),
         // Pure logic: no AppKit, no Metal, no I/O. Everything here is unit tested.
         .target(name: "HorizonCore", swiftSettings: swift5),
         // Things shown around the screens: T3 Code agents and what is playing. No windows, no views.
