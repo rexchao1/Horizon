@@ -4,7 +4,9 @@ import Foundation
 /// Where the control channel is. Anything but this Mac itself is only ever reached through the glasses'
 /// own USB network link.
 public struct ControlEndpoint: Equatable, Sendable {
-    public static let glasses = ControlEndpoint(host: "169.254.2.1", port: 52999)
+    /// HORIZON_GLASSES=simulated talks to `horizon-probe simulate-glasses` instead.
+    public static let glasses = ProcessInfo.processInfo.environment["HORIZON_GLASSES"] == "simulated"
+        ? ControlEndpoint(host: "127.0.0.1", port: 52997) : ControlEndpoint(host: "169.254.2.1", port: 52999)
     public var host: String
     public var port: UInt16
 

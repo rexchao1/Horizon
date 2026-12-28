@@ -30,6 +30,8 @@ case "control": control()
 case "calibration": calibration()
 case "freshness": try Freshness.main()
 case "steadiness": try Steadiness.main(arguments.count > 1 ? arguments[1] : "")
+case "settings": try glassesSettings()
+case "simulate-glasses": try SimulatedGlasses.main()
 case "displays":
     guard flag("changes-my-displays") else {
         print("This adds real monitors to this Mac for a few seconds. Add --changes-my-displays to confirm.")

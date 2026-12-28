@@ -1,5 +1,6 @@
 import XCTest
 @testable import HorizonGlasses
+import HorizonGlassesSimulator
 
 final class ControlWireTests: XCTestCase {
     private let writes: [ControlWire.Write] = [.sceneMode(.glasses), .sceneMode(.host), .follow, .recentreCanvas]
@@ -8,7 +9,13 @@ final class ControlWireTests: XCTestCase {
         let frames = ControlWire.Query.allCases.map { ControlWire.frame($0, id: 1) } + writes.map { ControlWire.frame($0, id: 1) }
             + [ControlWire.heartbeat(nanoseconds: 1)]
         let types = Set(frames.map { Int($0.bytes[0]) << 8 | Int($0.bytes[1]) })
-        XCTAssertEqual(types, [10000, 0x271D, 0x271F, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279])
+        XCTAssertEqual(types, [10000, 0x271D, 0x271F, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279, 10011, 10022, 10271, 0x28A6, 10246, 10008, 10121])
+        // A setting takes one small number in its own range, whatever is asked for.
+        XCTAssertEqual(Set(ControlWire.Setting.allCases.map(\.rawValue)), [10012, 10023, 10272, 10278, 0x28A7, 10247, 10009])
+        for s in ControlWire.Setting.allCases {
+            XCTAssertEqual(ControlWire.frame(.setting(s, 99), id: 1).bytes.suffix(4), [0x1A, 2, 8, UInt8(s.range.upperBound)])
+            XCTAssertEqual(ControlWire.frame(.setting(s, -1), id: 1).bytes.suffix(4), [0x1A, 2, 8, 0])
+        }
         for forbidden: UInt16 in [10079, 10325, 10326, 10327, 10328, 10274, 10278, 10405] {
             XCTAssertNil(ControlWire.Query(rawValue: forbidden))
             XCTAssertFalse(types.contains(Int(forbidden)))

@@ -28,6 +28,14 @@ public enum ControlWire {
         case ultrawide = 10277
         case anchor = 10404 // Spatial Anchor
         case spaceMode = 10421 // 1 follow, 0 hover
+        // From here to the temperature: ids and ranges from xreal-sense (MIT), proven there on a 1S with firmware 1.9.1.
+        case brightness = 10011
+        case tint = 10022
+        case colourTemperature = 10271
+        case stabilizer = 0x28A6
+        case autoOff = 10246
+        case sleepsWhenTakenOff = 10008
+        case chipTemperature = 10121
 
         /// Each project's own empty request, byte for byte, because each is only known to work on the
         /// calls that project makes.
@@ -35,6 +43,7 @@ public enum ControlWire {
             switch self {
             case .firmwareVersion, .factoryCalibration: [0x18, 0x00]
             case .stereo, .ultrawide, .anchor, .spaceMode: [0x1A, 0x00]
+            default: [0x18, 0x00]
             }
         }
     }
@@ -42,17 +51,46 @@ public enum ControlWire {
     /// Who handles the buttons.
     public enum SceneMode: UInt8, Sendable { case glasses = 0, host = 1 }
 
+    /// The glasses' own settings that Horizon may change. The glasses remember them, so what was there before is put back.
+    public enum Setting: UInt16, CaseIterable, Sendable {
+        case brightness = 10012, tint = 10023, colourTemperature = 10272, ultrawide = 10278, stabilizer = 0x28A7, autoOff = 10247, sleepsWhenTakenOff = 10009
+
+        /// Never outside this, whatever is asked for.
+        public var range: ClosedRange<Int> {
+            switch self {
+            case .brightness: 0...9
+            case .tint: 0...2 // clear, shade, theater
+            case .colourTemperature: 0...8 // 4 is standard
+            case .ultrawide, .stabilizer, .sleepsWhenTakenOff: 0...1
+            case .autoOff: 0...5 // 30 s, 5, 10, 20 min, 1 h, never
+            }
+        }
+        var query: Query {
+            switch self {
+            case .brightness: .brightness
+            case .tint: .tint
+            case .colourTemperature: .colourTemperature
+            case .ultrawide: .ultrawide
+            case .stabilizer: .stabilizer
+            case .autoOff: .autoOff
+            case .sleepsWhenTakenOff: .sleepsWhenTakenOff
+            }
+        }
+    }
+
     /// Allow-list two: these change something.
     public enum Write: Equatable, Sendable {
         case sceneMode(SceneMode)
         case follow
         case recentreCanvas
+        case setting(Setting, Int)
 
         var type: UInt16 {
             switch self {
             case .sceneMode: 0x2829
             case .follow: 10284
             case .recentreCanvas: 10279
+            case .setting(let s, _): s.rawValue
             }
         }
 
@@ -61,6 +99,7 @@ public enum ControlWire {
             case .sceneMode(let mode): [0x1A, 0x02, 0x08, mode.rawValue]
             case .follow: [0x1A, 0x02, 0x08, 0x01]
             case .recentreCanvas: [0x1A, 0x00]
+            case .setting(let s, let v): [0x1A, 0x02, 0x08, UInt8(min(max(v, s.range.lowerBound), s.range.upperBound))]
             }
         }
     }

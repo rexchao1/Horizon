@@ -2,7 +2,7 @@ import Foundation
 import HorizonCore
 
 /// The glasses' control channel. Reads their settings and changes nothing until asked: the only writes are
-/// `takeOverButtons`, `giveBackButtons`, `follow` and `recentreCanvas`.
+/// `takeOverButtons`, `giveBackButtons`, `follow`, `recentreCanvas` and `set`.
 ///
 /// Callbacks arrive on the control thread. Call `stop` when finished: it gives the buttons back.
 public final class GlassesControl: @unchecked Sendable {
@@ -30,6 +30,9 @@ public final class GlassesControl: @unchecked Sendable {
         public var isUltrawide: Bool?
         public var anchorOn: Bool?
         public var follow: Bool?
+        public var settings: [ControlWire.Setting: Int] = [:]
+        /// °C, of the X1.
+        public var chipTemperature: Int?
         public var buttons = Buttons.glasses
         /// Why the last takeover did not happen or ended by itself.
         public var buttonsProblem: String?
@@ -127,6 +130,9 @@ public final class GlassesControl: @unchecked Sendable {
     public func follow() { post(.write(.follow)) }
     /// Brings the glasses' own canvas in front of the head. Dropped if they are not connected.
     public func recentreCanvas() { post(.write(.recentreCanvas)) }
+
+    /// Read back afterwards, so `State.settings` says what the glasses made of it. Dropped if they are not connected.
+    public func set(_ s: ControlWire.Setting, to value: Int) { post(.write(.setting(s, value))) }
 
     private func post(_ c: ControlSession.Command) { lock.withLock { session?.post(c) } }
 

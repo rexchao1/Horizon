@@ -180,6 +180,19 @@ final class PictureJudgeTests: XCTestCase {
     }
 }
 
+final class BlinkFinderTests: XCTestCase {
+    func events(_ value: (Double) -> Float) -> [BlinkFinder.Event] {
+        var f = BlinkFinder()
+        for i in 0..<120 { let t = Double(i) / 60; f.add([value(t), 0.2], at: t) }
+        return f.events
+    }
+    func testFadesPassAndBlinksAndJumpsDoNot() {
+        XCTAssertEqual(events { Float(min(1, max(0, ($0 - 0.5) / 0.4))) }, [])
+        XCTAssertTrue(events { $0 > 1 && $0 < 1.04 ? 0 : 0.5 }.contains { $0.blink })
+        XCTAssertEqual(events { $0 > 1 ? 0.5 : 0 }.map(\.blink), [false])
+    }
+}
+
 final class LayoutStoreTests: XCTestCase {
     var dir: URL!
     override func setUp() { dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }

@@ -131,9 +131,11 @@ public final class GlassesLink: @unchecked Sendable {
     private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
     private func set(_ s: Status, _ g: Int) { lock.withLock { if generation == g { state = s } } }
 
-    /// For testing without a head: HORIZON_REPLAY_MOTION=recording.f64 plays that instead of listening to the glasses.
+    /// For testing without a head: HORIZON_REPLAY_MOTION=recording.f64 (or "still") plays that instead of listening to the glasses.
     private func replay(_ g: Int, _ url: URL) {
-        guard let samples = try? Recording.read(url), let first = samples.first else { return set(.failed("The recording cannot be read."), g) }
+        let still = url.lastPathComponent == "still"
+        let resting = (0..<600_000).map { IMUSample(time: Double($0) / 1000, gyro: .zero, accel: SIMD3(0, 9.81, 0), temperature: 40) }
+        guard let samples = still ? resting : try? Recording.read(url), let first = samples.first else { return set(.failed("The recording cannot be read."), g) }
         set(.streaming, g)
         let began = CACurrentMediaTime()
         var i = 0

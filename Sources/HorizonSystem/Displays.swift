@@ -22,11 +22,11 @@ public enum Displays {
 
     public static func facts() -> [DisplayFacts] {
         online().map { id in
-            let mode = CGDisplayCopyDisplayMode(id)
-            return DisplayFacts(id: id, name: screen(for: id)?.localizedName ?? productName(of: id) ?? "Display \(id)", vendor: CGDisplayVendorNumber(id),
+            let mode = CGDisplayCopyDisplayMode(id), name = screen(for: id)?.localizedName ?? productName(of: id) ?? "Display \(id)"
+            return DisplayFacts(id: id, name: name, vendor: CGDisplayVendorNumber(id),
                                 pixelsWide: mode?.pixelWidth ?? 0, pixelsHigh: mode?.pixelHeight ?? 0,
                                 refreshRate: mode?.refreshRate ?? 0, isBuiltIn: CGDisplayIsBuiltin(id) != 0,
-                                isHorizon: CGDisplayVendorNumber(id) == horizonVendor)
+                                isHorizon: CGDisplayVendorNumber(id) == horizonVendor && !name.contains("(simulated)"))
         }
     }
 

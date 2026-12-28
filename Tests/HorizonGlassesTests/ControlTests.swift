@@ -1,5 +1,6 @@
 import XCTest
 @testable import HorizonGlasses
+import HorizonGlassesSimulator
 
 private final class Gestures: @unchecked Sendable {
     private let lock = NSLock()
@@ -58,7 +59,7 @@ final class GlassesControlTests: XCTestCase {
         XCTAssertGreaterThan(glasses.heartbeats, 2)
         control.stop()
         XCTAssertEqual(control.state, .init())
-        XCTAssertTrue(Set(glasses.calls.map(\.type)).isSubset(of: [0x271D, 0x271F, 10273, 10277, 10404, 10421]))
+        XCTAssertTrue(Set(glasses.calls.map(\.type)).isSubset(of: [0x271D, 0x271F, 10273, 10277, 10404, 10421, 10011, 10022, 10271, 0x28A6, 10246, 10008, 10121]))
     }
 
     func testDeadConnectionIsReplaced() {

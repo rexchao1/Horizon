@@ -243,7 +243,7 @@ final class ControlSession: @unchecked Sendable {
         }
         if queries.isEmpty, now >= nextRefresh {
             nextRefresh = now + timing.refresh
-            queries = [.stereo, .ultrawide, .anchor, .spaceMode]
+            queries = [.stereo, .ultrawide, .anchor, .spaceMode, .chipTemperature] + ControlWire.Setting.allCases.filter { $0 != .ultrawide }.map(\.query)
             if !hasAnswered { queries.append(.firmwareVersion) }
         }
         return queries.isEmpty ? nil : .query(queries.removeFirst())
@@ -263,7 +263,10 @@ final class ControlSession: @unchecked Sendable {
             case .ultrawide: state.isUltrawide = answer?.flag
             case .anchor: state.anchorOn = answer?.flag
             case .spaceMode: state.follow = answer?.flag
+            case .chipTemperature: state.chipTemperature = answer?.value
+            default: break
             }
+            if let s = ControlWire.Setting.allCases.first(where: { $0.query == q }) { state.settings[s] = answer?.value.flatMap { s.range.contains($0) ? $0 : nil } }
             if queries.isEmpty, !hasAnswered, wantButtons { dropButtons("The glasses do not answer, so their buttons were left alone.") }
         case .write(.sceneMode(.host)):
             if ok {
@@ -278,6 +281,7 @@ final class ControlSession: @unchecked Sendable {
                 owed = false
                 releaseGuardian()
             }
+        case .write(.setting(let s, _)): queries.append(s.query)
         case .write(.follow), .write(.recentreCanvas):
             queries = [.stereo, .ultrawide, .anchor, .spaceMode]
         }

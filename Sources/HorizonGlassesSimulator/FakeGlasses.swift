@@ -1,13 +1,17 @@
 import Darwin
 import Foundation
 
-/// A TCP server on 127.0.0.1 that speaks as the glasses are believed to. Decodes frames by itself, so a
+/// A TCP server on 127.0.0.1 that speaks as the glasses are believed to. For tests, and for running the whole app without
+/// glasses (`horizon-probe simulate-glasses`). Decodes frames by itself, so a
 /// mistake in ControlWire cannot hide.
-final class FakeGlasses: @unchecked Sendable {
-    struct Call: Equatable { var type: Int; var body: [UInt8] }
-    enum Reply { case value([UInt8]), refuse, silent }
+public final class FakeGlasses: @unchecked Sendable {
+    public struct Call: Equatable {
+        public var type: Int, body: [UInt8]
+        public init(type: Int, body: [UInt8]) { (self.type, self.body) = (type, body) }
+    }
+    public enum Reply { case value([UInt8]), refuse, silent }
 
-    let port: UInt16
+    public let port: UInt16
     private let listener: Int32
     private let lock = NSLock()
     private var clients: Set<Int32> = []
@@ -22,12 +26,45 @@ final class FakeGlasses: @unchecked Sendable {
     private var fallback = Reply.refuse
     private var chunk = Int.max
 
-    init() {
+    /// For a whole session against a simulated 1S: settings keep what is written to them.
+    public struct Setting {
+        public var read: Int, write: Int, count: Int?, value: Int, steps: Int
+        public init(read: Int, write: Int, count: Int?, value: Int, steps: Int) { (self.read, self.write, self.count, self.value, self.steps) = (read, write, count, value, steps) }
+    }
+    private var settings: [Setting] = []
+    /// Hears of every setting written.
+    public var onWrite: ((Int, Int) -> Void)?
+
+    public func use(_ all: [Setting]) {
+        lock.withLock {
+            settings = all
+            for s in all {
+                replies[s.read] = .value([0x10, UInt8(s.value)])
+                if let c = s.count { replies[c] = .value([0x10, UInt8(s.steps)]) }
+            }
+        }
+    }
+
+    private func written(_ type: Int, _ body: [UInt8]) {
+        guard let i = settings.firstIndex(where: { $0.write == type }) else { return }
+        // An empty request writes 0 on the real glasses too.
+        let v = body.count >= 4 && body[0] == 0x1A && body[2] == 0x08 ? Int(body[3]) : 0
+        guard v < settings[i].steps else { replies[type] = .refuse; return }
+        settings[i].value = v
+        replies[type] = .value([])
+        replies[settings[i].read] = .value([0x10, UInt8(v)])
+        onWrite?(type, v)
+    }
+
+    public init(port wanted: UInt16 = 0) {
         let listener = socket(AF_INET, SOCK_STREAM, 0)
         self.listener = listener
         _ = fcntl(listener, F_SETFD, FD_CLOEXEC)
         var a = sockaddr_in()
         a.sin_family = sa_family_t(AF_INET)
+        a.sin_port = wanted.bigEndian
+        var again: Int32 = 1
+        setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &again, 4)
         a.sin_addr.s_addr = inet_addr("127.0.0.1")
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
         withUnsafeMutablePointer(to: &a) {
@@ -48,28 +85,28 @@ final class FakeGlasses: @unchecked Sendable {
         }.start()
     }
 
-    var calls: [Call] { lock.withLock { seen } }
-    var heartbeats: Int { lock.withLock { beats } }
-    var connections: Int { lock.withLock { accepted } }
+    public var calls: [Call] { lock.withLock { seen } }
+    public var heartbeats: Int { lock.withLock { beats } }
+    public var connections: Int { lock.withLock { accepted } }
     /// Scene modes asked for, in order.
-    var sceneModes: [Int] { calls.filter { $0.type == 0x2829 }.map { Int($0.body.last!) } }
+    public var sceneModes: [Int] { calls.filter { $0.type == 0x2829 }.map { Int($0.body.last!) } }
 
-    func on(_ type: Int, _ r: Reply) { lock.withLock { replies[type] = r } }
-    func silence() { lock.withLock { replies = [:]; fallback = .silent } }
-    func split(into n: Int) { lock.withLock { chunk = n } }
+    public func on(_ type: Int, _ r: Reply) { lock.withLock { replies[type] = r } }
+    public func silence() { lock.withLock { replies = [:]; fallback = .silent } }
+    public func split(into n: Int) { lock.withLock { chunk = n } }
     /// Shutdown, not close: the serving thread owns the descriptor.
-    func drop() { lock.withLock { for c in clients { shutdown(c, SHUT_RDWR) } } }
-    func shutDown() { close(listener); drop() }
-    func send(_ bytes: [UInt8]) { lock.withLock { for c in clients { write(c, bytes) } } }
-    func press(_ button: UInt8, down: Bool) { send(Self.key(button, down: down)) }
+    public func drop() { lock.withLock { for c in clients { shutdown(c, SHUT_RDWR) } } }
+    public func shutDown() { close(listener); drop() }
+    public func send(_ bytes: [UInt8]) { lock.withLock { for c in clients { write(c, bytes) } } }
+    public func press(_ button: UInt8, down: Bool) { send(Self.key(button, down: down)) }
 
-    static func frame(_ type: Int, _ body: [UInt8]) -> [UInt8] {
+    public static func frame(_ type: Int, _ body: [UInt8]) -> [UInt8] {
         [UInt8(type >> 8), UInt8(type & 255), 0, 0, UInt8(body.count >> 8), UInt8(body.count & 255)] + body
     }
-    static func answer(_ type: Int, id: [UInt8], _ inner: [UInt8]) -> [UInt8] {
+    public static func answer(_ type: Int, id: [UInt8], _ inner: [UInt8]) -> [UInt8] {
         frame(type, [id[0] & 0x7F] + id[1...] + [0x22, UInt8(inner.count)] + inner)
     }
-    static func key(_ button: UInt8, down: Bool) -> [UInt8] {
+    public static func key(_ button: UInt8, down: Bool) -> [UInt8] {
         frame(0x272E, [button, 0, 0, 0, down ? 1 : 2, 0, 0, 0] + [UInt8](repeating: 0xAB, count: 56))
     }
 
@@ -97,6 +134,7 @@ final class FakeGlasses: @unchecked Sendable {
                     return
                 }
                 seen.append(Call(type: type, body: Array(body.dropFirst(4))))
+                written(type, Array(body.dropFirst(4)))
                 switch replies[type] ?? fallback {
                 case .value(let v): write(c, Self.answer(type, id: Array(body[0..<4]), v))
                 case .refuse: write(c, Self.answer(type, id: Array(body[0..<4]), [0x08, 3]))
