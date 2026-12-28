@@ -1,0 +1,249 @@
+import AppKit
+import Carbon.HIToolbox
+import HorizonCore
+import HorizonGlasses
+import HorizonInputs
+import HorizonSystem
+import Observation
+import SwiftUI
+
+/// What a glasses button, a shortcut or a voice command can do.
+enum HorizonAction: String, CaseIterable, Identifiable {
+    case none, recenter, focus, nextMonitor, glance, quiet, talk, playPause, nextTrack
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "Nothing"
+        case .recenter: "Recenter"
+        case .focus: "Focus what I look at"
+        case .nextMonitor: "Next monitor"
+        case .glance: "Glance"
+        case .quiet: "Quiet on or off"
+        case .talk: "Voice command"
+        case .playPause: "Play or pause"
+        case .nextTrack: "Next track"
+        }
+    }
+}
+
+@MainActor @Observable
+final class AppModel {
+    let session: Session
+    let companion: Companion
+    private(set) var layouts: [Layout]
+    private(set) var layout: Layout
+    var selected = 0
+    private(set) var saveProblem: String?
+    private(set) var glassesState = GlassesControl.State()
+    private(set) var refusedShortcuts = 0
+    var mode: TrackingMode { didSet { defaults.set(mode.rawValue, forKey: "mode"); if session.isActive { session.setMode(mode) } } }
+    var sharp: Bool { didSet { defaults.set(sharp, forKey: "sharp"); session.sharp = sharp } }
+    var movesPointer: Bool { didSet { defaults.set(movesPointer, forKey: "movesPointer"); session.movesPointer = movesPointer } }
+    var showsMusic: Bool { didSet { defaults.set(showsMusic, forKey: "music"); companion.setMusic(showsMusic) } }
+    var usesGestures: Bool { didSet { defaults.set(usesGestures, forKey: "gestures"); applyGestures() } }
+    var usesAirPods: Bool { didSet { defaults.set(usesAirPods, forKey: "airPods"); applyGestures() } }
+    var usesVoice: Bool
+    var usesButtons: Bool { didSet { defaults.set(usesButtons, forKey: "buttons"); applyButtons() } }
+    private(set) var buttonActions: [String: HorizonAction]
+
+    @ObservationIgnored private let store: LayoutStore
+    @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored private let hotKeys = HotKeys()
+    @ObservationIgnored private var control: GlassesControl?
+
+    init(directory: URL, defaults: UserDefaults) throws {
+        self.defaults = defaults
+        store = LayoutStore(directory: directory)
+        layouts = store.layouts
+        layout = store.selected
+        session = try Session(layout: store.selected)
+        companion = Companion(session: session)
+        mode = TrackingMode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .around
+        sharp = defaults.object(forKey: "sharp") as? Bool ?? true
+        movesPointer = defaults.object(forKey: "movesPointer") as? Bool ?? true
+        showsMusic = defaults.bool(forKey: "music")
+        usesGestures = defaults.bool(forKey: "gestures")
+        usesAirPods = defaults.bool(forKey: "airPods")
+        usesVoice = defaults.bool(forKey: "voice")
+        usesButtons = defaults.bool(forKey: "buttons")
+        buttonActions = (defaults.dictionary(forKey: "buttonActions") as? [String: String] ?? [:]).compactMapValues(HorizonAction.init)
+        session.sharp = sharp
+        session.movesPointer = movesPointer
+        session.manualGlasses = (defaults.object(forKey: "manualGlasses") as? NSNumber)?.uint32Value
+        if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
+        session.onEnded = { [weak self] in self?.sessionEnded() }
+    }
+
+    // MARK: Layouts
+
+    func selectLayout(_ id: UUID) {
+        store.select(id)
+        layout = store.selected
+        if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
+        session.apply(layout: layout)
+        save()
+    }
+
+    /// While dragging: the picture follows at once, the file is written at the end.
+    func update(_ p: Placement) {
+        guard let i = layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
+        layout.placements[i] = p.clamped()
+        session.apply(layout: layout)
+    }
+
+    func commit() {
+        store.selected = layout
+        layouts = store.layouts
+        save()
+    }
+
+    func saveCopy(named name: String) {
+        store.selected = layout
+        layout = store.duplicateSelected(name: name)
+        layouts = store.layouts
+        save()
+    }
+
+    func rename(_ name: String) { layout.name = name; commit() }
+
+    func deleteLayout() {
+        store.deleteSelected()
+        layouts = store.layouts
+        selectLayout(store.selectedID)
+    }
+
+    /// Adding or removing a monitor changes real displays, so it waits for the next start.
+    func setCount(_ n: Int) {
+        guard !session.isActive else { return }
+        let free = (0..<Slots.maximum).filter { s in !layout.placements.contains { $0.slot == s } }
+        while layout.placements.count > n { layout.placements.removeLast() }
+        for slot in free.prefix(max(0, n - layout.placements.count)) {
+            let edge = layout.placements.map { $0.yaw + $0.apparentWidthDegrees / 2 }.max() ?? -23
+            var p = Placement(slot: slot, yaw: 0, pitch: 0)
+            p.yaw = edge + 1.5 + p.apparentWidthDegrees / 2
+            layout.placements.append(p)
+        }
+        if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
+        session.apply(layout: layout)
+        commit()
+    }
+
+    private func save() {
+        do { try store.save(); saveProblem = nil } catch { saveProblem = "Layouts could not be saved: \(error.localizedDescription)" }
+    }
+
+    // MARK: Session
+
+    var mount: SensorMount {
+        get { SensorMount(pitchDegrees: defaults.double(forKey: "mountPitch")) }
+        set { defaults.set(newValue.pitchDegrees, forKey: "mountPitch") }
+    }
+
+    func start() {
+        session.start(layout: layout, mode: mode, mount: mount)
+        guard session.isActive else { return }
+        registerHotKeys()
+        if session.glasses != nil { startControl() }
+    }
+
+    func stop() { session.stop() }
+
+    private func sessionEnded() {
+        hotKeys.unregister()
+        let old = control
+        control = nil
+        glassesState = .init()
+        // Waits for the glasses to take their buttons back, so not on the main thread.
+        if let old { Task.detached { old.stop() } }
+    }
+
+    /// Returns once displays, buttons and streams are all as they were.
+    func quit() async {
+        let old = control
+        if session.isActive { await session.stopAndWait() }
+        companion.stopAll()
+        if let old { await Task.detached { old.stop() }.value }
+    }
+
+    func level() { if let m = session.level() { mount = m } }
+
+    private func startControl() {
+        let c = GlassesControl(onState: { [weak self] s in Task { @MainActor in self?.glassesState = s } },
+                               onButton: { [weak self] p in Task { @MainActor in self?.pressed(p) } })
+        control = c
+        c.start()
+        applyButtons()
+    }
+
+    // MARK: Inputs
+
+    func start(at launch: Bool) {
+        companion.start(hasMachines: defaults.bool(forKey: "hasMachines"), music: showsMusic)
+        applyGestures()
+        if usesVoice { Task { if await !companion.enableVoice(true) { usesVoice = false } } }
+    }
+
+    func setVoice(_ on: Bool) async {
+        usesVoice = await companion.enableVoice(on) && on
+        defaults.set(usesVoice, forKey: "voice")
+    }
+
+    private func applyGestures() { companion.setGestures(usesGestures, airPods: usesAirPods) }
+
+    static let pressKinds: [(id: String, title: String, button: GlassesButton, kind: ButtonGesture.Kind)] = [
+        ("top.short", "Top button", .top, .short), ("top.long", "Top button, held", .top, .long),
+        ("bottom.short", "Bottom button", .bottom, .short), ("bottom.long", "Bottom button, held", .bottom, .long),
+        ("front.short", "Rocker, front", .frontRocker, .short), ("back.short", "Rocker, back", .backRocker, .short),
+    ]
+
+    func setButton(_ id: String, _ action: HorizonAction) {
+        buttonActions[id] = action
+        defaults.set(buttonActions.mapValues(\.rawValue), forKey: "buttonActions")
+    }
+
+    private func applyButtons() { usesButtons ? control?.takeOverButtons() : control?.giveBackButtons() }
+
+    private func pressed(_ press: ButtonGesture) {
+        if let id = Self.pressKinds.first(where: { $0.button == press.button && $0.kind == press.kind })?.id { run(buttonActions[id] ?? .none) }
+    }
+
+    func run(_ action: HorizonAction) {
+        switch action {
+        case .none: break
+        case .recenter: session.recenter()
+        case .focus: session.toggleFocus()
+        case .nextMonitor: session.focusNext()
+        case .glance: companion.glance()
+        case .quiet: companion.setQuiet(!companion.isQuiet)
+        case .talk: companion.talk()
+        case .playPause: companion.perform(.playPause)
+        case .nextTrack: companion.perform(.next)
+        }
+    }
+
+    /// Only held while a session runs, so Horizon takes nothing from other apps the rest of the time.
+    private func registerHotKeys() {
+        let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4]
+        var keys: [HotKeys.Key: () -> Void] = [
+            .init(code: kVK_Escape): { [weak self] in self?.stop() },
+            .init(code: kVK_ANSI_R): { [weak self] in self?.run(.recenter) },
+            .init(code: kVK_ANSI_R, shift: true): { [weak self] in self?.level() },
+            .init(code: kVK_ANSI_F): { [weak self] in self?.run(.focus) },
+            .init(code: kVK_Tab): { [weak self] in self?.run(.nextMonitor) },
+            .init(code: kVK_ANSI_G): { [weak self] in self?.run(.glance) },
+            .init(code: kVK_ANSI_S): { [weak self] in
+                guard let self else { return }
+                self.mode = self.session.scene.trackingMode == .steady ? .around : .steady
+            },
+            .init(code: kVK_ANSI_P): { [weak self] in if let s = self?.session, let slot = s.scene.gazedSlot() { s.movePointer(to: slot) } },
+            .init(code: kVK_ANSI_0, shift: true): { [weak self] in self?.session.moveFrontWindow(to: nil) },
+        ]
+        if usesVoice { keys[.init(code: kVK_ANSI_V)] = { [weak self] in self?.run(.talk) } }
+        for p in layout.placements {
+            keys[.init(code: digits[p.slot])] = { [weak self] in self?.session.focus(p.slot) }
+            keys[.init(code: digits[p.slot], shift: true)] = { [weak self] in self?.session.moveFrontWindow(to: p.slot) }
+        }
+        hotKeys.register(keys)
+        refusedShortcuts = hotKeys.refused.count
+    }
+}

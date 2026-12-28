@@ -27,7 +27,8 @@ public struct HeadTracker: Sendable {
     private var world = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
     private var yawOffset = 0.0
     private var lastTime: Double?
-    private var angularVelocity = SIMD3<Double>.zero
+    /// rad/s in head axes, lightly smoothed.
+    public private(set) var angularVelocity = SIMD3<Double>.zero
 
     private var windowCount = 0
     private var gyroSum = SIMD3<Double>.zero

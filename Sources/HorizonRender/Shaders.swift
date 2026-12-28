@@ -41,4 +41,20 @@ fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buff
     float3 rim = float3(1.0, 0.80, 0.58) * light;
     return float4(colour * inside + rim, max(inside, light));
 }
+
+// A small note fixed to the head, drawn over the monitors.
+struct Note { float2 centre; float2 half_size; float opacity; };
+
+vertex Varying note_vertex(uint id [[vertex_id]], constant Note &n [[buffer(0)]]) {
+    float2 unit = float2(id & 1, id >> 1);
+    Varying out;
+    out.position = float4(n.centre + (unit * 2.0 - 1.0) * n.half_size * float2(1, -1), 0.0, 1.0);
+    out.uv = unit;
+    return out;
+}
+
+fragment float4 note_fragment(Varying in [[stage_in]], constant Note &n [[buffer(0)]],
+                              texture2d<float> picture [[texture(0)]], sampler s [[sampler(0)]]) {
+    return picture.sample(s, in.uv) * n.opacity;
+}
 """

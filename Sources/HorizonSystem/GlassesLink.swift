@@ -9,15 +9,29 @@ public final class PoseStore: @unchecked Sendable {
     private let lock = NSLock()
     private var tracker = HeadTracker()
     private var arrival: CFTimeInterval = 0
+    private var motion: (@Sendable (Double, SIMD3<Double>) -> Void)?
+    private var lastMotion = 0.0
 
     public init() {}
 
+    /// Angular velocity about a hundred times a second, on the network thread, for gestures.
+    public func onMotion(_ handler: (@Sendable (_ time: Double, _ radiansPerSecond: SIMD3<Double>) -> Void)?) { lock.withLock { motion = handler } }
+
     public func ingest(_ samples: [IMUSample], at time: CFTimeInterval) {
         guard !samples.isEmpty else { return }
-        lock.withLock {
-            for s in samples { tracker.add(s) }
+        let (handler, due) = lock.withLock { () -> ((@Sendable (Double, SIMD3<Double>) -> Void)?, [(Double, SIMD3<Double>)]) in
+            var due: [(Double, SIMD3<Double>)] = []
+            for s in samples {
+                tracker.add(s)
+                if motion != nil, abs(s.time - lastMotion) >= 0.0095 {
+                    lastMotion = s.time
+                    due.append((s.time, tracker.angularVelocity))
+                }
+            }
             arrival = time
+            return (motion, due)
         }
+        if let handler { for (t, v) in due { handler(t, v) } }
     }
 
     /// Predicts from the last sample's arrival to `time`. Capped inside the tracker at 30 ms.

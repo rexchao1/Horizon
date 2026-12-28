@@ -28,6 +28,7 @@ public final class Compositor: @unchecked Sendable {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let notePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private var cache: CVMetalTextureCache?
 
@@ -36,6 +37,15 @@ public final class Compositor: @unchecked Sendable {
     private var spare: [Int: MTLTexture] = [:]
     private var contentVersion = 0
     private var uploads = 0
+
+    /// Slot number reserved for the note, so it shares the monitors' upload path.
+    private static let noteSlot = -1
+
+    private struct NoteUniform {
+        var centre: SIMD2<Float>
+        var halfSize: SIMD2<Float>
+        var opacity: Float
+    }
 
     private struct PanelUniform {
         var clipFromPanel: simd_float4x4
@@ -62,6 +72,10 @@ public final class Compositor: @unchecked Sendable {
         c.destinationRGBBlendFactor = .oneMinusSourceAlpha
         c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         pipeline = try device.makeRenderPipelineState(descriptor: d)
+        d.label = "Note"
+        d.vertexFunction = library.makeFunction(name: "note_vertex")
+        d.fragmentFunction = library.makeFunction(name: "note_fragment")
+        notePipeline = try device.makeRenderPipelineState(descriptor: d)
 
         let s = MTLSamplerDescriptor()
         s.minFilter = .linear
@@ -139,6 +153,11 @@ public final class Compositor: @unchecked Sendable {
         return device.makeTexture(descriptor: d)
     }
 
+    /// Shows a small picture low in the view, one of its pixels to one glasses pixel.
+    public func setNote(_ image: CGImage?) {
+        if let image { update(slot: Self.noteSlot, image: image) } else { removePicture(slot: Self.noteSlot) }
+    }
+
     public func removePicture(slot: Int) {
         lock.withLock {
             textures[slot] = nil
@@ -161,7 +180,7 @@ public final class Compositor: @unchecked Sendable {
     /// Encodes one view into `target`. Monitors outside the view cost nothing.
     @discardableResult
     public func encode(into target: MTLTexture, buffer: MTLCommandBuffer, panels: [PanelState], head: simd_quatd,
-                       optics: Optics, highlighted: Int? = nil, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
+                       optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -185,6 +204,18 @@ public final class Compositor: @unchecked Sendable {
             encoder.setFragmentTexture(texture, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             drawn += 1
+        }
+        if noteOpacity > 0, let note = current[Self.noteSlot] {
+            // Snapped to whole pixels, so its text stays sharp.
+            let w = Float(optics.pixelsWide), h = Float(optics.pixelsHigh)
+            let left = ((w - Float(note.width)) / 2).rounded(), top = (h * 0.86 - Float(note.height) / 2).rounded()
+            var u = NoteUniform(centre: SIMD2((left + Float(note.width) / 2) / w * 2 - 1, 1 - (top + Float(note.height) / 2) / h * 2),
+                                halfSize: SIMD2(Float(note.width) / w, Float(note.height) / h), opacity: Float(noteOpacity))
+            encoder.setRenderPipelineState(notePipeline)
+            encoder.setVertexBytes(&u, length: MemoryLayout<NoteUniform>.stride, index: 0)
+            encoder.setFragmentBytes(&u, length: MemoryLayout<NoteUniform>.stride, index: 0)
+            encoder.setFragmentTexture(note, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
         encoder.endEncoding()
         return drawn

@@ -10,13 +10,15 @@ public struct FrameInput {
     public var optics: Optics
     public var highlighted: Int?
     public var animating: Bool
+    public var noteOpacity: Double
 
-    public init(panels: [PanelState], head: simd_quatd, optics: Optics, highlighted: Int?, animating: Bool) {
+    public init(panels: [PanelState], head: simd_quatd, optics: Optics, highlighted: Int?, animating: Bool, noteOpacity: Double = 0) {
         self.panels = panels
         self.head = head
         self.optics = optics
         self.highlighted = highlighted
         self.animating = animating
+        self.noteOpacity = noteOpacity
     }
 }
 
@@ -103,6 +105,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var lastVersion = -1
     private var lastPanels: [PanelState] = []
     private var lastHighlighted: Int?
+    private var lastNote = 0.0
 
     init(compositor: Compositor, maximumRate: Float, background: MTLClearColor, provide: @escaping (CFTimeInterval) -> FrameInput) {
         self.compositor = compositor
@@ -169,7 +172,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         let forced = lock.withLock { () -> Bool in defer { forceDraw = false }; return forceDraw }
         // 0.004° is about a sixth of a glasses pixel.
         let still = lastHead.map { Angles.between($0, input.head) < 0.004 } ?? false
-        if !forced, still, !input.animating, version == lastVersion, input.panels == lastPanels, input.highlighted == lastHighlighted {
+        if !forced, still, !input.animating, version == lastVersion, input.panels == lastPanels, input.highlighted == lastHighlighted, input.noteOpacity == lastNote {
             lock.withLock { stats.skipped += 1; lastPresented = 0 }
             return
         }
@@ -177,12 +180,13 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         lastVersion = version
         lastPanels = input.panels
         lastHighlighted = input.highlighted
+        lastNote = input.noteOpacity
 
         guard let buffer = compositor.queue.makeCommandBuffer() else { return }
         buffer.label = "Horizon frame"
         let drawable = update.drawable
         compositor.encode(into: drawable.texture, buffer: buffer, panels: input.panels, head: input.head,
-                          optics: input.optics, highlighted: input.highlighted, background: background)
+                          optics: input.optics, highlighted: input.highlighted, noteOpacity: input.noteOpacity, background: background)
         buffer.addCompletedHandler { [weak self] b in
             self?.lock.withLock { self?.stats.gpu.add((b.gpuEndTime - b.gpuStartTime) * 1000) }
         }
