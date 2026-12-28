@@ -133,6 +133,13 @@ final class HeadTrackerTests: XCTestCase {
         XCTAssertLessThan(Angles.between(t.orientation(ahead: 5), t.orientation()), 3.2)
     }
 
+    /// The sign was wrong until it was tried on a real 1S.
+    func testAxesOfTheXREAL1S() {
+        let m = SensorMount().toHead
+        XCTAssertLessThan(simd_length(m.act(SIMD3(1, 0, 0)) - SIMD3(1, 0, 0)), 1e-9)
+        XCTAssertLessThan(simd_length(m.act(SIMD3(0, -1, 0)) - SIMD3(0, 1, 0)), 1e-9)
+    }
+
     func testLongGapTakesPitchFromGravityAtOnce() {
         var t = HeadTracker()
         simulate(&t, from: 0, seconds: 2, pose: still())

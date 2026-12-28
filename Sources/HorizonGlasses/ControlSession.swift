@@ -146,6 +146,7 @@ final class ControlSession: @unchecked Sendable {
 
     private func serve(_ socket: ControlSocket) throws {
         var framer = ControlWire.Framer()
+        framer.trace = owner?.trace
         var nextBeat = 0.0
         while true {
             readMailbox()

@@ -116,6 +116,9 @@ public enum ControlWire {
         private var buffer: [UInt8] = []
         private var waitingSince: TimeInterval?
 
+        /// Sees every whole frame, understood or not. For exploring a new model.
+        var trace: (@Sendable (UInt16, [UInt8]) -> Void)?
+
         public init() {}
 
         /// `chunk` may be empty, to let time pass.
@@ -130,6 +133,7 @@ public enum ControlWire {
             while let next = Self.next(in: buffer, at: at) {
                 at = next.start
                 guard next.end <= buffer.count else { break }
+                trace?(next.type, Array(buffer[(next.start + 6)..<next.end]))
                 if let m = Self.read(type: next.type, Array(buffer[(next.start + 6)..<next.end])) { out.append(m) }
                 at = next.end
                 waitingSince = nil

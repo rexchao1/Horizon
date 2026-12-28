@@ -7,10 +7,11 @@ public struct SensorMount: Codable, Equatable, Sendable {
     public var pitchDegrees: Double
     public init(pitchDegrees: Double = 0) { self.pitchDegrees = pitchDegrees }
 
-    /// One series: right = −X, up = −Y, back = +Z. Two independent drivers agree and the recorded
-    /// stream is consistent with it. Unverified on the 1S.
+    /// XREAL 1S: right = +X, up = −Y, back = −Z. Measured on a worn 1S (firmware 1.8.1): turning right,
+    /// looking up and looking down all read true. Drivers for the One have right = −X and back = +Z,
+    /// which on the 1S turns up into down.
     public var toHead: simd_quatd {
-        simd_quatd(angle: pitchDegrees * .pi / 180, axis: SIMD3(1, 0, 0)) * simd_quatd(angle: .pi, axis: SIMD3(0, 0, 1))
+        simd_quatd(angle: pitchDegrees * .pi / 180, axis: SIMD3(1, 0, 0)) * simd_quatd(angle: .pi, axis: SIMD3(1, 0, 0))
     }
 }
 

@@ -60,6 +60,8 @@ public final class GlassesControl: @unchecked Sendable {
     }
 
     var timing = Timing()
+    /// Everything the glasses send, for exploring. Set before `start`. Presses show up here even while the glasses keep their buttons.
+    public var trace: (@Sendable (UInt16, [UInt8]) -> Void)?
     private let endpoint: ControlEndpoint
     private let guardian: URL?
     private let onState: @Sendable (State) -> Void

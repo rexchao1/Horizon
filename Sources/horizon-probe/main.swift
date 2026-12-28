@@ -180,6 +180,15 @@ func control() {
         func say(_ b: Bool?) -> String { b.map { $0 ? "yes" : "no" } ?? "no answer" }
         print("  link \(s.link)  firmware \(s.firmware ?? "no answer")  3D \(say(s.is3D))  ultrawide \(say(s.isUltrawide))  anchor \(say(s.anchorOn))  follow \(say(s.follow))  buttons \(s.buttons)\(s.buttonsProblem.map { "  PROBLEM \($0)" } ?? "")")
     }, onButton: { print("  PRESS \($0.button) \($0.kind)") })
+    // Each message once, without the request id in front of an answer.
+    nonisolated(unsafe) var seen: [UInt16: ArraySlice<UInt8>] = [:]
+    glasses.trace = { type, body in
+        guard type != 10000 else { return }
+        let isKey = type == 0x272E, content = body.dropFirst(isKey ? 0 : 4)
+        guard isKey || seen[type] != content else { return }
+        seen[type] = content
+        print("  heard \(type): \(content.prefix(40).map { String(format: "%02x", $0) }.joined(separator: " "))\(content.count > 40 ? " … \(content.count) bytes" : "")")
+    }
     glasses.start()
     if flag("take-buttons") {
         print("Taking the buttons. Press each one: nothing on the glasses should change. They go back at the end.")
