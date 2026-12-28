@@ -2,6 +2,7 @@ import AppKit
 import CVirtualDisplay
 import Foundation
 import HorizonCore
+import HorizonGlasses
 import HorizonRender
 import HorizonSystem
 import simd
@@ -24,6 +25,7 @@ case "bench": try bench()
 case "render": try renderStills()
 case "replay": try replay()
 case "imu": imu()
+case "control": control()
 case "displays":
     guard flag("changes-my-displays") else {
         print("This adds real monitors to this Mac for a few seconds. Add --changes-my-displays to confirm.")
@@ -46,6 +48,9 @@ default:
     horizon-probe render --out DIR             Stills of what the glasses would show. Changes nothing.
     horizon-probe replay --file STREAM         Runs a recorded motion stream through the tracker.
     horizon-probe imu --seconds N              Reads live motion from connected glasses. Sends nothing.
+    horizon-probe control --seconds N [--take-buttons]
+                                               Reads the glasses' settings and button presses. Only with
+                                               --take-buttons does it change anything: Horizon gets the buttons, then gives them back.
     horizon-probe displays --count N [--hidpi] [--cycles N] [--seconds N] [--hang] --changes-my-displays
                                                Creates real virtual monitors, measures them, removes them.
     """)
@@ -167,4 +172,21 @@ func imu() {
     }
     print("Sensor tilt used: \(f(store.mount.pitchDegrees, 1))°")
     link.stop()
+}
+
+/// Never prints the factory calibration: it holds the serial number.
+func control() {
+    let glasses = GlassesControl(onState: { s in
+        func say(_ b: Bool?) -> String { b.map { $0 ? "yes" : "no" } ?? "no answer" }
+        print("  link \(s.link)  firmware \(s.firmware ?? "no answer")  3D \(say(s.is3D))  ultrawide \(say(s.isUltrawide))  anchor \(say(s.anchorOn))  follow \(say(s.follow))  buttons \(s.buttons)\(s.buttonsProblem.map { "  PROBLEM \($0)" } ?? "")")
+    }, onButton: { print("  PRESS \($0.button) \($0.kind)") })
+    glasses.start()
+    if flag("take-buttons") {
+        print("Taking the buttons. Press each one: nothing on the glasses should change. They go back at the end.")
+        glasses.takeOverButtons()
+    } else { print("Reading only. Press each button: the glasses should react as usual.") }
+    let end = Date(timeIntervalSinceNow: Double(option("seconds") ?? "20")!)
+    while Date() < end { Thread.sleep(forTimeInterval: 0.1) }
+    glasses.stop()
+    print("Done. The buttons should change brightness again; check one.")
 }

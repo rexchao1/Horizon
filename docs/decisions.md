@@ -1,0 +1,49 @@
+# Decisions
+
+## 1. Horizon tracks the head; the X1 chip is the second mode
+
+The X1 in the 1S holds a picture still by itself, and better than a computer can, since it corrects just before the
+panel. The plan was to use it wherever possible. Two facts limit it:
+
+- It holds **one** picture: whatever arrives over the cable. That is 1920 × 1200, or 3840 × 1080 in ultrawide, about two monitors.
+- No known interface gives its fused head position to the Mac. The glasses send raw gyroscope and accelerometer readings instead, about 1000 a second.
+
+Four separately placed 1920 × 1200 monitors do not fit in one picture. So there are two modes, switched with ⌃⌥S:
+
+- **Monitors around you** (default). Horizon fuses the motion readings and draws all four. Glasses in Follow, stabilizer off, or both would move the picture.
+- **One steady monitor.** Glasses in Anchor. Horizon sends one full-size monitor untouched and the X1 holds it. Also the fallback when the glasses send no motion.
+
+The custom tracking still has to earn its place against the X1: step 5 of the hardware test. If "around you" is visibly
+worse, make "steady" the default. The tracking knows rotation only: leaning does not move the monitors.
+
+## 2. Parts of Pocket XR on our own core, not a fork
+
+| | Pocket XR for Mac | AR Workspace Manager | RealWarp |
+| --- | --- | --- | --- |
+| Licence | GPL-3.0 | PolyForm Noncommercial | Closed, paid |
+| Used | Control protocol, USB ids, display workarounds | Lessons only | Nothing |
+| Why not as a whole | Assumes 16:9; captures monitors nobody looks at at full rate; phone streaming host on by default | Licence cannot be combined with GPL; assumes 16:9; no tests | No source |
+
+At 16:10, the 16:9 assumption puts the world lock off by about 7% and 27% respectively.
+Horizon is therefore GPL-3.0. It may be sold, with source. To close it, every file that says it is adapted must be replaced.
+
+## 3. One capture stream per monitor
+
+Four streams, not one wide canvas, because each monitor keeps its own resolution and its own rate: 60 a second in view,
+10 just outside it, 1 behind you. Each stream is limited to one Horizon display, so nothing on the Mac's own screen is captured.
+
+## 4. Displays are changed so that macOS undoes it
+
+The virtual displays use a private macOS interface (`CGVirtualDisplay`); there is no public one. An update could break it,
+and then Start says so and changes nothing. They belong to the process, and arrangements are applied for this app only, so both end with
+it even after `kill -9`. Nothing is written to the saved arrangement. Serial numbers stay the same, so macOS recognises the
+monitors. The glasses' buttons do not end with the process; `horizon-guardian` is there to give them back.
+
+macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
+creates them repeatedly to look for it. If it shows, run each session in a helper process.
+
+## 5. Interface
+
+A dusk sky with one horizon line: the map *is* the space around you, and monitors are dragged where they should hang.
+In the glasses black is transparent, so Horizon draws nothing there but the monitors and one short note at a time.
+A nod or a button never answers an agent; it only opens the app that asks.

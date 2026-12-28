@@ -1,0 +1,30 @@
+# Test on the glasses
+
+Do the steps in order and stop when one fails. Steps 1 to 3 change nothing. ⌃⌥Escape stops Horizon at any time.
+
+```sh
+cd ~/Projects/Horizon && scripts/build-app.sh
+probe=build/Horizon.app/Contents/MacOS/horizon-probe
+```
+
+1. **Seen by the Mac.** Plug the glasses in and run `$probe inspect`.
+   Expect a display whose name contains XREAL, 1920x1200 among its modes, and a 169.254.2.x interface.
+   No such name: choose it in Settings, Picture. No interface: turn on Ethernet in the glasses' menu.
+2. **Motion.** Lay the glasses down, or hold still, and run `$probe imu --seconds 20`. After two seconds turn right, then look up.
+   Expect about 1000 more samples each second, yaw rising to the right, pitch rising upwards. Back at the start both should be within 2° of zero.
+3. **Settings and buttons, reading only.** Run `$probe control --seconds 30`; press every button; change Follow and Anchor in the menu.
+   Expect the glasses to react as usual, and PRESS lines and the changed settings to appear. No PRESS lines: leave glasses buttons off in Horizon.
+4. **One monitor.** Glasses in Follow, stabilizer off. In Horizon choose the Single layout, Start, then ⌃⌥⇧R while looking straight ahead.
+   Turn your head slowly, then quickly. The monitor should stay put, without swimming, tilting or shaking. Read 12-point text.
+5. **Which holds better?** Set the glasses to Anchor and press ⌃⌥S. Compare with step 4. This decides the default mode.
+   Set them back to Follow and press ⌃⌥S again.
+6. **Four monitors.** Stop, choose Desk, Start. Put a window on each, work for 15 minutes, use ⌃⌥1 to 4 and R.
+   Note drift (how often you need R), stutter, and whether the Mac gets warm.
+7. **Unplugging.** Pull the cable: "Glasses unplugged" appears, windows stay. Plug in within 30 seconds: the picture returns.
+   Pull it again and wait 40 seconds: the Mac is as before.
+8. **Taking the buttons.** Only if step 3 showed presses. `$probe control --seconds 20 --take-buttons`, press each, and wait for the end.
+   Brightness must work normally again. Then turn on glasses buttons in Settings, start, and Force Quit Horizon: within 20 seconds the buttons
+   must work normally. If they ever do not, unplug the glasses.
+9. **Extras you want.** AirPods gestures, voice, music, and T3 Code sign-in. Each asks for its own permission.
+
+Send back: the output of steps 1 to 3, and one line for each other step. The output contains no serial number.

@@ -1,6 +1,7 @@
 import AppKit
 import HorizonCore
 import HorizonRender
+import HorizonSystem
 import SwiftUI
 
 @main
@@ -80,6 +81,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source.resume()
             signals.append(source)
         }
+        if CommandLine.arguments.contains("--check-session") { Task { await checkSession() } }
+    }
+
+    /// Runs the real session twice on this Mac's displays, then leaves the third running for a kill to end.
+    private func checkSession() async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        guard let model else { exit(1) }
+        let s = model.session, before = Displays.snapshot()
+        func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+            let end = CACurrentMediaTime() + seconds
+            while CACurrentMediaTime() < end { if done() { return true }; try? await Task.sleep(for: .milliseconds(20)) }
+            return done()
+        }
+        func check(_ name: String, _ ok: Bool) { print("\(ok ? "PASS" : "FAIL") \(name)") }
+        model.start()
+        try? await Task.sleep(for: .milliseconds(900))
+        await s.stopAndWait()
+        try? await Task.sleep(for: .seconds(1))
+        check("stopped during start: displays exactly as before", Displays.snapshot() == before)
+        for round in 1...3 {
+            let t = CACurrentMediaTime()
+            model.start()
+            let ran = await until(20) { s.phase == .running }
+            check("round \(round): running with \(s.monitorIDs.count) monitors after \(String(format: "%.1f", CACurrentMediaTime() - t)) s, phase \(s.phase)", ran && s.monitorIDs.count == model.layout.placements.count)
+            check("no shortcut refused", model.refusedShortcuts == 0)
+            check("the Mac's own display did not move", CGDisplayBounds(before.main).origin == .zero && CGMainDisplayID() == before.main)
+            guard ran else { break }
+            check("every monitor sends a picture", await until(4) { s.captureStatistics.count == s.monitorIDs.count && s.captureStatistics.values.allSatisfy { $0.frames > 0 } })
+            if round == 3 { print("READY \(getpid())"); return }
+            s.focus(1)
+            try? await Task.sleep(for: .seconds(1))
+            check("focus and pointer reach monitor 2", s.scene.focusedSlot == 1 && s.slotUnderPointer() == 1)
+            CGWarpMouseCursorPosition(CGPoint(x: CGDisplayBounds(before.main).midX, y: CGDisplayBounds(before.main).midY))
+            await s.stopAndWait()
+            try? await Task.sleep(for: .seconds(1))
+            check("round \(round): displays exactly as before", Displays.snapshot() == before)
+        }
+        exit(1)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
