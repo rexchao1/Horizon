@@ -75,6 +75,22 @@ runs, and for a few seconds afterwards an override is put right. After three tri
 macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
 creates them repeatedly to look for it. If it shows, run each session in a helper process.
 
+## 4a. The glasses' settings: the user's stay, Horizon's own are put back
+
+The glasses keep settings without power, so a change Horizon makes for a moment would become permanent if it were not undone.
+`GlassesControl.set` is for what the user chose. `borrow` and `giveBack` are for everything automatic: the guardian is told what to put
+back before the change is sent, so it also holds after `kill -9`. Before putting anything back the setting is read; if it is not what
+Horizon made of it, the user changed it and it stays. The guardian waits ten minutes for glasses that were unplugged; after that the change remains.
+
+Measured by others, easy to get wrong:
+
+- An empty request to a setter writes 0. Two changes sent without waiting for the first answer can end on the wrong value.
+- For 3 to 5 s after an Ultrawide or 3D change, further display changes are refused with 5001. Others are not.
+- Turning Ultrawide on while it is on changes its shape (One Pro). Turning it off leaves the glasses in Anchor, and setting the stabilizer
+  puts them in Follow. Horizon does not correct either.
+- 10284 switches the space mode: 0 Anchor, 1 Follow, 2 Side View (tested on a One Pro by xreal-deck). Horizon sends only 1.
+  No public project has an id for Auto Transparency.
+
 ## 5. Text enhancement is on by default
 
 A monitor in space never lands pixel on pixel, so one sample per glasses pixel blurs small text. Horizon takes four samples from a sharper level and
