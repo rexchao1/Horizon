@@ -114,6 +114,7 @@ public final class Compositor: @unchecked Sendable {
         var brightness: Float
         var glow: Float
         var enhance: Float
+        var opacity: Float
     }
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
@@ -266,11 +267,11 @@ public final class Compositor: @unchecked Sendable {
         buffer.addCompletedHandler { _ in withExtendedLifetime(current) {} }
         var drawn = 0
         for panel in panels {
-            guard let picture = current[panel.slot],
+            guard panel.opacity > 0, let picture = current[panel.slot],
                   SpatialScene.visibility(of: panel, head: head, optics: optics) == .visible else { continue }
             var u = PanelUniform(clipFromPanel: Self.float(clipFromWorld * panel.model),
                                  size: SIMD2(Float(panel.width), Float(panel.height)),
-                                 brightness: Float(panel.brightness), glow: panel.slot == highlighted ? 1 : 0, enhance: Float(enhance))
+                                 brightness: Float(panel.brightness), glow: panel.slot == highlighted ? 1 : 0, enhance: Float(enhance), opacity: Float(panel.opacity))
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentTexture(picture.full, index: 0)

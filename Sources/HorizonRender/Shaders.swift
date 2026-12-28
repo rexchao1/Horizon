@@ -9,6 +9,7 @@ struct Panel {
     float brightness;
     float glow;         // 0...1, edge light on the monitor being looked at
     float enhance;      // 0 leaves the picture as it is; above, text enhancement
+    float opacity;      // 0 lets what is behind through
 };
 
 struct Varying {
@@ -90,7 +91,7 @@ fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buff
     float light = p.glow * 0.55 * exp(-max(distance, 0.0) * 260.0) * (1.0 - inside);
     // Black is transparent in the glasses: premultiplied alpha keeps the surround clear.
     float3 rim = float3(1.0, 0.80, 0.58) * light;
-    return float4(colour * inside + rim, max(inside, light));
+    return float4(colour * inside + rim, max(inside, light)) * p.opacity;
 }
 
 // A small note fixed to the head, drawn over the monitors.
