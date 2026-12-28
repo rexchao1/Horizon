@@ -17,9 +17,10 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 8 | Glasses found, 1920 × 1200 signal, output window | **Verified** | Worn |
 | 9 | Motion from the 1S; monitors stay put | Shake with a still head 0.2 to 0.3 pixels, was 0.8; head to picture 5 to 6 ms, was 33. **Measured on the 1S with a replayed head; not yet worn since.** Worn before that: no arcs, but small fast shakes | `scripts/eval.sh`; decisions.md 1 |
 | 9a | Adding, removing, resizing, other text size, ultrawide monitor, other layout while running | **Live on simulated glasses** without blinks or jumps; the layout change and focus still had jumps | `scripts/eval.sh` with `look=1` |
-| 9b | Fades, pause, looking away, low heat, starting with the lid closed | Ran live on simulated glasses shortly before the crash of 28 December; changing the refresh rate and coming back after unplugging failed the film judge. **Not run since** | `look=1`, `look=2` |
+| 9b | Fades, pause, looking away, low heat, starting with the lid closed | Most ran live on simulated glasses on 28 December. Start, focus and low heat each cut in one picture, and glasses that came back were never seen; all rewritten since, offline. **The new versions have never run live** | `look=1`, `look=2`; `FilmTests`, `LookAwayTests`, `WatchTests` |
+| 9c | The pointer's way follows a layout change; opening the lid; glasses that come back mirrored; ending when macOS's display service hangs | Rules tested, the session's part **never run** | `SessionRulesTests`, `WatchTests` |
 | 10 | Held by the X1's own anchor: one monitor, or two in Ultrawide | Drawing tested; **not tested on the glasses** | Tests; hardware test 5 |
-| 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
+| 11 | Unplugging and plugging in, sleep and wake | Unplugging ran on simulated glasses, coming back failed there and was changed since; sleep never live | Hardware test 7 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
 | 12a | The glasses' settings: read, set, borrow, put back after stop, lost connection and `kill -9`; without a session too | Tested against a simulated 1S. On the 1S only reading, and writing the switch-off time. **Screen size and distance never seen on a 1S** | `scripts/test.sh`; `horizon-probe settings` |
 | 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |

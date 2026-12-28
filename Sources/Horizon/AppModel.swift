@@ -128,9 +128,10 @@ final class AppModel {
             defaults.removeObject(forKey: "endedBecause")
             session.say(why)
         }
+        nonisolated(unsafe) let notes = defaults
         session.onStuck = {
-            defaults.set("macOS's display service stopped answering, so Horizon ended itself. Your displays are back as they were.", forKey: "endedBecause")
-            defaults.synchronize()
+            notes.set("macOS's display service stopped answering, so Horizon ended itself. Your displays are back as they were.", forKey: "endedBecause")
+            notes.synchronize()
             // Not `exit`, which would wait for the main thread. macOS and `horizon-guardian` put back what is theirs.
             _exit(1)
         }

@@ -7,6 +7,21 @@ cd ~/Projects/Horizon && scripts/build-app.sh
 probe=build/Horizon.app/Contents/MacOS/horizon-probe
 ```
 
+## First, without anybody wearing them
+
+These use the Mac's displays, so ask first and have open work saved. Each films and judges itself; stop at the first crash.
+
+1. `scripts/check-displays.sh --changes-my-displays`
+2. `scripts/eval.sh --uses-my-displays simulated start=2`, then the same with `look=1`, then `look=2`.
+   Never run before: the start's fade, "one above the other", a glance, the return after unplugging, and the Anchor steps.
+3. `scripts/check-ui.sh`, the parts after `size`.
+4. With the glasses: `scripts/eval.sh --uses-my-displays real`; plug them out and in, extended and mirrored; leave them out for over 30 s; close and open the
+   lid; Pause while starting; Stop while paused; `kill -9` with Low heat on, then compare `horizon-probe settings` with before.
+
+## Then, worn
+
+What matters most: does it stand still, do upright edges stay upright (Settings, Picture: Standard, Reversed, Off), does the picture tear.
+
 1. **Seen by the Mac.** Plug the glasses in and run `$probe inspect`.
    Expect a display whose name contains XREAL, 1920x1200 among its modes, and a 169.254.2.x interface.
    No such name: choose it in Settings, Picture. No interface: turn on Ethernet in the glasses' menu.
