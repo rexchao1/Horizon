@@ -1,0 +1,241 @@
+import CoreGraphics
+import simd
+import XCTest
+@testable import HorizonCore
+
+final class OpticsAndSceneTests: XCTestCase {
+    let optics = Optics.xreal1S
+
+    func testPublished1SFieldOfView() {
+        XCTAssertEqual(optics.horizontalFOVDegrees, 44.9, accuracy: 0.1)
+        XCTAssertEqual(optics.verticalFOVDegrees, 28.97, accuracy: 0.1)
+    }
+
+    func testPixelExactWidthFillsTheViewAtAnyDistance() {
+        for d in [0.5, 1.6, 6] {
+            let w = optics.pixelExactWidth(distance: d, pointsWide: 1920)
+            XCTAssertEqual(Placement(slot: 0, yaw: 0, pitch: 0, distance: d, width: w).apparentWidthDegrees, optics.horizontalFOVDegrees, accuracy: 1e-9)
+        }
+    }
+
+    func testPlacementDirectionsMatchWords() {
+        let right = Angles.orientation(yawDegrees: 90, pitchDegrees: 0).act(SIMD3(0, 0, -1))
+        XCTAssertEqual(right.x, 1, accuracy: 1e-9)
+        let up = Angles.orientation(yawDegrees: 0, pitchDegrees: 90).act(SIMD3(0, 0, -1))
+        XCTAssertEqual(up.y, 1, accuracy: 1e-9)
+        let r = Angles.yawPitch(of: Angles.orientation(yawDegrees: -47, pitchDegrees: 31))
+        XCTAssertEqual(r.yaw, -47, accuracy: 1e-9)
+        XCTAssertEqual(r.pitch, 31, accuracy: 1e-9)
+    }
+
+    func testNoPresetIsFullyVisibleWithFourMonitors() {
+        // The field of view is finite: this pins the honest claim that at most two of four fit at once.
+        for layout in Layout.presets where layout.placements.count == 4 {
+            let scene = SpatialScene(layout: layout, optics: optics)
+            for yaw in stride(from: -90.0, through: 90, by: 5) {
+                let head = Angles.orientation(yawDegrees: yaw, pitchDegrees: 0)
+                let whole = scene.panels(at: 0).filter { p in
+                    p.corners.allSatisfy { c in
+                        let h = head.inverse.act(c)
+                        return h.z < 0 && abs(h.x / -h.z) <= optics.halfTangents.x && abs(h.y / -h.z) <= optics.halfTangents.y
+                    }
+                }
+                XCTAssertLessThanOrEqual(whole.count, 1, layout.name)
+            }
+        }
+    }
+
+    func testVisibilityNeverHidesSomethingInView() {
+        // Brute force: sample rays through the view and check whatever they hit is called visible.
+        var scene = SpatialScene(layout: Layout.presets[1], optics: optics)
+        scene.layout.placements.append(contentsOf: [])
+        for yaw in stride(from: -180.0, to: 180, by: 7) {
+            for pitch in [-50.0, -20, 0, 20, 50] {
+                let head = Angles.orientation(yawDegrees: yaw, pitchDegrees: pitch)
+                for panel in scene.panels(at: 0) {
+                    var hit = false
+                    for i in -6...6 { for j in -6...6 {
+                        let ray = head.act(SIMD3(Double(i) / 6 * optics.halfTangents.x, Double(j) / 6 * optics.halfTangents.y, -1))
+                        let l = panel.orientation.inverse.act(ray)
+                        guard l.z < 0 else { continue }
+                        let p = l * (panel.distance / -l.z)
+                        if abs(p.x) < panel.width / 2, abs(p.y) < panel.height / 2 { hit = true }
+                    } }
+                    if hit { XCTAssertEqual(SpatialScene.visibility(of: panel, head: head, optics: optics), .visible, "yaw \(yaw) pitch \(pitch) slot \(panel.slot)") }
+                }
+            }
+        }
+    }
+
+    func testBehindIsHidden() {
+        let scene = SpatialScene(layout: Layout.presets[0], optics: optics)
+        XCTAssertEqual(SpatialScene.visibility(of: scene.panels(at: 0)[0], head: Angles.orientation(yawDegrees: 180, pitchDegrees: 0), optics: optics), .hidden)
+    }
+
+    func testFocusBringsMonitorToGazePixelExactAndRestores() {
+        var scene = SpatialScene(layout: Layout.presets[1], optics: optics)
+        let before = scene.panels(at: 0)
+        let head = Angles.orientation(yawDegrees: 20, pitchDegrees: -8)
+        scene.setFocus(1, head: head, at: 10)
+        let p = scene.panels(at: 11).last!
+        XCTAssertEqual(p.slot, 1)
+        XCTAssertEqual(p.width, optics.pixelExactWidth(distance: p.distance, pointsWide: 1920), accuracy: 1e-9)
+        XCTAssertLessThan(Angles.between(p.orientation, head), 1e-4)
+        XCTAssertEqual(scene.gazedSlot(head: head, at: 11), 1)
+        scene.clearFocus(at: 12)
+        XCTAssertNil(scene.focusedSlot)
+        XCTAssertEqual(Set(scene.panels(at: 13).map(\.slot)), Set(before.map(\.slot)))
+        for p in scene.panels(at: 13) { XCTAssertEqual(p, before.first { $0.slot == p.slot }) }
+    }
+
+    func testInterruptedFocusDoesNotJump() {
+        var scene = SpatialScene(layout: Layout.presets[1], optics: optics)
+        scene.setFocus(1, head: Angles.orientation(yawDegrees: 0, pitchDegrees: 0), at: 0)
+        let a = scene.panels(at: 0.05).first { $0.slot == 1 }!
+        scene.clearFocus(at: 0.05)
+        let b = scene.panels(at: 0.05).first { $0.slot == 1 }!
+        XCTAssertEqual(a.width, b.width, accuracy: 1e-9)
+        XCTAssertLessThan(Angles.between(a.orientation, b.orientation), 1e-4)
+    }
+
+    func testCapturePolicyRaisesAtOnceAndLowersLater() {
+        var p = CapturePolicy()
+        XCTAssertEqual(p.update([0: .visible, 1: .hidden], at: 0), [0: 60, 1: 1])
+        XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 1), [1: 60])
+        XCTAssertEqual(p.update([0: .visible, 1: .visible], at: 1.5), [:])
+        XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 2), [:])
+        XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 3.1), [0: 1])
+    }
+}
+
+final class ArrangementTests: XCTestCase {
+    let mac = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+
+    func testEveryPresetIsConnectedAndDoesNotOverlap() {
+        let external = CGRect(x: 1728, y: -200, width: 2560, height: 1440)
+        for others in [[], [external]] {
+            for layout in Layout.presets {
+                let plan = Arrangement.plan(placements: layout.placements, main: mac, others: others, glasses: CGSize(width: 1920, height: 1200))
+                XCTAssertEqual(plan.origins.count, layout.placements.count)
+                let rects = [mac] + others + plan.origins.values.map { CGRect(origin: $0, size: CGSize(width: 1920, height: 1200)) }
+                for (i, a) in rects.enumerated() { for b in rects[(i + 1)...] { XCTAssertTrue(a.intersection(b).isEmpty, layout.name) } }
+                // Reachable: grow each rectangle by one point and flood fill.
+                var reached: Set<Int> = [0], frontier = [0]
+                while let i = frontier.popLast() {
+                    for j in rects.indices where !reached.contains(j) {
+                        let hit = rects[i].insetBy(dx: -1, dy: -1).intersection(rects[j])
+                        if hit.width > 1 || hit.height > 1 { reached.insert(j); frontier.append(j) }
+                    }
+                }
+                XCTAssertEqual(reached.count, rects.count, layout.name)
+                // The parked glasses meet the desktop at a corner only.
+                let g = CGRect(origin: plan.glasses!, size: CGSize(width: 1920, height: 1200))
+                for r in rects { XCTAssertTrue(r.intersection(g).isEmpty) }
+            }
+        }
+    }
+
+    func testPointerOrderFollowsHeadOrder() {
+        let o = Arrangement.plan(placements: Layout.presets[1].placements, main: mac).origins
+        XCTAssertLessThan(o[1]!.x, o[0]!.x)
+        XCTAssertLessThan(o[0]!.x, o[2]!.x)
+        XCTAssertEqual(o[3]!.x, o[0]!.x)
+        XCTAssertLessThan(o[3]!.y, o[0]!.y)
+    }
+}
+
+final class LayoutStoreTests: XCTestCase {
+    var dir: URL!
+    override func setUp() { dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    func testRoundTrip() throws {
+        let a = LayoutStore(directory: dir)
+        var l = a.duplicateSelected(name: "Mine")
+        l.placements[0].yaw = 12
+        a.selected = l
+        try a.save()
+        let b = LayoutStore(directory: dir)
+        XCTAssertEqual(b.selected.name, "Mine")
+        XCTAssertEqual(b.selected.placements[0].yaw, 12)
+        XCTAssertEqual(b.layouts.count, Layout.presets.count + 1)
+    }
+
+    func testDamagedFileIsKeptAside() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{oops".utf8).write(to: dir.appendingPathComponent("layouts.json"))
+        let s = LayoutStore(directory: dir)
+        XCTAssertEqual(s.layouts, Layout.presets)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(s.recoveredFrom)), Data("{oops".utf8))
+    }
+
+    func testImpossibleValuesAreRepaired() {
+        let l = Layout(name: "x", placements: [
+            Placement(slot: 9, yaw: 0, pitch: 0), Placement(slot: 1, yaw: 400, pitch: 500, distance: .nan, width: -1), Placement(slot: 1, yaw: 0, pitch: 0),
+        ]).sanitized()
+        XCTAssertEqual(l.placements, [Placement(slot: 1, yaw: 40, pitch: 60, distance: 1.6, width: 0.3)])
+    }
+}
+
+final class SessionModelTests: XCTestCase {
+    func running(needsGlasses: Bool = true) -> SessionModel {
+        var m = SessionModel()
+        var actions = m.handle(.start(needsGlasses: needsGlasses))
+        while case .perform(let step)? = actions.first { actions = m.handle(.finished(step)) }
+        XCTAssertEqual(m.phase, .running)
+        return m
+    }
+
+    func testStopUndoesInReverse() {
+        var m = running()
+        XCTAssertEqual(m.handle(.stop), [.undo(SessionStep.allCases.reversed())])
+        _ = m.handle(.stopped)
+        XCTAssertEqual(m.phase, .idle)
+    }
+
+    func testFailureAtAnyStepUndoesThatStepAndEverythingBefore() {
+        for failing in SessionStep.allCases {
+            var m = SessionModel()
+            var a = m.handle(.start(needsGlasses: true))
+            while case .perform(let s)? = a.first, s != failing { a = m.handle(.finished(s)) }
+            a = m.handle(.failed(failing, "no"))
+            XCTAssertEqual(a, [.undo(SessionStep.allCases.filter { $0.rawValue <= failing.rawValue }.reversed())])
+            _ = m.handle(.stopped)
+            XCTAssertEqual(m.phase, .failed("no"))
+            XCTAssertEqual(m.handle(.start(needsGlasses: true)), [.perform(.virtualDisplays)])
+        }
+    }
+
+    func testUnplugWaitsThenResumesOrCleansUp() {
+        var m = running()
+        XCTAssertEqual(m.handle(.glassesLost(at: 100)), [.suspendOutput])
+        XCTAssertEqual(m.handle(.tick(129)), [])
+        XCTAssertEqual(m.handle(.glassesReturned), [.resumeOutput])
+        _ = m.handle(.glassesLost(at: 200))
+        XCTAssertEqual(m.handle(.tick(230)), [.undo(SessionStep.allCases.reversed())])
+    }
+
+    func testRehearsalIgnoresMissingGlassesAndDoubleStopIsHarmless() {
+        var m = running(needsGlasses: false)
+        XCTAssertEqual(m.handle(.glassesLost(at: 0)), [])
+        XCTAssertEqual(m.handle(.stop).count, 1)
+        XCTAssertEqual(m.handle(.stop), [])
+    }
+}
+
+final class GlassesMatcherTests: XCTestCase {
+    func display(_ name: String, _ w: Int, _ h: Int, builtIn: Bool = false, horizon: Bool = false) -> DisplayFacts {
+        DisplayFacts(id: 5, name: name, vendor: 1, pixelsWide: w, pixelsHigh: h, refreshRate: 60, isBuiltIn: builtIn, isHorizon: horizon)
+    }
+
+    func testOnlyNamedGlassesMatch() {
+        XCTAssertNil(GlassesMatcher.find(in: [display("Color LCD", 3456, 2234, builtIn: true), display("Horizon 1", 1920, 1200, horizon: true), display("DELL U2415", 1920, 1200)]))
+        XCTAssertNotNil(GlassesMatcher.find(in: [display("XREAL 1S", 1920, 1200)]))
+    }
+
+    func testSignals() {
+        XCTAssertEqual(GlassesMatcher.signal(of: display("X", 1920, 1200)), .native1610)
+        XCTAssertEqual(GlassesMatcher.signal(of: display("X", 3840, 1080)), .onboardSpatialMode)
+        XCTAssertEqual(GlassesMatcher.signal(of: display("X", 1920, 1080)), .other("1920 × 1080"))
+    }
+}

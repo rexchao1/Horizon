@@ -1,0 +1,156 @@
+import Foundation
+
+public enum Slots {
+    public static let maximum = 4
+    public static let pointsWide = 1920
+    public static let pointsHigh = 1200
+    public static var aspect: Double { Double(pointsWide) / Double(pointsHigh) }
+}
+
+/// Where one monitor stands around the wearer.
+public struct Placement: Codable, Equatable, Identifiable, Sendable {
+    /// 0...3. Also the virtual display's serial, so windows return to the same monitor.
+    public var slot: Int
+    public var yaw: Double
+    public var pitch: Double
+    /// Metres. The picture is mono, so distance and width together only set apparent size.
+    public var distance: Double
+    public var width: Double
+    public var id: Int { slot }
+
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.3) {
+        self.slot = slot
+        self.yaw = yaw
+        self.pitch = pitch
+        self.distance = distance
+        self.width = width
+    }
+
+    public var apparentWidthDegrees: Double { atan(width / 2 / distance) * 360 / .pi }
+
+    /// Glasses pixels per monitor point. Below 1, small text loses detail.
+    public func pixelsPerPoint(_ optics: Optics) -> Double {
+        width / optics.pixelExactWidth(distance: distance, pointsWide: Slots.pointsWide)
+    }
+
+    public func clamped() -> Placement {
+        func fit(_ v: Double, _ r: ClosedRange<Double>, _ fallback: Double) -> Double {
+            v.isFinite ? min(max(v, r.lowerBound), r.upperBound) : fallback
+        }
+        var p = self
+        p.yaw = yaw.isFinite ? Angles.wrap(yaw) : 0
+        p.pitch = fit(pitch, -60...60, 0)
+        p.distance = fit(distance, 0.5...6, 1.6)
+        p.width = fit(width, 0.3...6, 1.3)
+        return p
+    }
+}
+
+public struct Layout: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var placements: [Placement]
+
+    public init(id: UUID = UUID(), name: String, placements: [Placement]) {
+        self.id = id
+        self.name = name
+        self.placements = placements
+    }
+
+    /// Drops impossible slots and duplicates, so a hand-edited or damaged file cannot break a session.
+    public func sanitized() -> Layout {
+        var seen = Set<Int>()
+        var copy = self
+        copy.placements = placements
+            .filter { (0..<Slots.maximum).contains($0.slot) && seen.insert($0.slot).inserted }
+            .map { $0.clamped() }
+            .sorted { $0.slot < $1.slot }
+        return copy
+    }
+
+    public static let presets: [Layout] = [
+        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, name: "Single", placements: [
+            Placement(slot: 0, yaw: 0, pitch: 0),
+        ]),
+        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!, name: "Desk", placements: [
+            Placement(slot: 0, yaw: 0, pitch: 0),
+            Placement(slot: 1, yaw: -47, pitch: 0),
+            Placement(slot: 2, yaw: 47, pitch: 0),
+            Placement(slot: 3, yaw: 0, pitch: 31),
+        ]),
+        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!, name: "Quad", placements: [
+            Placement(slot: 0, yaw: -23.5, pitch: 0),
+            Placement(slot: 1, yaw: 23.5, pitch: 0),
+            Placement(slot: 2, yaw: -23.5, pitch: 31),
+            Placement(slot: 3, yaw: 23.5, pitch: 31),
+        ]),
+        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!, name: "Arc", placements: [
+            Placement(slot: 0, yaw: -23.5, pitch: 0),
+            Placement(slot: 1, yaw: 23.5, pitch: 0),
+            Placement(slot: 2, yaw: -70.5, pitch: 0),
+            Placement(slot: 3, yaw: 70.5, pitch: 0),
+        ]),
+    ]
+}
+
+/// Saved layouts in one JSON file. An unreadable file is set aside, never overwritten.
+public final class LayoutStore {
+    struct File: Codable {
+        var version = 1
+        var selected: UUID?
+        var layouts: [Layout]
+    }
+
+    public let url: URL
+    public private(set) var layouts: [Layout]
+    public private(set) var selectedID: UUID
+    /// Set when an unreadable file was moved aside on load.
+    public private(set) var recoveredFrom: URL?
+
+    public init(directory: URL) {
+        url = directory.appendingPathComponent("layouts.json")
+        layouts = Layout.presets
+        selectedID = Layout.presets[0].id
+        guard let data = try? Data(contentsOf: url) else { return }
+        if let file = try? JSONDecoder().decode(File.self, from: data), file.version == 1 {
+            var ids = Set<UUID>()
+            let good = file.layouts.map { $0.sanitized() }.filter { !$0.placements.isEmpty && ids.insert($0.id).inserted }
+            if !good.isEmpty { layouts = good }
+            selectedID = layouts.first { $0.id == file.selected }?.id ?? layouts[0].id
+        } else {
+            let aside = directory.appendingPathComponent("layouts-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            if (try? FileManager.default.moveItem(at: url, to: aside)) != nil { recoveredFrom = aside }
+        }
+    }
+
+    public var selected: Layout {
+        get { layouts.first { $0.id == selectedID } ?? layouts[0] }
+        set {
+            let value = newValue.sanitized()
+            if let i = layouts.firstIndex(where: { $0.id == value.id }) { layouts[i] = value } else { layouts.append(value) }
+            selectedID = value.id
+        }
+    }
+
+    public func select(_ id: UUID) { if layouts.contains(where: { $0.id == id }) { selectedID = id } }
+
+    @discardableResult
+    public func duplicateSelected(name: String) -> Layout {
+        let copy = Layout(name: name, placements: selected.placements)
+        selected = copy
+        return copy
+    }
+
+    public func deleteSelected() {
+        guard layouts.count > 1 else { return }
+        layouts.removeAll { $0.id == selectedID }
+        selectedID = layouts[0].id
+    }
+
+    public func save() throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(File(selected: selectedID, layouts: layouts)).write(to: url, options: .atomic)
+    }
+}

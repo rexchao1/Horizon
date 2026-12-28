@@ -1,0 +1,135 @@
+import simd
+import XCTest
+@testable import HorizonCore
+
+final class IMUStreamTests: XCTestCase {
+    static let recording = try! Data(contentsOf: Bundle.module.url(forResource: "Fixtures/one-series-stream-2s", withExtension: "bin")!)
+
+    func testRecordedHardwareStream() {
+        var p = IMUStreamParser()
+        let s = p.append(Self.recording)
+        XCTAssertEqual(p.counters.skippedBytes, 0)
+        XCTAssertEqual(p.counters.rejected, 0)
+        XCTAssertEqual(p.counters.imu + p.counters.otherReports, 2800)
+        XCTAssertEqual(Double(s.count - 1) / (s.last!.time - s.first!.time), 1000, accuracy: 5)
+        let g = s.map { simd_length($0.accel) }.reduce(0, +) / Double(s.count)
+        XCTAssertEqual(g, 9.8, accuracy: 0.2)
+    }
+
+    func testAnyChunkingGivesTheSameSamples() {
+        let data = Self.recording.prefix(134 * 200)
+        var whole = IMUStreamParser()
+        let expected = whole.append(data)
+        for size in [1, 7, 133, 1000] {
+            var p = IMUStreamParser()
+            var got: [IMUSample] = []
+            var i = data.startIndex
+            while i < data.endIndex {
+                let e = min(i + size, data.endIndex)
+                got += p.append(data[i..<e])
+                i = e
+            }
+            XCTAssertEqual(got, expected)
+        }
+    }
+
+    func testResynchronisesAfterGarbage() {
+        var p = IMUStreamParser()
+        let s = p.append([0x28, 0x36, 9, 9, 0x28] + Array(Self.recording.dropFirst(50).prefix(134 * 20)))
+        XCTAssertGreaterThan(s.count, 8)
+        XCTAssertGreaterThan(p.counters.skippedBytes, 0)
+    }
+
+    func testRecordedMotionKeepsGravityUpright() {
+        // Integrating the recorded gyro must agree with where the accelerometer says up is.
+        var parser = IMUStreamParser()
+        var tracker = HeadTracker()
+        var worst = 0.0
+        for s in parser.append(Self.recording) {
+            tracker.add(s)
+            let up = tracker.orientation().act(tracker.mount.toHead.act(simd_normalize(s.accel)))
+            worst = max(worst, acos(min(1, up.y)) * 180 / .pi)
+        }
+        XCTAssertTrue(tracker.isReady)
+        XCTAssertLessThan(worst, 12)
+    }
+}
+
+final class HeadTrackerTests: XCTestCase {
+    /// Feeds a scripted head motion through a simulated One series sensor.
+    func simulate(_ tracker: inout HeadTracker, from t0: Double, seconds: Double, rate: Double = 1000, bias: SIMD3<Double> = .zero,
+                  tilt: Double = 0, pose: (Double) -> simd_quatd) {
+        let mount = SensorMount(pitchDegrees: tilt).toHead
+        let dt = 1 / rate
+        for i in 0..<Int(seconds * rate) {
+            let t = Double(i) * dt
+            let q0 = pose(t), q1 = pose(t + dt)
+            let d = q0.inverse * q1
+            let half = min(1, abs(d.real)), angle = 2 * acos(half)
+            let axis = simd_length(d.imag) > 1e-12 ? simd_normalize(d.imag) * (d.real < 0 ? -1 : 1) : .zero
+            let up = q1.inverse.act(SIMD3(0, 9.81, 0))
+            tracker.add(IMUSample(time: t0 + t, gyro: mount.inverse.act(axis * angle / dt) + bias, accel: mount.inverse.act(up)))
+        }
+    }
+
+    func still(_ yaw: Double = 0, _ pitch: Double = 0) -> (Double) -> simd_quatd { { _ in Angles.orientation(yawDegrees: yaw, pitchDegrees: pitch) } }
+
+    func testTurningRightReadsAsYawRight() {
+        var t = HeadTracker()
+        simulate(&t, from: 1, seconds: 1, pose: still())
+        simulate(&t, from: 2, seconds: 1) { Angles.orientation(yawDegrees: 40 * $0, pitchDegrees: 0) }
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).yaw, 40, accuracy: 0.2)
+        simulate(&t, from: 3, seconds: 1) { Angles.orientation(yawDegrees: 40, pitchDegrees: 20 * $0) }
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, 20, accuracy: 0.2)
+    }
+
+    func testLearnsBiasWhenStillAndStopsDrifting() {
+        var t = HeadTracker()
+        let bias = SIMD3(0.007, 0.003, -0.0024)  // measured in the recorded stream
+        simulate(&t, from: 0, seconds: 3, bias: bias, pose: still())
+        t.recenter()
+        simulate(&t, from: 3, seconds: 60, bias: bias, pose: still())
+        XCTAssertLessThan(Angles.between(t.orientation(), Angles.orientation(yawDegrees: 0, pitchDegrees: 0)), 0.1)
+    }
+
+    func testRecenterKeepsPitchTrue() {
+        var t = HeadTracker()
+        simulate(&t, from: 0, seconds: 1, pose: still(0, 15))
+        simulate(&t, from: 1, seconds: 1) { Angles.orientation(yawDegrees: 30 * $0, pitchDegrees: 15) }
+        t.recenter()
+        let r = Angles.yawPitch(of: t.orientation())
+        XCTAssertEqual(r.yaw, 0, accuracy: 0.01)
+        XCTAssertEqual(r.pitch, 15, accuracy: 0.2)
+    }
+
+    func testLevelCancelsSensorTilt() {
+        // The recorded One series sensor reads about 27° down; a level turn must then stay level.
+        var t = HeadTracker()
+        simulate(&t, from: 0, seconds: 1, tilt: -27, pose: still())
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, -27, accuracy: 0.2)
+        t.level()
+        XCTAssertEqual(t.mount.pitchDegrees, -27, accuracy: 0.2)
+        simulate(&t, from: 1, seconds: 1, tilt: -27) { Angles.orientation(yawDegrees: 50 * $0, pitchDegrees: 0) }
+        XCTAssertLessThan(Angles.between(t.orientation(), Angles.orientation(yawDegrees: 50, pitchDegrees: 0)), 0.5)
+    }
+
+    func testPredictionReducesLatencyErrorAndIsBounded() {
+        var t = HeadTracker()
+        simulate(&t, from: 0, seconds: 1, pose: still())
+        let pose: (Double) -> simd_quatd = { Angles.orientation(yawDegrees: 100 * $0, pitchDegrees: 0) }
+        simulate(&t, from: 1, seconds: 0.5, pose: pose)
+        let truth = pose(0.5 + 0.016)
+        XCTAssertLessThan(Angles.between(t.orientation(ahead: 0.016), truth), 0.15)
+        XCTAssertGreaterThan(Angles.between(t.orientation(), truth), 1.4)
+        XCTAssertLessThan(Angles.between(t.orientation(ahead: 5), t.orientation()), 3.2)
+    }
+
+    func testGapDoesNotSpin() {
+        var t = HeadTracker()
+        simulate(&t, from: 0, seconds: 1, pose: still())
+        let before = t.orientation()
+        t.add(IMUSample(time: 9, gyro: SIMD3(2, 2, 2), accel: SIMD3(0, -9.81, 0)))
+        t.add(IMUSample(time: 3, gyro: SIMD3(2, 2, 2), accel: SIMD3(0, -9.81, 0)))
+        XCTAssertLessThan(Angles.between(before, t.orientation(ahead: 0.02)), 0.01)
+    }
+}

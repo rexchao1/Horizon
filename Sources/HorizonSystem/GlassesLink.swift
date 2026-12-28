@@ -1,0 +1,141 @@
+import Darwin
+import Foundation
+import HorizonCore
+import QuartzCore
+import simd
+
+/// Latest head pose, written by the network thread and read by the render thread.
+public final class PoseStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tracker = HeadTracker()
+    private var arrival: CFTimeInterval = 0
+
+    public init() {}
+
+    public func ingest(_ samples: [IMUSample], at time: CFTimeInterval) {
+        guard !samples.isEmpty else { return }
+        lock.withLock {
+            for s in samples { tracker.add(s) }
+            arrival = time
+        }
+    }
+
+    /// Predicts from the last sample's arrival to `time`. Capped inside the tracker at 30 ms.
+    public func orientation(at time: CFTimeInterval) -> simd_quatd { lock.withLock { tracker.orientation(ahead: time - arrival) } }
+    public func recenter() { lock.withLock { tracker.recenter() } }
+    public func level() { lock.withLock { tracker.level() } }
+    public func reset(mount: SensorMount) { lock.withLock { tracker = HeadTracker(mount: mount); arrival = 0 } }
+    public var mount: SensorMount { lock.withLock { tracker.mount } }
+    public var isReady: Bool { lock.withLock { tracker.isReady } }
+    public var age: CFTimeInterval { lock.withLock { arrival == 0 ? .infinity : CACurrentMediaTime() - arrival } }
+    public var speed: Double { lock.withLock { tracker.angularSpeed } }
+}
+
+/// Reads the One series motion stream. It only connects and reads: no command is ever sent.
+public final class GlassesLink: @unchecked Sendable {
+    public enum Status: Equatable, Sendable {
+        case off, noNetwork, connecting, streaming
+        case failed(String)
+    }
+
+    public static let host = "169.254.2.1"
+    public static let port: UInt16 = 52998
+    private let store: PoseStore
+    private let lock = NSLock()
+    private var generation = 0
+    private var state = Status.off
+    private var counters = IMUStreamParser.Counters()
+
+    public init(store: PoseStore) { self.store = store }
+    public var status: Status { lock.withLock { state } }
+    public var statistics: IMUStreamParser.Counters { lock.withLock { counters } }
+
+    /// The Mac's end of the glasses' USB network link. Without one, connecting would send
+    /// packets out of Wi-Fi, so Horizon does not try.
+    public static func interface() -> String? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return nil }
+        defer { freeifaddrs(list) }
+        for i in sequence(first: list, next: { $0?.pointee.ifa_next }) {
+            guard let p = i?.pointee, let a = p.ifa_addr, a.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let address = a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+            if address >> 8 == 0xA9FE02 { return String(cString: p.ifa_name) }
+        }
+        return nil
+    }
+
+    public func start() {
+        let mine = lock.withLock { () -> Int in
+            generation += 1
+            state = .connecting
+            counters = .init()
+            return generation
+        }
+        let thread = Thread { [weak self] in self?.run(mine) }
+        thread.name = "Horizon motion"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    public func stop() { lock.withLock { generation += 1; state = .off } }
+
+    private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
+    private func set(_ s: Status, _ g: Int) { lock.withLock { if generation == g { state = s } } }
+
+    private func run(_ g: Int) {
+        var wait = 0.25
+        while isCurrent(g) {
+            if let interface = Self.interface() {
+                do {
+                    try read(g, interface: interface) { wait = 0.25 }
+                } catch { set(.failed(error.localizedDescription), g) }
+            } else {
+                set(.noNetwork, g)
+            }
+            Thread.sleep(forTimeInterval: wait)
+            wait = min(wait * 2, 4)
+        }
+    }
+
+    private func read(_ g: Int, interface: String, onData: () -> Void) throws {
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        guard s >= 0 else { throw SystemError("No socket.") }
+        defer { close(s) }
+        var on: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, 4)
+        var seconds: Int32 = 2
+        setsockopt(s, IPPROTO_TCP, TCP_CONNECTIONTIMEOUT, &seconds, 4)
+        var timeout = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        // Never leaves by another interface.
+        var index = if_nametoindex(interface)
+        setsockopt(s, IPPROTO_IP, IP_BOUND_IF, &index, 4)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = Self.port.bigEndian
+        inet_pton(AF_INET, Self.host, &address.sin_addr)
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard connected == 0 else { throw SystemError("Cannot reach the glasses: \(String(cString: strerror(errno))).") }
+
+        var parser = IMUStreamParser()
+        var bytes = [UInt8](repeating: 0, count: 16384)
+        while isCurrent(g) {
+            let n = recv(s, &bytes, bytes.count, 0)
+            guard n > 0 else { throw SystemError(n == 0 ? "The glasses closed the motion stream." : "The motion stream stopped.") }
+            let samples = parser.append(bytes[0..<n])
+            guard !samples.isEmpty else { continue }
+            store.ingest(samples, at: CACurrentMediaTime())
+            onData()
+            let c = parser.counters
+            lock.withLock {
+                guard generation == g else { return }
+                state = .streaming
+                counters = c
+            }
+        }
+    }
+}
