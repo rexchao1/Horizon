@@ -34,27 +34,91 @@ final class DisplaySpike {
     }
 
     private func one(count: Int, hiDPI: Bool, seconds: Double, compositor: Compositor, before: Displays.Snapshot) async throws {
-        let monitors = VirtualMonitors()
-        let began = CACurrentMediaTime()
-        for slot in 0..<count { try await monitors.create(slot: slot, resolution: .standard, sharp: hiDPI) }
-        print("  Created in \(f((CACurrentMediaTime() - began) * 1000, 0)) ms: \(monitors.ids.sorted { $0.key < $1.key })")
-        try? await Task.sleep(for: .seconds(1))
+        let monitors = VirtualMonitors(), tuning = StartTuning.current, keeper = ArrangementKeeper(tuning)
+        print("  Settings: \(tuning)")
+        var times = Timeline(at: CACurrentMediaTime())
+        func mark(_ name: String) { times.mark(name, at: CACurrentMediaTime()) }
+        // The same steps as Session.perform, so that what is measured here is what the app does.
+        let mayRecord = ScreenRecording.isAllowed
+        if mayRecord { Task { _ = try? await SCShareable.content() } }
+        try await monitors.create((0..<count).map { .init(slot: $0, resolution: .standard, sharp: hiDPI) }, tuning: tuning)
+        mark("created")
+        let early = mayRecord && tuning.earlyContent > 0 ? Task { try await SCShareable.content() } : nil
+        try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)
 
         let layout = MonitorLayout(name: "spike", placements: Array(MonitorLayout.presets[1].placements.prefix(count)))
         let real = before.entries.map(\.bounds)
         let main = CGDisplayBounds(before.main)
         let plan = Arrangement.plan(placements: layout.placements, main: main, others: real.filter { $0 != main })
-        var change = Displays.Change()
-        for (slot, id) in monitors.ids {
-            change.origins[id] = plan.origins[slot]
-            if let m = try monitors.modeChange(slot: slot, resolution: .standard, sharp: hiDPI) {
-                change.modes[id] = m
-                print("  Monitor \(slot + 1) opened in another mode; changing it")
+        var modesChanged = false
+        func arrange() throws {
+            var change = Displays.Change(), expected = Displays.places(monitors.ids.values)
+            for (slot, id) in monitors.ids {
+                change.origins[id] = plan.origins[slot]
+                if let m = try monitors.modeChange(slot: slot, resolution: .standard, sharp: hiDPI) {
+                    change.modes[id] = m
+                    modesChanged = true
+                    expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: m.width, height: m.height), pixelsWide: m.pixelWidth)
+                    print("  Monitor \(slot + 1) opened in another mode; changing it")
+                }
+                expected[id]?.bounds.origin = plan.origins[slot]!
             }
-            if slot == 0 { print("  Offers: \(Displays.modes(of: id).joined(separator: ", "))") }
+            try Displays.apply(change)
+            keeper.arranged(expected)
         }
-        try Displays.apply(change)
-        try? await Task.sleep(for: .milliseconds(700))
+        try arrange()
+        mark("arranged")
+
+        let shared = Shared()
+        var captures: [Int: MonitorCapture] = [:]
+        func settle() async throws {
+            let held = try await keeper.settle {
+                mark("macOS overrode it, arranging again")
+                try arrange()
+            }
+            mark(held ? "arrangement holds" : "ARRANGEMENT NOT AS PLANNED")
+        }
+        func startStreams() async throws {
+            var content = modesChanged ? nil : try? await early?.value
+            if !Set(content?.displays.map(\.displayID) ?? []).isSuperset(of: monitors.ids.values) {
+                content = try await SCShareable.content()
+                mark("asked again what can be recorded")
+            }
+            for (slot, id) in monitors.ids {
+                captures[slot] = MonitorCapture(slot: slot, pixels: monitors.pixels(slot: slot)!, onFrame: { slot, buffer in
+                    shared.lock.withLock { shared.colours[slot] = centre(buffer) }
+                    compositor.update(slot: slot, pixelBuffer: buffer)
+                }, onStop: { slot, error in shared.lock.withLock { shared.errors.append("monitor \(slot + 1): \(error.localizedDescription)") } })
+                if tuning.streams != .parallel { try await captures[slot]!.start(displayID: id, content: content!) }
+            }
+            if tuning.streams == .parallel {
+                let all = captures, ids = monitors.ids, known = content!
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for (slot, c) in all { group.addTask { try await c.start(displayID: ids[slot]!, content: known) } }
+                    try await group.waitForAll()
+                }
+            }
+            mark("streams started")
+        }
+        // Without permission everything up to here can still be checked, and so can --hang.
+        if mayRecord, !flag("hang") {
+            let settled = Task { try await settle() }
+            try await startStreams()
+            try await settled.value
+            for (slot, c) in captures { if let p = monitors.pixels(slot: slot) { c.setPixels(p) } }
+            let end = CACurrentMediaTime() + tuning.pictureLimit / 1000
+            while captures.values.contains(where: { $0.statistics.frames == 0 }), CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(5)) }
+            mark(captures.values.contains { $0.statistics.frames == 0 } ? "A MONITOR SENT NO PICTURE" : "every first picture")
+        } else { try await settle() }
+        print("  START \(times)")
+        print("  Each monitor, made + set up: \(monitors.answerTimes.sorted { $0.key < $1.key }.map { "\($0.key + 1): \($0.value)" }.joined(separator: ", "))")
+        print("  Offers: \(Displays.modes(of: monitors.ids[0]!).joined(separator: ", "))")
+        let shown = times.marks.count
+        try await keeper.watch(while: { true }) {
+            mark("macOS overrode it, arranging again")
+            try arrange()
+        }
+        print("  \(f(tuning.watch / 1000, 1)) s later: arrangement \(keeper.isAsPlanned ? "as planned" : "NOT as planned"), overridden late \(times.marks.count - shown) time(s)\(times.marks.count > shown ? ": \(times)" : "")")
         print("  Arranged:\n\(Displays.snapshot())")
         for (slot, id) in monitors.ids {
             if CGDisplayBounds(id).origin != plan.origins[slot]! { print("  NOTE monitor \(slot + 1): asked \(plan.origins[slot]!), got \(CGDisplayBounds(id).origin)") }
@@ -69,22 +133,11 @@ final class DisplaySpike {
             try await Task.sleep(for: .seconds(120))
         }
 
-        let shared = Shared()
+        guard mayRecord else { throw SystemError("Screen recording is not allowed for this process.") }
         var windows: [NSWindow] = []
         for (slot, id) in monitors.ids {
             guard let screen = Displays.screen(for: id) else { throw SystemError("No screen for monitor \(slot + 1).") }
             windows.append(testWindow(slot: slot, screen: screen))
-        }
-        guard ScreenRecording.isAllowed else { throw SystemError("Screen recording is not allowed for this process.") }
-        let content = try await SCShareable.content()
-        var captures: [Int: MonitorCapture] = [:]
-        for (slot, id) in monitors.ids {
-            let c = MonitorCapture(slot: slot, pixels: monitors.pixels(slot: slot)!, onFrame: { slot, buffer in
-                shared.lock.withLock { shared.colours[slot] = centre(buffer) }
-                compositor.update(slot: slot, pixelBuffer: buffer)
-            }, onStop: { slot, error in shared.lock.withLock { shared.errors.append("monitor \(slot + 1): \(error.localizedDescription)") } })
-            try await c.start(displayID: id, content: content)
-            captures[slot] = c
         }
         try? await Task.sleep(for: .seconds(1))
 
@@ -115,10 +168,12 @@ final class DisplaySpike {
         try await measure("Static content", min(seconds, 4), layout, compositor, captures)
         shared.lock.withLock { shared.errors.forEach { print("  STREAM ERROR \($0)") } }
 
-        for c in captures.values { await c.stop() }
+        let stopping = CACurrentMediaTime()
+        await withTaskGroup(of: Void.self) { group in for c in captures.values { group.addTask { await c.stop() } } }
+        print("  Streams stopped in \(f((CACurrentMediaTime() - stopping) * 1000, 0)) ms")
         windows.forEach { $0.close() }
         let t = CACurrentMediaTime()
-        await monitors.removeAll()
+        await monitors.removeAll(tuning: tuning)
         compositor.removeAllPictures()
         print("  Removed in \(f((CACurrentMediaTime() - t) * 1000, 0)) ms")
         try? await Task.sleep(for: .seconds(1))

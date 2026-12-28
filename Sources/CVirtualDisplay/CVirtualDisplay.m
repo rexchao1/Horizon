@@ -1,4 +1,5 @@
 #import "CVirtualDisplay.h"
+#import <QuartzCore/QuartzCore.h>
 
 // Declared from the Objective-C runtime of macOS 27.0.1 (class_copyPropertyList and
 // class_copyMethodList), not copied from another project. The classes are looked up by
@@ -95,11 +96,13 @@ static NSError *HZError(NSString *message) {
         descriptor.queue = dispatch_get_main_queue();
         descriptor.terminationHandler = ^(id a, id b) { terminated(); };
 
+        CFTimeInterval began = CACurrentMediaTime();
         _display = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:descriptor];
         if (!_display) {
             if (error) *error = HZError(@"macOS refused to create a virtual display.");
             return nil;
         }
+        CFTimeInterval created = CACurrentMediaTime();
         CGVirtualDisplaySettings *settings = [[NSClassFromString(@"CGVirtualDisplaySettings") alloc] init];
         settings.hiDPI = hiDPI ? 1 : 0;
         settings.modes = modes;
@@ -109,6 +112,8 @@ static NSError *HZError(NSString *message) {
             return nil;
         }
         _displayID = _display.displayID;
+        _createSeconds = created - began;
+        _applySeconds = CACurrentMediaTime() - created;
     } @catch (NSException *exception) {
         _display = nil;
         if (error) *error = HZError([NSString stringWithFormat:@"Virtual display failed: %@", exception.reason]);

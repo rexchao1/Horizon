@@ -39,6 +39,10 @@ and then Start says so and changes nothing. They belong to the process, and arra
 it even after `kill -9`. Nothing is written to the saved arrangement. Serial numbers stay the same, so macOS recognises the
 monitors. The glasses' buttons do not end with the process; `horizon-guardian` is there to give them back.
 
+Arranged too early, macOS arranges new monitors over again. Instead of waiting a fixed time, Horizon arranges as soon as the
+monitors are listed, starts the streams meanwhile, and compares with the plan: it must hold for a moment before the session
+runs, and for a few seconds afterwards an override is put right. After three tries what macOS wants is accepted.
+
 macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
 creates them repeatedly to look for it. If it shows, run each session in a helper process.
 

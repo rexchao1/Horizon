@@ -3,7 +3,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// One virtual monitor. It exists exactly as long as this object does: WindowServer
+/// One virtual monitor. Making and removing one waits for WindowServer, so do both off the main thread;
+/// different monitors may be made at the same time. It exists exactly as long as this object does: WindowServer
 /// removes it when the object is released or the process dies, however it dies.
 @interface HZVirtualDisplay : NSObject
 
@@ -11,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)isSupported;
 
 @property(nonatomic, readonly) CGDirectDisplayID displayID;
+/// How long WindowServer took to answer, for measuring.
+@property(nonatomic, readonly) double createSeconds, applySeconds;
 
 /// `sizes` are the resolutions macOS will offer, in points (NSSize values), the largest anywhere
 /// in the list. With `hiDPI`, each is also offered with twice the pixels.
