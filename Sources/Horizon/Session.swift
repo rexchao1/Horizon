@@ -40,6 +40,8 @@ final class Session {
     @ObservationIgnored private var captures: [Int: MonitorCapture] = [:]
     @ObservationIgnored private var policy = CapturePolicy()
     @ObservationIgnored private(set) var window: GlassesWindow?
+    /// The window has shown its first picture.
+    @ObservationIgnored private var hasShown = Flag()
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var isSlow = false
     @ObservationIgnored private var nextChecks: CFTimeInterval = 0
@@ -110,6 +112,13 @@ final class Session {
     var isSettled: Bool { phase == .running && resizing == nil && resuming == nil && switches == 0 && scene.waiting.isEmpty && Set(monitors.ids.keys) == Set(scene.layout.placements.map(\.slot)) && arranged == resolutions && !desk.isWaiting }
     /// There is a picture in the glasses, not only a black one.
     var isShowing: Bool { isSettled && window != nil && !scene.isDark(for: .closed) }
+
+    /// For an evaluation that waits in vain.
+    var state: String {
+        "\(phase), glasses \(glasses.map { "\($0.id) \($0.pixelsWide)x\($0.pixelsHigh)" } ?? "none"), window on \(window.map { "\($0.displayID)" } ?? "none"), mode \(scene.trackingMode)"
+            + "\(resizing != nil ? ", resizing" : "")\(resuming != nil ? ", resuming" : "")\(switches > 0 ? ", switching" : ""), waiting \(scene.waiting.sorted()) \(desk.isWaiting)"
+            + ", monitors \(monitors.ids.keys.sorted()), arranged \(arranged == resolutions), motion \(pose.isReady) \(Int(min(pose.age, 99) * 1000)) ms, advice \(advice ?? "none")"
+    }
 
     // MARK: Start and stop
 
@@ -225,11 +234,11 @@ final class Session {
             for p in scene.layout.placements { desk.hold(p.slot, isNew: true) }
             // Black from the first moment: the desktop there would only be seen being moved about.
             if isGlassesSession {
-                try? openWindow(fadesOver: tuning.fade / 1000)
-                startTimes.mark("window", at: CACurrentMediaTime())
-                try await Task.sleep(for: .milliseconds(tuning.fade))
+                try? openWindow()
+                await window?.appear(over: tuning.fade / 1000)
+                startTimes.mark("black", at: CACurrentMediaTime())
             }
-            try await monitors.create(first.map { [.init($0, sharp: sharp)] } ?? [], tuning: tuning)
+            try await monitors.create(byNearness.prefix(Int(tuning.first)).map { .init($0, sharp: sharp) }, tuning: tuning)
             try Task.checkCancellation()
             startTimes.mark("created", at: CACurrentMediaTime())
             monitorIDs = monitors.ids
@@ -262,6 +271,8 @@ final class Session {
                 let end = CACurrentMediaTime() + 2
                 while let g = glasses, Displays.screen(for: g.id) == nil, CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(20)) }
                 try openWindow()
+                await window?.appear(over: 0)
+                await waitUntilShown()
                 scene.setDark(.closed, false, over: 0.3)
             }
             startTimer()
@@ -329,10 +340,11 @@ final class Session {
     /// Of the monitors that are there.
     private var resolutions: [Int: Resolution] { Dictionary(uniqueKeysWithValues: scene.layout.placements.filter { monitors.ids[$0.slot] != nil }.map { ($0.slot, $0.resolution) }) }
 
-    /// The monitor to show first: the one the glasses hold, or the one ahead.
-    private var first: Placement? {
+    /// The monitor to show first is the one the glasses hold, or the one ahead.
+    private var byNearness: [Placement] {
         let all = scene.layout.placements
-        return all.first { wantedMode == .steady && $0.slot == scene.currentSteadySlot } ?? all.min { hypot($0.yaw, $0.pitch) < hypot($1.yaw, $1.pitch) }
+        func turn(_ p: Placement) -> Double { wantedMode == .steady && p.slot == scene.currentSteadySlot ? -1 : hypot(p.yaw, p.pitch) }
+        return all.sorted { turn($0) < turn($1) }
     }
 
     private func putWindowsBack() {
@@ -399,6 +411,7 @@ final class Session {
         arranged = resolutions
         arrangedAround = ownDisplays
         arrangedCool = runsCool
+        startTimes.mark("listed", at: CACurrentMediaTime())
         try Displays.apply(change)
         // At once, not when AppKit hears of it, or the desktop shows beside it meanwhile.
         if let w = window, let g = glasses?.id, w.displayID == g { w.cover(CGDisplayBounds(g)) }
@@ -482,7 +495,7 @@ final class Session {
     }
 
     /// Black until `.closed` is taken from the scene. In place of the one before, if there is one, so that the desktop never shows.
-    private func openWindow(fadesOver seconds: Double = 0.2) throws {
+    private func openWindow() throws {
         // Their mode may just have been changed.
         let had = glasses
         refreshGlasses()
@@ -490,22 +503,32 @@ final class Session {
         guard let g = glasses, let screen = Displays.screen(for: g.id) else { throw SystemError("The glasses' display is not ready.") }
         scene.canvas = GlassesMatcher.signal(of: g) == .ultrawide ? .canvas(wide: g.pixelsWide, high: g.pixelsHigh) : nil
         let scene = scene
-        let pose = pose
+        let pose = pose, shown = Flag()
+        hasShown = shown
         // The old way stays to compare with: HORIZON_OUTPUT=queued.
         let direct = ProcessInfo.processInfo.environment["HORIZON_OUTPUT"] != "queued"
         let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond)), directTo: direct ? screen : nil,
-                                  onShown: { head, time in if scene.drawsWithHead { pose.drew(head, shown: time) } }) { scene.frame(at: $0) }
+                                  onShown: { head, time in
+                                      shown.set()
+                                      if scene.drawsWithHead { pose.drew(head, shown: time) }
+                                  }) { scene.frame(at: $0) }
         surface.fixedDrawableSize = scene.canvas.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? CGSize(width: 1920, height: 1200)
         clearGlasses(g.id, screen)
         let old = window, w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
+        // Over the desktop it comes slowly, see `appear`; in place of another at once.
         if old == nil { w.alphaValue = 0 }
         w.orderFrontRegardless()
-        if old == nil { w.fade(to: 1, over: seconds) }
         window = w
         old?.surface.stop()
         old?.orderOut(nil)
         old?.contentView = nil
         note(for: g)
+    }
+
+    /// A window's first pictures get lost, and a fade that began with them would seem to start in its middle.
+    private func waitUntilShown() async {
+        let end = CACurrentMediaTime() + 0.6
+        while window != nil, !hasShown.isSet, CACurrentMediaTime() < end { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// Horizon's picture covers the glasses' whole display, so no window may be left under it.
@@ -580,8 +603,9 @@ final class Session {
                 let end = CACurrentMediaTime() + 2
                 while !isMissingGlasses, Displays.screen(for: glasses!.id) == nil, CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(20)) }
                 guard !isMissingGlasses else { return }
-                // Black at once, over the desktop macOS shows there.
+                // Black over the desktop macOS shows there.
                 try openWindow()
+                await window?.appear(over: 0.15)
                 try await arrange()
                 try await Displays.waitUntilQuiet(500, limit: 3000, poll: 20)
                 guard !isMissingGlasses else { return closeWindow() }
@@ -593,6 +617,7 @@ final class Session {
                 while !pose.isReady || pose.age > 0.3, CACurrentMediaTime() < ready { try await Task.sleep(for: .milliseconds(20)) }
                 followMotion()
                 await switching?.value
+                await waitUntilShown()
                 scene.setDark(.closed, false, over: 0.3)
             } catch is CancellationError {} catch {
                 closeWindow()
@@ -607,12 +632,14 @@ final class Session {
         switches += 1
         switching = Task {
             await before?.value
-            defer { switches -= 1; scene.setDark(.changing, false, over: 0.3) }
             if window != nil, !scene.isBlack {
                 scene.setDark(.changing, true, over: 0.2)
                 try? await Task.sleep(for: .milliseconds(230))
             }
             if !Task.isCancelled { await act() }
+            await waitUntilShown()
+            switches -= 1
+            scene.setDark(.changing, false, over: 0.3)
         }
     }
 
@@ -637,13 +664,16 @@ final class Session {
                 // Their windows go to the other displays by themselves: macOS sees to that.
                 if !old.isEmpty { await monitors.remove(old, tuning: tuning) }
                 for slot in wanted.keys where there[slot] == nil { desk.hold(slot, isNew: true) }
+                startTimes.mark("making others", at: CACurrentMediaTime())
                 try await monitors.create(scene.layout.placements.map { .init($0, sharp: sharp) }, tuning: tuning)
+                startTimes.mark("made", at: CACurrentMediaTime())
                 try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)
                 earlyContent = nil
                 try await arrange()
                 // Side by side, as at the start.
                 async let settled: Void = settle()
                 try await startCaptures()
+                startTimes.mark("their streams", at: CACurrentMediaTime())
                 try await settled
                 matchPixels()
                 putWindowsBack()
@@ -960,4 +990,12 @@ final class Session {
             compositor.update(slot: slot, image: RehearsalPicture.make(slot: slot, shape: shape))
         }
     }
+}
+
+/// Set once, on another thread.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

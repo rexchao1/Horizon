@@ -18,6 +18,8 @@ public struct StartTuning: Equatable, Sendable, CustomStringConvertible {
     public var streams = Order.parallel
     /// The glasses fade to black for this long before anything else, because macOS stops the fade while it makes a monitor.
     public var fade = 130.0
+    /// How many monitors are made before the session runs. The others follow.
+    public var first = 1.0
     /// 1: ask what can be recorded while still arranging. 0: only afterwards.
     public var earlyContent = 1.0
     public var poll = 10.0
@@ -43,7 +45,7 @@ public struct StartTuning: Equatable, Sendable, CustomStringConvertible {
 
     private static let orders: [(String, WritableKeyPath<Self, Order>)] = [("creation", \.creation), ("removal", \.removal), ("streams", \.streams)]
     private static let numbers: [(String, WritableKeyPath<Self, Double>)] = [
-        ("fade", \.fade), ("earlyContent", \.earlyContent), ("poll", \.poll), ("listedQuiet", \.listedQuiet), ("apartQuiet", \.apartQuiet), ("apartLimit", \.apartLimit),
+        ("fade", \.fade), ("first", \.first), ("earlyContent", \.earlyContent), ("poll", \.poll), ("listedQuiet", \.listedQuiet), ("apartQuiet", \.apartQuiet), ("apartLimit", \.apartLimit),
         ("arrangedQuiet", \.arrangedQuiet), ("overriddenAfter", \.overriddenAfter), ("arrangedLimit", \.arrangedLimit),
         ("retries", \.retries), ("watch", \.watch), ("pictureLimit", \.pictureLimit),
     ]
@@ -73,6 +75,7 @@ public struct Timeline: Sendable, CustomStringConvertible {
     private let began: Double
 
     public init(at now: Double) { began = now }
+    public func milliseconds(at now: Double) -> Double { (now - began) * 1000 }
     public mutating func mark(_ name: String, at now: Double) { marks.append((name, (now - began) * 1000)) }
     public var description: String { marks.map { "\($0.name) \(Int($0.milliseconds.rounded()))" }.joined(separator: " · ") + " ms" }
 }

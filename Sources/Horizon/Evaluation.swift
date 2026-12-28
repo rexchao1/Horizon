@@ -66,7 +66,7 @@ struct Evaluation {
                 session.tuning = t
                 model.start()
                 let ok = await until(12) { session.isSettled && session.monitorIDs.count == 4 }
-                print("\(ok ? "PASS" : "FAIL") start \(s): \(session.startTimes)")
+                print("\(ok ? "PASS" : "FAIL") start \(s): \(session.startTimes) | made in \(session.monitorAnswerTimes) | all \(Int(session.startTimes.milliseconds(at: CACurrentMediaTime())))")
                 await session.stopAndWait()
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -97,7 +97,10 @@ struct Evaluation {
             return true
         }
         guard await point() else { print("FAIL cannot film"); exit(1) }
-        func say(_ ok: Bool, _ what: String) { print("\(ok ? "PASS" : "FAIL") \(what)"); if !ok { failed += 1 } }
+        func say(_ ok: Bool, _ what: String) {
+            print("\(ok ? "PASS" : "FAIL") \(what)")
+            if !ok { failed += 1; print("     \(session.state)") }
+        }
         func step(_ name: String, _ seconds: Double = 1.5, black: Bool? = false, moving: Bool = false, _ act: () -> Void, _ done: () -> Bool = { true }) async {
             film.startOver(moving: moving)
             let load = ProcessLoad()
@@ -173,7 +176,7 @@ struct Evaluation {
             session.link.nod(to: 0)
             say(!(await until(2) { inGlasses(.tint) != 2 }), "a glance leaves the tint alone")
             for (cool, name) in [(true, "cool"), (false, "not cool")] {
-                await step(name, 2) { model.runsCool = cool } _: { session.isSettled && session.glasses.map { Displays.refreshRate($0.id) == (cool ? 60 : 120) } ?? false }
+                await step(name, 2, moving: true) { model.runsCool = cool } _: { session.isSettled && session.glasses.map { Displays.refreshRate($0.id) == (cool ? 60 : 120) } ?? false }
                 say(await until(4) { inGlasses(.brightness) == (cool ? 4 : 6) }, "brightness \(cool ? "4" : "6 again")")
             }
             await step("a screen beside them comes and goes", 2) { Simulator.say("screen 4") } _: { true }
