@@ -47,7 +47,13 @@ runs, and for a few seconds afterwards an override is put right. After three tri
 macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
 creates them repeatedly to look for it. If it shows, run each session in a helper process.
 
-## 5. Interface
+## 5. Text enhancement is on by default
+
+A monitor in space never lands pixel on pixel, so one sample per glasses pixel blurs small text. Horizon takes four samples from a sharper level and
+sharpens with a clamp that limits bright rims. It costs about 1 ms of GPU time a frame. Off in steady mode, where the picture is
+sent pixel for pixel. The glasses' own enhancement is a separate setting that Horizon does not touch.
+
+## 6. Interface
 
 A dusk sky with one horizon line: the map *is* the space around you, and monitors are dragged where they should hang.
 In the glasses black is transparent, so Horizon draws nothing there but the monitors and one short note at a time.

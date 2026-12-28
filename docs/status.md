@@ -1,7 +1,7 @@
 # What works, and how we know
 
-Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1. No XREAL glasses were connected.
-"Live" means `scripts/check-displays.sh`, with real virtual monitors on this Mac.
+Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
+"Live" means `scripts/check-displays.sh`, with real virtual monitors on this Mac and the glasses unplugged. "Worn" means Rex had the 1S on.
 
 ## Acceptance, in stages
 
@@ -14,29 +14,38 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1. No XREAL 
 | 5 | Focus, pointer jump, shortcuts, changing resolution while running | **Verified** | Live |
 | 6 | Drawing: sharp focus, right places, one-point lines intact | **Verified** offscreen | Render tests, stills viewed |
 | 7 | Head tracking maths | **Verified** on about half a minute of recorded motion from another One-series unit, and simulation | Tests |
-| 8 | Glasses found, 1920 × 1200 signal, output window | Not tested | Hardware test 1, 4 |
-| 9 | Motion from the 1S; monitors stay put | Not tested | Hardware test 2, 4, 6 |
+| 8 | Glasses found, 1920 × 1200 signal, output window | **Verified** | Worn |
+| 9 | Motion from the 1S; one monitor stays put, tilting included | **Verified** for a short session. Four monitors, drift and long sessions not tested | Worn; rest is hardware test 6 |
 | 10 | Steady mode with the X1's own anchor | Not tested | Hardware test 5 |
 | 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
-| 12 | Glasses buttons, taken and given back | Tested against a simulated 1S only | Hardware test 3, 8 |
+| 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
 | 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
+| 16 | Text enhancement (⌃⌥E) | Measured offscreen, light text on dark only. Not yet judged in the glasses | `horizon-probe text --out DIR` |
 
 ## Measured
 
-Three live runs, four monitors at 1920 × 1200 and 2×, each with a moving test pattern. The tool redraws at up to 120 a second
-even when nothing changes; the app does not, so its idle cost should be lower but is not measured.
+One live run of the tool with four monitors at 1920 × 1200 and 2×, two cycles, a moving test pattern on each, then three starts of
+the app. The tool redraws at up to 120 a second even when nothing changes; the app does not.
 
-| | |
-| --- | --- |
-| Drawing one frame on the GPU | 0.2 to 0.3 ms typical, 3 to 5 ms at the 99th percentile |
-| One monitor in view | 56 to 58 pictures a second, 5 to 9% of one core |
-| All four moving at once | 53 to 58 a second each at best; single monitors fell to 30 to 44 in some runs. 11 to 14% of one core |
-| Nothing moving | 5 to 7% of one core (the tool) |
-| Fresh picture on a monitor that was out of view | 59 to 109 ms |
-| Start, four monitors | 3.8 to 4.1 s before the start was made parallel; the new start is **not measured yet**. Goal: under 1.0 s |
-| Memory, tool with four monitors | about 585 MB before captured pictures were drawn without a copy; not measured live since |
+| | Result | Goal |
+| --- | --- | --- |
+| Memory, tool with four monitors | 236 to 245 MB, was about 585 | Half: **met** |
+| Start, four monitors, app | 1.96 to 2.32 s, was 3.8 to 4.1 | Under 1.0 s: **not met** |
+| Start, one monitor, tool | 0.39 s | |
+| One monitor in view | 58 to 59 pictures a second | 55: **met** |
+| All four moving at once | Five of eight readings 58 to 59 or 54; the others 30, 37 and 39 | 55 each: **not met** |
+| Fresh picture on a monitor that was out of view | 70 and 91 ms | |
+| Drawing one frame on the GPU, without text enhancement | 0.3 to 0.5 ms typical, up to 5.6 ms at the 99th percentile | |
+| CPU, tool | 10 to 19% of one core all moving, 6 to 12% one in view, 4 to 5% still | |
+| App, resident memory and CPU | 150 MB, 1.7% | |
+
+Where the start goes: creating the monitors 1.2 to 1.6 s, arranging them about 0.5 s, checking that it holds 0.1 to 0.25 s; streams and first
+pictures overlap with that. Created in parallel, the four finish roughly 250 ms after one another, so macOS appears to set them up in turn.
+
+Text enhancement, offscreen from a 2× source: 76% of the detail of a pixel-perfect picture instead of 55%, shimmer in motion 6.3% instead
+of 6.2%, drawing 1.28 ms instead of 0.25.
 
 Memory at 2×, from an offline stand-in for the live run: a second process owns the surfaces, as macOS does, and never
 rewrites one in use. It gave 579 MB for the old code, so it can be trusted to a few megabytes. Now 230 MB:
@@ -52,7 +61,7 @@ rewrites one in use. It gave 579 MB for the old code, so it can be trusted to a 
 Both live checks print when each part of the start was done. To compare ways of starting without building again, set
 `HORIZON_START`, for example `creation=single` or `arrangedQuiet=300`; the names are in `StartReadiness.swift`.
 
-### Fresh pictures on entering the view (simulated, not yet live)
+### Fresh pictures on entering the view (simulated; only the raise from hidden is measured live)
 
 `horizon-probe freshness` runs scripted head motions through the real tracker, scene and policy, and assumes a stream takes the
 measured 59 or 109 ms to speed up. Time a monitor is in view before its stream is at full rate, worst case at 109 ms:
@@ -68,20 +77,23 @@ head starts. `standby: 0.06` in `SpatialScene.visibility` does reach it, by keep
 
 ### Slow single monitors: what is known
 
-Not the copy to the GPU: with four 3840 × 2400 pictures at 60 a second the callback takes 0.2 ms and holds a buffer 4 ms, both at the 99th
-percentile (`horizon-probe freshness --feed`, no real capture). Suspected, unproven: a minimum frame interval of exactly 1/60 drops
-frames that come slightly early. It is now zero, the display's own rate. WindowServer's load is unmeasured.
+Not our handling: about 1 ms a picture live. In the slow monitors the frames are stamped 33 ms apart by macOS itself, so every second one was
+never made or was dropped before Horizon. A minimum frame interval of zero instead of 1/60 did not cure it. Which monitor is slow
+changes between cycles. Still open: WindowServer's load, or the test windows not drawing at 60.
 `MonitorCapture.Statistics` tells them apart: `shownInterval` long means macOS never made or dropped the frame; only `interval` long
 means it came late; `handling` is our own part.
 
 Not measured: head motion to light in the glasses, drift, and long sessions. All need the 1S.
 
-## Guesses to settle on hardware
+## The 1S, as found (firmware 1.8.1)
 
-- The 1S's display name, and whether it offers more than 60 Hz at 1920 × 1200.
-- That it sends motion on 169.254.2.1:52998 like the One and One Pro, with the same axes.
-- That it answers the settings and button commands proven on the Aura and One Pro.
-- That Follow, with the stabilizer off, really leaves the picture alone while Horizon tracks.
+- Display name "XREAL 1S"; 1920 × 1200 at 60, 90 and 120 Hz. USB 3318:043E.
+- Motion on 169.254.2.1:52998, about 1017 samples a second. Axes: right +X, up −Y, back −Z. Drivers for the One give inverted pitch.
+- Buttons arrive as message 10030 even without taking them: 1 bottom, 2 rocker front, 3 rocker back, 4 top; state 1 down, 2 up.
+- Firmware (10013), 3D (10273), ultrawide (10277) and anchor (10404) answer. Follow (10421) answers `1a 00`, which we cannot read, so
+  Horizon cannot tell whether the glasses are in Follow.
+
+Still a guess: that Horizon can take the buttons and give them back on the 1S.
 
 ## Who owns what
 
