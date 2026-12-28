@@ -40,6 +40,10 @@ final class GlassesPanel {
         if let control { waiting[s] = control.set(s, to: values[s]!) }
     }
 
+    /// What Horizon wants for now; `giveBack`, or the end of Horizon however it comes, returns the user's own value.
+    func borrow(_ s: ControlWire.Setting, _ value: Int) { if values[s] != nil { control?.borrow(s, to: value) } }
+    func giveBack(_ s: ControlWire.Setting) { control?.giveBack(s) }
+
     func setVolume(_ v: Double) {
         guard volume != nil else { return }
         volume = min(max(v, 0), 1)
