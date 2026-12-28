@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             signals.append(source)
         }
         if CommandLine.arguments.contains("--check-session") { Task { await checkSession() } }
+        if let i = CommandLine.arguments.firstIndex(of: "--eval"), let model { Task { await Evaluation(model).run(Array(CommandLine.arguments[(i + 1)...])) } }
     }
 
     /// Runs the real session twice on this Mac's displays, then leaves the third running for a kill to end.

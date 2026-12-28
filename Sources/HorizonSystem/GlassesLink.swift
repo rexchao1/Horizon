@@ -13,6 +13,7 @@ public final class PoseStore: @unchecked Sendable {
     private var calibration: GlassesCalibration?
     private var lead = 0.0
     private var arrival: CFTimeInterval = 0
+    private var judge = PictureJudge()
     private var motion: (@Sendable (Double, SIMD3<Double>) -> Void)?
     private var lastMotion = 0.0
     /// The raw motion, only for tuning the prediction and only when asked for with HORIZON_RECORD_MOTION=file:
@@ -30,7 +31,9 @@ public final class PoseStore: @unchecked Sendable {
             var due: [(Double, SIMD3<Double>)] = []
             for s in samples {
                 tracker.add(s)
-                predictor.add(tracker.orientation, tracker.rate, clock.toHost(s.time, arrived: time))
+                let host = clock.toHost(s.time, arrived: time)
+                predictor.add(tracker.orientation, tracker.rate, host)
+                judge.really(tracker.orientation, at: host, speed: tracker.angularSpeed)
                 if motion != nil, abs(s.time - lastMotion) >= 0.0095 {
                     lastMotion = s.time
                     due.append((s.time, tracker.angularVelocity))
@@ -61,6 +64,10 @@ public final class PoseStore: @unchecked Sendable {
             arrival = 0
         }
     }
+    /// A picture drawn for `head` appeared at `time`.
+    public func drew(_ head: simd_quatd, shown time: CFTimeInterval) { lock.withLock { judge.drew(head, lit: time + lead) } }
+    /// How well pictures have stayed in place since the last call.
+    public func takeScore() -> PictureJudge.Score { lock.withLock { defer { judge.startOver() }; return judge.score } }
     public func saveRecording() {
         guard let path = ProcessInfo.processInfo.environment["HORIZON_RECORD_MOTION"],
               let r = lock.withLock({ () -> [Double]? in defer { recording = [] }; return recording }), !r.isEmpty else { return }
@@ -124,7 +131,26 @@ public final class GlassesLink: @unchecked Sendable {
     private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
     private func set(_ s: Status, _ g: Int) { lock.withLock { if generation == g { state = s } } }
 
+    /// For testing without a head: HORIZON_REPLAY_MOTION=recording.f64 plays that instead of listening to the glasses.
+    private func replay(_ g: Int, _ url: URL) {
+        guard let samples = try? Recording.read(url), let first = samples.first else { return set(.failed("The recording cannot be read."), g) }
+        set(.streaming, g)
+        let began = CACurrentMediaTime()
+        var i = 0
+        while isCurrent(g), i < samples.count {
+            let now = CACurrentMediaTime(), from = i
+            while i < samples.count, samples[i].time - first.time <= now - began { i += 1 }
+            if i > from {
+                store.ingest(samples[from..<i].map { var s = $0; s.time += began - first.time; return s }, at: now)
+                lock.withLock { counters.imu += i - from }
+            }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        set(.failed("The recording has ended."), g)
+    }
+
     private func run(_ g: Int) {
+        if let path = ProcessInfo.processInfo.environment["HORIZON_REPLAY_MOTION"] { return replay(g, URL(fileURLWithPath: path)) }
         var wait = 0.25
         while isCurrent(g) {
             if let interface = Self.interface() {

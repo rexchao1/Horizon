@@ -13,21 +13,8 @@ import simd
 enum Steadiness {
     static let rate = 120.0
 
-    static func samples(_ url: URL) throws -> [IMUSample] {
-        let data = try Data(contentsOf: url)
-        if url.pathExtension == "f64" {
-            let v = data.withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
-            return stride(from: 0, to: v.count - 7, by: 8).map {
-                IMUSample(time: v[$0], gyro: SIMD3(v[$0 + 1], v[$0 + 2], v[$0 + 3]), accel: SIMD3(v[$0 + 4], v[$0 + 5], v[$0 + 6]), temperature: v[$0 + 7])
-            }
-        }
-        var parser = IMUStreamParser(), out: [IMUSample] = [], at = data.startIndex
-        while at < data.endIndex { let end = min(at + 4096, data.endIndex); out += parser.append(data[at..<end]); at = end }
-        return out
-    }
-
     static func main(_ path: String) throws {
-        let s = try samples(URL(fileURLWithPath: path))
+        let s = try Recording.read(URL(fileURLWithPath: path))
         guard s.count > 3000 else { return print("Too short: \(s.count) samples.") }
         let glasses = (option("glasses-delay").flatMap(Double.init) ?? 12) / 1000, shown = (option("read-to-shown").flatMap(Double.init) ?? 20) / 1000
         print("\(s.count) samples, \(f(s.last!.time - s[0].time, 0)) s. Pixels of the glasses; shake is what changes faster than 3 Hz.")

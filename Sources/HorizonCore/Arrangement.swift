@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// Where macOS should think the monitors are, so moving the pointer matches turning the head.
+/// Where macOS should think the monitors are, so that moving the pointer matches turning the head: up from the Mac's
+/// own screen onto the monitors, which hang above it, and from one to the next the way they are seen.
 /// Existing displays are obstacles and are never moved.
 public enum Arrangement {
     public struct Plan: Equatable, Sendable {
@@ -10,64 +11,60 @@ public enum Arrangement {
         public var glasses: CGPoint?
     }
 
-    public static func plan(placements: [Placement], main: CGRect, others: [CGRect] = [], glasses: CGSize? = nil) -> Plan {
-        // Monitors within half a monitor's height of each other share a row; highest first.
+    /// Without `main` the Mac's lid is closed, and the monitor nearest to straight ahead becomes the main display.
+    public static func plan(placements: [Placement], main: CGRect?, others: [CGRect] = [], glasses: CGSize? = nil) -> Plan {
+        guard !placements.isEmpty else { return Plan(origins: [:], glasses: nil) }
+        // Monitors within half a monitor's height of each other share a row; lowest first.
         var rows: [[Placement]] = []
-        for p in placements.sorted(by: { ($0.pitch, $1.yaw) > ($1.pitch, $0.yaw) }) {
-            if let last = rows.last, let first = last.first, first.pitch - p.pitch < 14 {
-                rows[rows.count - 1].append(p)
-            } else {
-                rows.append([p])
-            }
+        for p in placements.sorted(by: { ($0.pitch, $0.yaw) < ($1.pitch, $1.yaw) }) {
+            if let first = rows.last?.first, p.pitch - first.pitch < 14 { rows[rows.count - 1].append(p) } else { rows.append([p]) }
         }
         rows = rows.map { $0.sorted { $0.yaw < $1.yaw } }
-        // The row nearest eye level sits beside the Mac's own screen.
-        let level = rows.enumerated().min { a, b in
-            abs(a.element.map(\.pitch).reduce(0, +) / Double(a.element.count))
-                < abs(b.element.map(\.pitch).reduce(0, +) / Double(b.element.count))
-        }?.offset ?? 0
-
-        let existing = [main] + others
-        let left = existing.map(\.maxX).max()!
-        // Touch whichever display reaches furthest right.
-        let edge = existing.first { $0.maxX == left }!
-        let top = edge.minY
-        let base = rows.isEmpty ? [] : rows[level]
         func size(_ p: Placement) -> CGSize { CGSize(width: p.resolution.pointsWide, height: p.resolution.pointsHigh) }
-        var origins: [Int: CGPoint] = [:]
-        var rects: [CGRect] = []
-        // Packed left to right without gaps: macOS closes any gap itself, and not always the same way.
-        var levelStarts: [CGFloat] = []
-        var x = left
-        for p in base {
-            levelStarts.append(x)
-            let r = CGRect(origin: CGPoint(x: x, y: top), size: size(p))
-            origins[p.slot] = r.origin
-            rects.append(r)
-            x += r.width
-        }
-        // Outwards from the level row, so each row meets the real edge of what is already there.
-        for r in Array((0..<level).reversed()) + Array(rows.indices.dropFirst(level + 1)) {
-            let row = rows[r]
-            // Line up each other row with the monitor closest in yaw on the level row.
-            var start = base.enumerated().min { abs($0.element.yaw - row[0].yaw) < abs($1.element.yaw - row[0].yaw) }?.offset ?? 0
-            start = max(0, min(start, max(0, base.count - row.count)))
-            var x = levelStarts.isEmpty ? left : levelStarts[start]
-            let end = x + row.map { size($0).width }.reduce(0, +)
-            let met = (existing + rects).filter { $0.minX < end && $0.maxX > x }
-            let above = met.map(\.minY).min() ?? top, below = met.map(\.maxY).max() ?? top
+        let center = placements.min { hypot($0.yaw, $0.pitch) < hypot($1.yaw, $1.pitch) }!
+        let pointsPerDegree = size(center).width / center.apparentWidthDegrees
+        let middle = main?.midX ?? size(center).width / 2
+
+        /// A row's monitors side by side without gaps, because macOS closes any gap itself and not always the same way,
+        /// as near as that allows to where they are seen.
+        func pack(_ row: [Placement]) -> [CGFloat] {
+            var x = 0.0, starts: [CGFloat] = [], offset = 0.0
             for p in row {
-                let s = size(p)
-                let y = r < level ? above - s.height : below
-                origins[p.slot] = CGPoint(x: x, y: y)
-                rects.append(CGRect(origin: origins[p.slot]!, size: s))
-                x += s.width
+                starts.append(x)
+                offset += middle + p.yaw * pointsPerDegree - (x + size(p).width / 2)
+                x += size(p).width
+            }
+            // The monitor ahead decides its own row, so it is exactly above the Mac's screen.
+            if abs(center.yaw) < 5, let i = row.firstIndex(where: { $0.slot == center.slot }) { offset = middle - (starts[i] + size(center).width / 2) } else { offset /= Double(row.count) }
+            return starts.map { ($0 + offset).rounded() }
+        }
+
+        let existing = (main.map { [$0] } ?? []) + others
+        var origins: [Int: CGPoint] = [:], rects = existing
+        for row in rows {
+            var starts = pack(row)
+            let width = row.map { size($0).width }.reduce(0, +)
+            // Shares enough of an edge with what is below that the pointer finds the way.
+            if !rects.isEmpty {
+                let left = rects.map(\.minX).min()!, right = rects.map(\.maxX).max()!
+                let shift = min(max(starts[0], left + 200 - width), right - 200) - starts[0]
+                starts = starts.map { $0 + shift }
+            }
+            let under = rects.filter { $0.minX < starts[0] + width && $0.maxX > starts[0] }
+            let floor = under.map(\.minY).min() ?? rects.map(\.minY).min() ?? size(center).height
+            for (p, x) in zip(row, starts) {
+                let r = CGRect(origin: CGPoint(x: x, y: floor - size(p).height), size: size(p))
+                origins[p.slot] = r.origin
+                rects.append(r)
             }
         }
-        let all = existing + rects
+        if main == nil, others.isEmpty, let o = origins[center.slot] {
+            origins = origins.mapValues { CGPoint(x: $0.x - o.x, y: $0.y - o.y) }
+            rects = placements.map { CGRect(origin: origins[$0.slot]!, size: size($0)) }
+        }
         let parked = glasses.map { _ -> CGPoint in
-            let bottom = all.map(\.maxY).max()!
-            let corner = all.filter { $0.maxY == bottom }.max { $0.maxX < $1.maxX }!
+            let bottom = rects.map(\.maxY).max()!
+            let corner = rects.filter { $0.maxY == bottom }.max { $0.maxX < $1.maxX }!
             return CGPoint(x: corner.maxX, y: corner.maxY)
         }
         return Plan(origins: origins, glasses: parked)

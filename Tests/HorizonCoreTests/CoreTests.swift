@@ -138,22 +138,45 @@ final class ArrangementTests: XCTestCase {
         }
     }
 
-    func testPointerOrderFollowsHeadOrder() {
+    func testPointerFollowsWhatIsSeen() {
         let o = Arrangement.plan(placements: MonitorLayout.presets[1].placements, main: mac).origins
-        XCTAssertLessThan(o[1]!.x, o[0]!.x)
-        XCTAssertLessThan(o[0]!.x, o[2]!.x)
-        XCTAssertEqual(o[3]!.x, o[0]!.x)
-        XCTAssertLessThan(o[3]!.y, o[0]!.y)
+        // Straight up from the Mac is the monitor ahead, then the one above it; left and right are beside it.
+        XCTAssertEqual(o[0]!, CGPoint(x: mac.midX - 960, y: -1200))
+        XCTAssertEqual(o[3]!, CGPoint(x: o[0]!.x, y: -2400))
+        XCTAssertEqual(o[1]!, CGPoint(x: o[0]!.x - 1920, y: -1200))
+        XCTAssertEqual(o[2]!, CGPoint(x: o[0]!.x + 1920, y: -1200))
+        // One above two sits over the seam between them.
+        let p = Arrangement.plan(placements: [Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: 0, pitch: 29)], main: mac).origins
+        XCTAssertEqual(p[2]!.x, p[1]!.x - 960, accuracy: 60)
+    }
+
+    func testWithTheLidClosedTheMonitorAheadIsTheMainDisplay() {
+        for l in MonitorLayout.presets {
+            let o = Arrangement.plan(placements: l.placements, main: nil, glasses: CGSize(width: 1920, height: 1200)).origins
+            XCTAssertEqual(o.values.filter { $0 == .zero }.count, 1, l.name)
+        }
+        XCTAssertEqual(Arrangement.plan(placements: MonitorLayout.presets[1].placements, main: nil).origins[0], .zero)
     }
 }
 
-extension ArrangementTests {
-    func testLowerRowMeetsTheMonitorAboveIt() {
-        let plan = Arrangement.plan(placements: [
-            Placement(slot: 0, yaw: -24, pitch: 0, resolution: .large), Placement(slot: 1, yaw: 24, pitch: 0, resolution: .spacious),
-            Placement(slot: 2, yaw: -24, pitch: -31, resolution: .large),
-        ], main: mac)
-        XCTAssertEqual(plan.origins[2]!, CGPoint(x: plan.origins[0]!.x, y: plan.origins[0]!.y + 900))
+final class PictureJudgeTests: XCTestCase {
+    /// A head turning at 30°/s with a 10 Hz tremor, pictures `late` seconds behind it.
+    func score(late: Double) -> PictureJudge.Score {
+        func head(_ t: Double) -> simd_quatd { Angles.orientation(yawDegrees: 30 * t + 0.05 * sin(2 * .pi * 10 * t), pitchDegrees: 0) }
+        var j = PictureJudge()
+        for i in 0..<3000 {
+            let t = Double(i) / 1000
+            if i % 8 == 0 { j.drew(head(t - late), lit: t + 0.01) }
+            j.really(head(t), at: t, speed: 30)
+        }
+        return j.score
+    }
+    func testOnlyWhatIsOutOfPlaceCounts() {
+        let right = score(late: -0.01), late = score(late: 0)
+        XCTAssertEqual(right.turningOff, 0, accuracy: 0.05)
+        XCTAssertEqual(right.turningShake, 0, accuracy: 0.05)
+        XCTAssertEqual(late.turningOff, 0.3 * .pi / 180 * Optics.xreal1S.focal.x, accuracy: 1)
+        XCTAssertGreaterThan(late.turningShake, 0.3)
     }
 }
 

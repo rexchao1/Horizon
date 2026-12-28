@@ -18,6 +18,7 @@ final class Session {
     @ObservationIgnored private var placingSince: CFTimeInterval?
     @ObservationIgnored private var restingSince: CFTimeInterval?
     @ObservationIgnored private var nextReport = 0.0
+    @ObservationIgnored var reports = true
     /// A set of monitors macOS would not make.
     @ObservationIgnored private var refusedMonitors: Set<Int>?
     @ObservationIgnored private var changesMonitors = false
@@ -50,6 +51,7 @@ final class Session {
     @ObservationIgnored private var resizing: Task<Void, Never>?
     @ObservationIgnored private var nextResume: CFTimeInterval = 0
     @ObservationIgnored private var arranged: [Int: Resolution] = [:]
+    @ObservationIgnored private var arrangedAround: Set<CGDirectDisplayID> = []
     @ObservationIgnored private var lastPointerSlot: Int?
     @ObservationIgnored private var displayCheck: Task<Void, Never>?
     @ObservationIgnored private let tuning = StartTuning.current
@@ -262,6 +264,8 @@ final class Session {
 
     private var resolutions: [Int: Resolution] { Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, $0.resolution) }) }
 
+    private var ownDisplays: Set<CGDirectDisplayID> { Set(Displays.online()).subtracting(monitors.ids.values).subtracting(glasses.map { [$0.id] } ?? []) }
+
     private func arrange() async throws {
         let ours = Set(monitors.ids.values)
         if let g = glasses?.id {
@@ -280,15 +284,17 @@ final class Session {
             }
         }
         let real = Displays.online().filter { !ours.contains($0) && $0 != glasses?.id && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
-        // The Mac's own screen is the anchor whatever macOS currently calls the main display.
-        guard let anchor = real.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? real.first else { throw SystemError("No screen of this Mac's own is on.") }
+        // The Mac's own screen is the anchor whatever macOS currently calls the main display. There is none with the lid
+        // closed: then a monitor becomes the main display.
+        let anchor = real.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? real.first
+        if anchor == nil, glasses == nil { throw SystemError("This Mac has no screen on.") }
         var change = Displays.Change(), modes: [CGDirectDisplayID: CGDisplayMode] = [:]
         // If the glasses had become the main display, the Mac's own screen takes that place back.
-        let glassesWereMain = glasses?.id == CGMainDisplayID()
-        let shift = glassesWereMain ? CGDisplayBounds(anchor).origin : .zero
+        let glassesWereMain = anchor != nil && glasses?.id == CGMainDisplayID()
+        let shift = glassesWereMain ? CGDisplayBounds(anchor!).origin : .zero
         func bounds(_ id: CGDirectDisplayID) -> CGRect { CGDisplayBounds(id).offsetBy(dx: -shift.x, dy: -shift.y) }
         if glassesWereMain { for d in real { change.origins[d] = bounds(d).origin } }
-        let plan = Arrangement.plan(placements: scene.layout.placements, main: bounds(anchor),
+        let plan = Arrangement.plan(placements: scene.layout.placements, main: anchor.map(bounds),
                                     others: real.filter { $0 != anchor }.map(bounds), glasses: glasses.map { _ in CGSize(width: 1920, height: 1200) })
         for p in scene.layout.placements {
             guard let id = monitors.ids[p.slot] else { continue }
@@ -310,6 +316,7 @@ final class Session {
         }
         changedDisplays = true
         arranged = resolutions
+        arrangedAround = ownDisplays
         try Displays.apply(change)
         keeper.arranged(expected)
     }
@@ -396,7 +403,11 @@ final class Session {
         guard let g = glasses, let screen = Displays.screen(for: g.id) else { throw SystemError("The glasses' display is not ready.") }
         scene.canvas = GlassesMatcher.signal(of: g) == .ultrawide ? .canvas(wide: g.pixelsWide, high: g.pixelsHigh) : nil
         let scene = scene
-        let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond))) { scene.frame(at: $0) }
+        let pose = pose
+        // The old way stays to compare with: HORIZON_OUTPUT=queued.
+        let direct = ProcessInfo.processInfo.environment["HORIZON_OUTPUT"] != "queued"
+        let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond)), directTo: direct ? screen : nil,
+                                  onShown: { head, time in if scene.drawsWithHead { pose.drew(head, shown: time) } }) { scene.frame(at: $0) }
         surface.fixedDrawableSize = scene.canvas.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? CGSize(width: 1920, height: 1200)
         clearGlasses(g.id, screen)
         let w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
@@ -613,6 +624,9 @@ final class Session {
         displayCheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard let self, !Task.isCancelled else { return }
+            // The lid was opened or closed, or a screen came or went: the monitors belong around what there is now.
+            let own = self.ownDisplays
+            if self.phase == .running, own != self.arrangedAround { self.arranged = [:] }
             let had = self.glasses
             self.refreshGlasses()
             if had != nil, self.glasses == nil { self.run(self.model.handle(.glassesLost(at: CACurrentMediaTime()))) }
@@ -658,16 +672,24 @@ final class Session {
         if movesPointer { movePointer(to: slot) }
     }
 
+    /// Everything measured since the last call.
+    func measure() -> (frames: FrameStatistics?, place: PictureJudge.Score) {
+        defer { window?.surface.resetStatistics() }
+        return (window?.surface.statistics, pose.takeScore())
+    }
+
     /// What decides how still the monitors stand, every ten seconds, for whoever started Horizon from a terminal.
     private func report(at now: CFTimeInterval) {
-        guard isGlassesSession, let s = window?.surface, now >= nextReport else { return }
+        guard reports, isGlassesSession, let s = window?.surface, now >= nextReport else { return }
         defer { nextReport = now + 10; s.resetStatistics() }
         guard nextReport > 0 else { return }
         let f = s.statistics, m = link.statistics
+        let j = pose.takeScore()
         func ms(_ v: Double) -> String { String(format: "%.1f", v) }
+        func px(_ v: Double) -> String { String(format: "%.2f", v) }
         FileHandle.standardError.write(Data("""
-        picture: every \(ms(f.interval.percentile(0.5))) ms, p99 \(ms(f.interval.percentile(0.99))), \(f.late) late, \(f.missed) missed of \(f.drawn); read \(ms(f.margin)) ms before the deadline; head to frame \(ms(f.poseToGlass.percentile(0.5))) ms, p99 \(ms(f.poseToGlass.percentile(0.99))); \
-        GPU \(ms(f.gpu.percentile(0.5))) ms, p99 \(ms(f.gpu.percentile(0.99))) | motion: \(m.imu) samples, \(m.rejected) rejected, newest \(ms(pose.age * 1000)) ms old | lead \(ms(pose.displayLead * 1000)) ms\n
+        picture: every \(ms(f.interval.percentile(0.5))) ms, p99 \(ms(f.interval.percentile(0.99))), \(f.late) late, \(f.missed) missed of \(f.drawn); begun \(ms(f.margin)) ms before the refresh; head to frame \(ms(f.poseToGlass.percentile(0.5))) ms, p99 \(ms(f.poseToGlass.percentile(0.99))); \
+        GPU \(ms(f.gpu.percentile(0.5))) ms, p99 \(ms(f.gpu.percentile(0.99))) | motion: \(m.imu) samples, \(m.rejected) rejected, newest \(ms(pose.age * 1000)) ms old | lead \(ms(pose.displayLead * 1000)) ms\nplace: still, shake \(px(j.stillShake)) px; turning, shake \(px(j.turningShake)), off \(px(j.turningOff)), p99 \(px(j.turningWorst)) (\(j.frames) frames)\n
         """.utf8))
     }
 

@@ -67,6 +67,8 @@ final class SceneState: @unchecked Sendable {
         get { lock.withLock { live } }
         set { lock.withLock { live = newValue } }
     }
+    /// Frames are drawn for the measured head, so they can be judged against it.
+    var drawsWithHead: Bool { lock.withLock { live && !placing && mode == .around } }
     var currentSteadySlot: Int { lock.withLock { steadySlot } }
     var focusedSlot: Int? { lock.withLock { mode == .steady ? steadySlot : scene.focusedSlot } }
     var optics: Optics {

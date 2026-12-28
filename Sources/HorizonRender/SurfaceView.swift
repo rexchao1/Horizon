@@ -34,7 +34,7 @@ public struct FrameStatistics: Sendable {
     public var skipped = 0
     /// Shown later than macOS had promised, so the head was predicted for the wrong moment.
     public var missed = 0
-    /// How long before macOS's deadline the head is read, ms.
+    /// How long before the refresh the head is read, ms. 0 when macOS decides.
     public var margin = 0.0
     /// Consecutive presented frames more than one and a half refreshes apart.
     public var late = 0
@@ -46,9 +46,12 @@ public final class SurfaceView: NSView {
     private let driver: Driver
 
     /// `provide` runs on the render thread with the expected on-glass time (CACurrentMediaTime base).
+    /// `directTo` is for a view that covers that whole screen and nothing else: pictures then go out just before each
+    /// refresh, past the queue macOS keeps. `onShown` hears which head a picture was drawn for and when it appeared.
     public init(compositor: Compositor, maximumRate: Float, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1),
+                directTo screen: NSScreen? = nil, onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)? = nil,
                 provide: @escaping (CFTimeInterval) -> FrameInput) {
-        driver = Driver(compositor: compositor, maximumRate: maximumRate, background: background, provide: provide)
+        driver = Driver(compositor: compositor, maximumRate: maximumRate, background: background, screen: screen, onShown: onShown, provide: provide)
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -91,6 +94,38 @@ public final class SurfaceView: NSView {
     deinit { driver.stop() }
 }
 
+/// When one screen refreshes.
+private final class RefreshClock: NSObject, @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = (at: 0.0, period: 0.0)
+    private var link: CADisplayLink?
+
+    init(_ screen: NSScreen) {
+        super.init()
+        let l = screen.displayLink(target: self, selector: #selector(tick))
+        let rate = Float(max(60, screen.maximumFramesPerSecond))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+        link = l
+    }
+
+    var now: (at: CFTimeInterval, period: Double) { lock.withLock { last } }
+
+    func start() {
+        guard let link else { return }
+        let thread = Thread {
+            link.add(to: .current, forMode: .default)
+            while RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 1)), self.lock.withLock({ self.link != nil }) {}
+        }
+        thread.name = "Horizon refresh"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    func stop() { lock.withLock { let l = link; link = nil; l?.invalidate() } }
+
+    @objc private func tick(_ l: CADisplayLink) { lock.withLock { last = (l.timestamp, l.targetTimestamp - l.timestamp) } }
+}
+
 private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     let layer = CAMetalLayer()
     private let compositor: Compositor
@@ -105,11 +140,10 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var running = false
     private var forceDraw = true
     private var lastPresented: CFTimeInterval = 0
-    /// macOS asks for a frame a whole refresh before it must be ready, and drawing takes about 1.5 ms. The head is read
-    /// this long before that deadline instead: every millisecond not predicted is less shake. Grows when a frame comes
-    /// too late, and shrinks back over minutes.
-    private var margin = Driver.leastMargin
-    private static let leastMargin = 0.003
+    /// Direct output only: how long before a refresh its picture is begun.
+    private var margin = 0.0
+    /// How long after the refresh pictures appear.
+    private var slip = 0.0
 
     // Render thread only.
     private var lastHead: simd_quatd?
@@ -119,7 +153,13 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var lastNote = 0.0
     private var lastEnhance = 0.0
 
-    init(compositor: Compositor, maximumRate: Float, background: MTLClearColor, provide: @escaping (CFTimeInterval) -> FrameInput) {
+    private let refresh: RefreshClock?
+    private let onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)?
+
+    init(compositor: Compositor, maximumRate: Float, background: MTLClearColor, screen: NSScreen?,
+         onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)?, provide: @escaping (CFTimeInterval) -> FrameInput) {
+        refresh = screen.map(RefreshClock.init)
+        self.onShown = onShown
         self.compositor = compositor
         self.maximumRate = maximumRate
         self.background = background
@@ -131,6 +171,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
+        layer.displaySyncEnabled = screen == nil
     }
 
     var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }
@@ -151,6 +192,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         guard begin else { return }
         let thread = Thread { [weak self] in
             guard let self else { return }
+            if let refresh = self.refresh { return self.runDirect(refresh) }
             let link = CAMetalDisplayLink(metalLayer: self.layer)
             link.delegate = self
             link.preferredFrameLatency = 1
@@ -178,17 +220,47 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     }
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        let spare = update.targetTimestamp - lock.withLock({ margin }) - CACurrentMediaTime()
-        if spare > 0.0002, spare < 0.05 { Thread.sleep(forTimeInterval: spare) }
+        _ = draw(on: { update.drawable }, for: update.targetPresentationTimestamp, period: max(update.targetPresentationTimestamp - update.targetTimestamp, 1.0 / 240))
+    }
+
+    /// One picture for each refresh, sent `margin` before it. With the layer's own synchronising off it goes out at once
+    /// instead of waiting behind the last one, so the head is about 5 ms old when the picture appears, not 25 to 33.
+    /// Sent well before the refresh it would tear across the picture; sent at the refresh, the seam falls at its edge.
+    private func runDirect(_ refresh: RefreshClock) {
+        refresh.start()
+        defer { refresh.stop() }
+        lock.withLock { margin = 0.005 }
+        var last = 0.0, drawable: CAMetalDrawable?
+        while lock.withLock({ running }) {
+            autoreleasepool {
+                let (at, period) = refresh.now, now = CACurrentMediaTime()
+                // The screen is gone, asleep or changing.
+                guard at > 0, now - at < 0.25, period > 0.002 else { drawable = nil; Thread.sleep(forTimeInterval: 0.02); return }
+                let (margin, slip) = lock.withLock { (self.margin, self.slip) }
+                var next = at + ((now + margin - at) / period).rounded(.up) * period
+                if next < last + period / 2 { next += period }
+                last = next
+                // Fetched early: this may wait for a picture to leave the screen.
+                if drawable == nil { drawable = layer.nextDrawable() }
+                let spare = next - margin - CACurrentMediaTime()
+                if spare > 0 { Thread.sleep(forTimeInterval: spare) }
+                guard let d = drawable else { return }
+                if draw(on: { d }, for: next + slip, refreshAt: next, period: period) { drawable = nil }
+            }
+        }
+    }
+
+    /// False when nothing changed and nothing was drawn.
+    private func draw(on target: () -> CAMetalDrawable, for expected: CFTimeInterval, refreshAt: CFTimeInterval? = nil, period: Double) -> Bool {
         let began = CACurrentMediaTime()
-        let input = provide(update.targetPresentationTimestamp)
+        let input = provide(expected)
         let version = compositor.version
         let forced = lock.withLock { () -> Bool in defer { forceDraw = false }; return forceDraw }
         // 0.004° is about a sixth of a glasses pixel.
         let still = lastHead.map { Angles.between($0, input.head) < 0.004 } ?? false
         if !forced, still, !input.animating, version == lastVersion, input.panels == lastPanels, input.highlighted == lastHighlighted, input.noteOpacity == lastNote, input.enhance == lastEnhance {
             lock.withLock { stats.skipped += 1; lastPresented = 0 }
-            return
+            return false
         }
         lastHead = input.head
         lastVersion = version
@@ -197,24 +269,28 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         lastNote = input.noteOpacity
         lastEnhance = input.enhance
 
-        guard let buffer = compositor.queue.makeCommandBuffer() else { return }
+        guard let buffer = compositor.queue.makeCommandBuffer() else { return false }
         buffer.label = "Horizon frame"
-        let drawable = update.drawable
+        let drawable = target()
         compositor.encode(into: drawable.texture, buffer: buffer, panels: input.panels, head: input.head,
                           optics: input.optics, highlighted: input.highlighted, noteOpacity: input.noteOpacity, enhance: input.enhance, background: background)
         buffer.addCompletedHandler { [weak self] b in
             self?.lock.withLock { self?.stats.gpu.add((b.gpuEndTime - b.gpuStartTime) * 1000) }
         }
-        let period = max(update.targetPresentationTimestamp - update.targetTimestamp, 1.0 / 240)
-        let promised = update.targetPresentationTimestamp
+        let head = input.head
         drawable.addPresentedHandler { [weak self] d in
             let t = d.presentedTime
             guard let self, t > 0 else { return }
             self.lock.withLock {
-                if t - promised > period / 2 {
-                    self.stats.missed += 1
-                    self.margin = min(self.margin + 0.001, period)
-                } else { self.margin = max(self.margin - 2e-7, Self.leastMargin) }
+                if t - expected > period / 2 { self.stats.missed += 1 }
+                if let refreshAt {
+                    // Creeps to the middle of what happens: pictures appearing at the refresh, half of them just after.
+                    let off = t - refreshAt
+                    if abs(off) < period / 2 {
+                        self.margin = min(max(self.margin + (off > 0.0002 ? 1e-5 : -1e-5), 0.003), period - 0.0005)
+                        self.slip += (off - self.slip) * 0.02
+                    }
+                }
                 self.stats.poseToGlass.add((t - began) * 1000)
                 if self.lastPresented > 0 {
                     let gap = t - self.lastPresented
@@ -223,6 +299,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 }
                 self.lastPresented = t
             }
+            self.onShown?(head, t)
         }
         buffer.present(drawable)
         buffer.commit()
@@ -231,5 +308,6 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
             stats.cpu.add(cpu)
             stats.drawn += 1
         }
+        return true
     }
 }
