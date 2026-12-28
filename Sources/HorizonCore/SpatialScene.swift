@@ -8,6 +8,8 @@ public struct PanelState: Equatable, Sendable {
     public var distance: Double
     public var width: Double
     public var brightness: Double
+    /// Under which key the compositor has its picture; nil for the slot's own.
+    public var picture: Int?
     /// Metres to the right within the monitor's own plane.
     public var aside = 0.0
     public var aspect = Slots.aspect
@@ -32,8 +34,10 @@ public struct PanelState: Equatable, Sendable {
 }
 
 public enum Visibility: Int, Comparable, Sendable {
+    /// The glasses show nothing at all.
+    case asleep = -1
     /// Far outside the view: capture is stopped down to a trickle.
-    case hidden
+    case hidden = 0
     /// Just outside the view, or about to enter it.
     case near
     case visible
@@ -73,92 +77,310 @@ public struct HeadForecast: Sendable {
     }
 }
 
-/// Focus brings one monitor to where the wearer is looking at pixel-exact size.
-/// The layout itself is never modified.
+/// A number on its way from one value to another, slow at both ends.
+public struct Glide: Equatable, Sendable {
+    public private(set) var target: Double
+    private var from: Double, began = 0.0, over = 0.0, isHurried = false
+
+    public init(_ value: Double) { (target, from) = (value, value) }
+
+    public func value(at time: Double) -> Double {
+        guard over > 0, time < began + over else { return target }
+        let x = max(0, (time - began) / over)
+        return from + (target - from) * (isHurried ? 1 - (1 - x) * (1 - x) * (1 - x) : x * x * (3 - 2 * x))
+    }
+    public func isMoving(at time: Double) -> Bool { over > 0 && time < began + over }
+
+    /// Leaves from wherever it is. `hurried` starts fast: for a target that is itself being dragged.
+    public mutating func go(to new: Double, at time: Double, over seconds: Double, hurried: Bool = false) {
+        guard new != target else { return }
+        (from, target, began, over, isHurried) = (value(at: time), new, time, seconds, hurried)
+    }
+    public mutating func restart(from old: Double, to new: Double, at time: Double, over seconds: Double, hurried: Bool = false) {
+        (from, target, began, over, isHurried) = (old, new, time, seconds, hurried)
+    }
+}
+
+/// The monitors around the wearer, and everything about them that changes with time: each fades in once it has a picture,
+/// fades out when it is removed, slides to a new place, and changes one picture for another by dissolving.
+/// Focus brings one monitor to where the wearer is looking at pixel-exact size. The layout itself is never modified by that.
 public struct SpatialScene: Sendable {
-    public var layout: MonitorLayout
+    public private(set) var layout: MonitorLayout
     public var optics: Optics
-    public static let transition: TimeInterval = 0.18
+    public static let transition: TimeInterval = 0.25
+    public static let slide: TimeInterval = 0.45
+
+    /// How a new layout comes about.
+    public enum Change: Sendable {
+        case atOnce
+        /// The user is dragging something: small steps count at once.
+        case live
+        case calm
+    }
+
+    private struct Place: Equatable, Sendable {
+        var yaw, pitch, distance, width, aspect: Double
+        init(_ p: Placement) { (yaw, pitch, distance, width, aspect) = (p.yaw, p.pitch, p.distance, p.width, p.shape.aspect) }
+        func mixed(_ b: Place, _ k: Double) -> Place {
+            if k >= 1 { return b }
+            var r = self
+            r.yaw += Angles.wrap(b.yaw - yaw) * k
+            r.pitch += (b.pitch - pitch) * k
+            r.distance += (b.distance - distance) * k
+            r.width += (b.width - width) * k
+            r.aspect += (b.aspect - aspect) * k
+            return r
+        }
+        func isAcross(from b: Place) -> Bool { hypot(Angles.wrap(yaw - b.yaw), pitch - b.pitch) > 60 }
+        func isFar(from b: Place) -> Bool {
+            abs(Angles.wrap(yaw - b.yaw)) > 3 || abs(pitch - b.pitch) > 3 || abs(width / b.width - 1) > 0.06 || abs(distance / b.distance - 1) > 0.06 || aspect != b.aspect
+        }
+    }
+
+    /// One monitor's way through time.
+    private struct Track: Sendable {
+        var from: Place, to: Place, move = Glide(1)
+        /// Too far to slide across the view: it fades out where it was and in where it goes.
+        var left: Place?, leap = Glide(1)
+        var isWanted = true, hasPicture: Bool
+        var presence: Glide, light: Glide
+        var focus = Glide(0), focusFrom = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), focusTo = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), turn = Glide(1)
+        var picture: Int, swap = Glide(1)
+        var oldPicture: Int?
+
+        func place(at t: Double) -> Place { from.mixed(to, move.value(at: t)) }
+        func focusOrientation(at t: Double) -> simd_quatd { let k = turn.value(at: t); return k >= 1 ? focusTo : simd_slerp(focusFrom, focusTo, k) }
+        mutating func appear(at t: Double) {
+            let shows = isWanted && hasPicture
+            presence.go(to: shows ? 1 : 0, at: t, over: shows ? SpatialScene.transition : 0.2)
+        }
+        func isMoving(at t: Double) -> Bool { [move, leap, presence, light, focus, turn, swap].contains { $0.isMoving(at: t) } }
+    }
+    private var tracks: [Int: Track] = [:]
+    public private(set) var focusedSlot: Int?
+
     /// Where the layout's own zero hangs in the world: set by recentring, in degrees.
     public private(set) var origin = (yaw: 0.0, pitch: 0.0)
-
-    private struct Focus: Sendable {
-        var slot: Int
-        var orientation: simd_quatd
-        var began: TimeInterval
-        var ended: TimeInterval?
-        var amountAtEnd: Double = 1
-    }
-    private var focus: Focus?
+    private var formerOrigin = (yaw: 0.0, pitch: 0.0), settling = Glide(1)
 
     public init(layout: MonitorLayout, optics: Optics) {
         self.layout = layout
         self.optics = optics
+        begin(layout, havePictures: true)
     }
+
+    // MARK: What is there
+
+    /// Starts over, with everything in its place. Without pictures each monitor stays dark until `show(picture:of:)`.
+    public mutating func begin(_ new: MonitorLayout, havePictures: Bool) {
+        layout = new
+        focusedSlot = nil
+        tracks = [:]
+        for p in new.placements {
+            tracks[p.slot] = Track(from: Place(p), to: Place(p), hasPicture: havePictures, presence: Glide(havePictures ? 1 : 0), light: Glide(1), picture: p.slot)
+        }
+    }
+
+    /// `havePictures` says whether monitors that are new here already have one.
+    public mutating func show(_ new: MonitorLayout, _ change: Change, havePictures: Bool, at time: TimeInterval) {
+        if change == .atOnce, havePictures { return begin(new, havePictures: true) }
+        layout = new
+        for p in new.placements {
+            guard var t = tracks[p.slot] else {
+                var t = Track(from: Place(p), to: Place(p), hasPicture: havePictures, presence: Glide(0), light: Glide(focusedSlot == nil ? 1 : 0.2), picture: p.slot)
+                t.appear(at: time)
+                tracks[p.slot] = t
+                continue
+            }
+            let goal = Place(p)
+            if goal != t.to {
+                let isFar = goal.isFar(from: t.to), wasMoving = t.move.isMoving(at: time)
+                if change == .atOnce || t.presence.value(at: time) < 0.01 || t.focus.value(at: time) == 1 || (change == .live && !isFar && !wasMoving) {
+                    (t.from, t.to, t.move) = (goal, goal, Glide(1))
+                } else if change == .live, !isFar {
+                    // It arrives in the same time, a little further on.
+                    t.to = goal
+                } else if goal.isAcross(from: t.place(at: time)) {
+                    t.left = t.place(at: time)
+                    (t.from, t.to, t.move) = (goal, goal, Glide(1))
+                    t.leap.restart(from: 0, to: 1, at: time, over: 0.35)
+                } else {
+                    let live = change == .live
+                    t.from = t.place(at: time)
+                    t.to = goal
+                    t.move.restart(from: 0, to: 1, at: time, over: live ? (wasMoving ? 0.2 : 0.3) : Self.slide, hurried: live && wasMoving)
+                }
+            }
+            if !t.isWanted, focusedSlot != p.slot {
+                t.focus.go(to: 0, at: time, over: Self.transition)
+                t.light.go(to: focusedSlot == nil ? 1 : 0.2, at: time, over: Self.transition)
+            }
+            t.isWanted = true
+            t.appear(at: time)
+            tracks[p.slot] = t
+        }
+        for slot in tracks.keys where !new.placements.contains(where: { $0.slot == slot }) {
+            tracks[slot]!.isWanted = false
+            tracks[slot]!.appear(at: time)
+        }
+        // The others are dimmed for as long as one is focused.
+        if let f = focusedSlot, tracks[f]?.isWanted != true { clearFocus(at: time) }
+    }
+
+    /// A key no picture on show uses, for the next picture of a monitor.
+    public func freePictureKey(_ slot: Int) -> Int {
+        let t = tracks[slot]
+        // While a slot still waits for its first one, whatever lies under its key is not shown.
+        guard let t, t.hasPicture || t.presence.value(at: .infinity) > 0 || t.oldPicture != nil else { return slot }
+        return (0...2).map { slot + $0 * 10 }.first { $0 != t.picture && $0 != t.oldPicture }!
+    }
+
+    /// The monitor has a new picture: the first makes it appear, a later one takes the place of the last by dissolving.
+    public mutating func show(picture key: Int, of slot: Int, at time: TimeInterval) {
+        guard var t = tracks[slot] else { return }
+        if t.presence.value(at: time) > 0.01, t.picture != key {
+            t.oldPicture = t.picture
+            t.swap.restart(from: 0, to: 1, at: time, over: 0.3)
+        } else { t.oldPicture = nil; t.swap = Glide(1) }
+        t.picture = key
+        t.hasPicture = true
+        t.appear(at: time)
+        tracks[slot] = t
+    }
+
+    /// The real monitor is gone. If its place is wanted again it waits for the picture of the next one.
+    public mutating func forgetPicture(of slot: Int, at time: TimeInterval) {
+        tracks[slot]?.hasPicture = false
+        tracks[slot]?.appear(at: time)
+    }
+
+    /// Pictures that are no longer shown since the last call.
+    public mutating func finished(at time: TimeInterval) -> [Int] {
+        var keys: [Int] = []
+        for (slot, t) in tracks {
+            if let old = t.oldPicture, !t.swap.isMoving(at: time) { keys.append(old); tracks[slot]!.oldPicture = nil }
+            if !t.isWanted, t.presence.value(at: time) == 0 { keys += [t.picture, tracks[slot]!.oldPicture].compactMap { $0 }; tracks[slot] = nil }
+        }
+        return keys
+    }
+
+    /// Monitors that wait for their first picture.
+    public var waiting: Set<Int> { Set(tracks.filter { $0.value.isWanted && !$0.value.hasPicture }.keys) }
+
+    // MARK: Where it is
 
     /// Hangs the layout so that its middle is where the wearer looks. Each monitor is lifted by itself and stays
     /// level with the room. A single monitor is its own middle, wherever it stands in the layout.
-    public mutating func place(yaw: Double, pitch: Double) {
+    public mutating func place(yaw: Double, pitch: Double, at time: TimeInterval = 0, over seconds: TimeInterval = 0) {
         let middle = layout.placements.count == 1 ? layout.placements[0] : nil
-        origin = (yaw - (middle?.yaw ?? 0), min(max(pitch, -50), 50) - (middle?.pitch ?? 0))
+        let now = origin(at: time)
+        origin = (Angles.wrap(yaw - (middle?.yaw ?? 0)), min(max(pitch, -50), 50) - (middle?.pitch ?? 0))
+        formerOrigin = now
+        settling.restart(from: 0, to: 1, at: time, over: seconds)
     }
 
-    public var focusedSlot: Int? { focus?.ended == nil ? focus?.slot : nil }
+    private func origin(at time: TimeInterval) -> (yaw: Double, pitch: Double) {
+        let k = settling.value(at: time)
+        guard k < 1 else { return origin }
+        return (formerOrigin.yaw + Angles.wrap(origin.yaw - formerOrigin.yaw) * k, formerOrigin.pitch + (origin.pitch - formerOrigin.pitch) * k)
+    }
 
     /// Roll is dropped on purpose: a focused monitor is always level.
     public mutating func setFocus(_ slot: Int, head: simd_quatd, at time: TimeInterval) {
-        guard layout.placements.contains(where: { $0.slot == slot }) else { return }
-        let look = Angles.yawPitch(of: head)
-        focus = Focus(slot: slot, orientation: Angles.orientation(yawDegrees: look.yaw, pitchDegrees: look.pitch), began: time)
+        guard tracks[slot]?.isWanted == true else { return }
+        let look = Angles.yawPitch(of: head), goal = Angles.orientation(yawDegrees: look.yaw, pitchDegrees: look.pitch)
+        focusedSlot = slot
+        for s in tracks.keys {
+            tracks[s]!.light.go(to: s == slot ? 1 : 0.2, at: time, over: Self.transition)
+            guard s == slot else { tracks[s]!.focus.go(to: 0, at: time, over: Self.transition); continue }
+            if tracks[s]!.focus.value(at: time) < 0.01 { tracks[s]!.turn = Glide(1) } else {
+                tracks[s]!.focusFrom = tracks[s]!.focusOrientation(at: time)
+                tracks[s]!.turn.restart(from: 0, to: 1, at: time, over: Self.transition)
+            }
+            tracks[s]!.focusTo = goal
+            tracks[s]!.focus.go(to: 1, at: time, over: Self.transition)
+        }
     }
 
     public mutating func clearFocus(at time: TimeInterval) {
-        guard var f = focus, f.ended == nil else { return }
-        f.amountAtEnd = amount(f, at: time)
-        f.ended = time
-        focus = f
+        guard focusedSlot != nil else { return }
+        focusedSlot = nil
+        // One that is leaving fades out where it is.
+        for s in tracks.keys where tracks[s]!.isWanted {
+            tracks[s]!.focus.go(to: 0, at: time, over: Self.transition)
+            tracks[s]!.light.go(to: 1, at: time, over: Self.transition)
+        }
     }
 
-    public func isAnimating(at time: TimeInterval) -> Bool {
-        guard let focus else { return false }
-        return time - (focus.ended ?? focus.began) < Self.transition
+    public func isAnimating(at time: TimeInterval) -> Bool { settling.isMoving(at: time) || tracks.values.contains { $0.isMoving(at: time) } }
+
+    private func panel(_ slot: Int, _ t: Track, _ origin: (yaw: Double, pitch: Double), at time: TimeInterval, place: Place? = nil) -> PanelState {
+        let p = place ?? t.place(at: time), k = t.focus.value(at: time)
+        var state = PanelState(slot: slot, orientation: Angles.orientation(yawDegrees: p.yaw + origin.yaw, pitchDegrees: p.pitch + origin.pitch),
+                               distance: p.distance, width: p.width, brightness: t.light.value(at: time), aspect: p.aspect)
+        if k > 0 {
+            state.orientation = simd_slerp(state.orientation, t.focusOrientation(at: time), k)
+            state.width += (optics.fillingWidth(distance: p.distance) * p.aspect / Slots.aspect - state.width) * k
+        }
+        return state
     }
 
-    private func amount(_ f: Focus, at time: TimeInterval) -> Double {
-        func ease(_ x: Double) -> Double { let t = min(max(x, 0), 1); return 1 - pow(1 - t, 3) }
-        if let ended = f.ended { return f.amountAtEnd * (1 - ease((time - ended) / Self.transition)) }
-        return ease((time - f.began) / Self.transition)
+    /// Adds which picture each shows and how strongly, and under a dissolving one the last.
+    private func dressed(_ panels: [PanelState], at time: TimeInterval) -> [PanelState] {
+        panels.flatMap { p -> [PanelState] in
+            guard let t = tracks[p.slot] else { return [] }
+            let presence = t.presence.value(at: time) * t.leap.value(at: time), k = t.swap.value(at: time)
+            guard presence > 0 else { return [] }
+            var new = p
+            new.picture = t.picture
+            new.opacity = presence * k
+            guard let key = t.oldPicture, k < 1 else { return [new] }
+            var old = p
+            old.picture = key
+            old.opacity = presence
+            return [old, new]
+        }
     }
 
-    /// Back to front, so the focused monitor covers the others.
+    /// Back to front, so the focused monitor covers the others. More than one for a slot while its picture changes.
     public func panels(at time: TimeInterval) -> [PanelState] {
-        let k = focus.map { amount($0, at: time) } ?? 0
-        var result: [PanelState] = []
-        for p in layout.placements {
-            var state = PanelState(slot: p.slot, orientation: Angles.orientation(yawDegrees: p.yaw + origin.yaw, pitchDegrees: p.pitch + origin.pitch),
-                                   distance: p.distance, width: p.width, brightness: 1, aspect: p.shape.aspect)
-            if let focus, k > 0 {
-                if p.slot == focus.slot {
-                    let exact = optics.fillingWidth(distance: p.distance) * p.shape.aspect / Slots.aspect
-                    state.orientation = simd_slerp(state.orientation, focus.orientation, k)
-                    state.width += (exact - state.width) * k
-                } else {
-                    state.brightness = 1 - 0.8 * k
-                }
-            }
-            result.append(state)
+        let origin = origin(at: time)
+        let all = tracks.map { (focus: $0.value.focus.value(at: time), isWanted: $0.value.isWanted, panel: panel($0.key, $0.value, origin, at: time)) }
+        let ghosts = tracks.compactMap { slot, t -> PanelState? in
+            guard let left = t.left, t.leap.isMoving(at: time) else { return nil }
+            var p = panel(slot, t, origin, at: time, place: left)
+            p.picture = t.picture
+            p.opacity = (1 - t.leap.value(at: time)) * t.presence.value(at: time)
+            return p
         }
-        return result.sorted { a, b in
-            if a.slot == focus?.slot { return false }
-            if b.slot == focus?.slot { return true }
-            return a.distance > b.distance
-        }
+        return ghosts + dressed(all.sorted { a, b in
+            if a.focus != b.focus { return a.focus < b.focus }
+            // One that is leaving goes behind those that take its place.
+            if a.isWanted != b.isWanted { return !a.isWanted }
+            return (b.panel.distance, a.panel.slot) < (a.panel.distance, b.panel.slot)
+        }.map(\.panel), at: time)
+    }
+
+    /// Each monitor of the layout once, whether or not it can be seen yet.
+    private func present(at time: TimeInterval) -> [PanelState] {
+        let origin = origin(at: time)
+        return tracks.filter(\.value.isWanted).map { panel($0.key, $0.value, origin, at: time) }
+    }
+
+    /// Where each monitor comes to rest, in degrees of the world: its middle and half its size.
+    public var directions: [(yaw: Double, pitch: Double, halfWidth: Double, halfHeight: Double)] {
+        layout.placements.map { (Angles.wrap($0.yaw + origin.yaw), $0.pitch + origin.pitch, $0.apparentWidthDegrees / 2, $0.apparentHeightDegrees / 2) }
     }
 
     /// One monitor filling the view, fixed to the head: for when the glasses' own chip holds the picture.
-    public func steadyPanel(_ slot: Int) -> [PanelState] {
+    public func steadyPanel(_ slot: Int, at time: TimeInterval = 0) -> [PanelState] {
         guard let p = layout.placements.first(where: { $0.slot == slot }) else { return [] }
-        return [PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1, aspect: p.shape.aspect)]
+        return dressed([PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1, aspect: p.shape.aspect)], at: time)
+    }
+
+    /// The same for the glasses' ultrawide picture.
+    public func widePanels(_ slots: [Int], canvas: Optics, at time: TimeInterval) -> [PanelState] {
+        dressed(Self.widePanels(slots, canvas: canvas, shape: layout.placements.first { $0.slot == slots.first }?.shape ?? .normal), at: time)
     }
 
     /// The two monitors to show on the glasses' ultrawide picture: `slot` and its closest neighbour, left one first.
@@ -190,7 +412,8 @@ public struct SpatialScene: Sendable {
     /// The monitor under the centre of view.
     public func gazedSlot(head: simd_quatd, at time: TimeInterval) -> Int? {
         let ray = head.act(SIMD3(0, 0, -1))
-        for panel in panels(at: time).reversed() {
+        // The focused one covers the others.
+        for panel in present(at: time).sorted(by: { ($0.slot == focusedSlot ? 0 : 1, $0.distance) < ($1.slot == focusedSlot ? 0 : 1, $1.distance) }) {
             let local = panel.orientation.inverse.act(ray)
             guard local.z < 0 else { continue }
             let hit = local * (panel.distance / -local.z)
@@ -203,9 +426,9 @@ public struct SpatialScene: Sendable {
     /// `standby` widens the view for a still head too, in tangents: 0.06 keeps the direct neighbours at full rate
     /// all the time, the only way to have them fresh in a fast glance from rest. See docs/status.md for the price.
     public func visibility(head: simd_quatd, forecast: [HeadForecast.Pose], at time: TimeInterval, standby: Double = 0) -> [Int: Visibility] {
-        var result = Dictionary(uniqueKeysWithValues: panels(at: time).map { ($0.slot, Self.visibility(of: $0, head: head, optics: optics, margin: standby)) })
+        var result = Dictionary(uniqueKeysWithValues: present(at: time).map { ($0.slot, Self.visibility(of: $0, head: head, optics: optics, margin: standby)) })
         for pose in forecast {
-            for panel in panels(at: time + pose.ahead) where result[panel.slot] != .visible {
+            for panel in present(at: time + pose.ahead) where result[panel.slot] != .visible {
                 if Self.visibility(of: panel, head: pose.head, optics: optics) == .visible { result[panel.slot] = .visible }
             }
         }

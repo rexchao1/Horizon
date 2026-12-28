@@ -91,6 +91,9 @@ public final class SurfaceView: NSView {
 
     public func stop() { driver.stop() }
 
+    /// Looks for something to draw only ten times a second. For when the glasses show nothing for a while.
+    public var isAsleep = false { didSet { driver.sleep(isAsleep) } }
+
     deinit { driver.stop() }
 }
 
@@ -122,6 +125,7 @@ private final class RefreshClock: NSObject, @unchecked Sendable {
     }
 
     func stop() { lock.withLock { let l = link; link = nil; l?.invalidate() } }
+    func pause(_ on: Bool) { lock.withLock { link?.isPaused = on } }
 
     @objc private func tick(_ l: CADisplayLink) { lock.withLock { last = (l.timestamp, l.targetTimestamp - l.timestamp) } }
 }
@@ -138,6 +142,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var link: CAMetalDisplayLink?
     private var runLoop: CFRunLoop?
     private var running = false
+    private var asleep = false
     private var forceDraw = true
     private var lastPresented: CFTimeInterval = 0
     /// Direct output only: how long before a refresh its picture is begun.
@@ -210,6 +215,11 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         thread.start()
     }
 
+    func sleep(_ on: Bool) {
+        lock.withLock { asleep = on }
+        refresh?.pause(on)
+    }
+
     func stop() {
         let loop = lock.withLock { () -> CFRunLoop? in
             running = false
@@ -233,6 +243,8 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         var last = 0.0, drawable: CAMetalDrawable?
         while lock.withLock({ running }) {
             autoreleasepool {
+                // The last picture, black, stays on show. Woken within a twentieth of a second.
+                if lock.withLock({ asleep }) { Thread.sleep(forTimeInterval: 0.05); return }
                 let (at, period) = refresh.now, now = CACurrentMediaTime()
                 // The screen is gone, asleep or changing.
                 guard at > 0, now - at < 0.25, period > 0.002 else { drawable = nil; Thread.sleep(forTimeInterval: 0.02); return }

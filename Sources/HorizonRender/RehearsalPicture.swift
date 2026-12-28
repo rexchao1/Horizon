@@ -6,8 +6,8 @@ import HorizonCore
 /// Stand-in monitor pictures with real text sizes, for judging legibility before any
 /// virtual display exists.
 public enum RehearsalPicture {
-    public static func make(slot: Int, scale: Int = 1) -> CGImage {
-        let w = Resolution.standard.pointsWide, h = Resolution.standard.pointsHigh
+    public static func make(slot: Int, scale: Int = 1, shape: Shape = .normal) -> CGImage {
+        let w = Resolution.standard.pointsWide * (shape == .ultrawide ? 2 : 1), h = Resolution.standard.pointsHigh
         let c = CGContext(data: nil, width: w * scale, height: h * scale, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
         c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
@@ -26,7 +26,7 @@ public enum RehearsalPicture {
         }
         text("Monitor \(slot + 1)", 13, 20, 8, weight: .semibold)
         text("\(slot + 1)", 220, 90, 70, weight: .thin)
-        text("1920 × 1200", 20, 100, 330, dim: 0.6)
+        text("\(w) × \(h)", 20, 100, 330, dim: 0.6)
         var top: CGFloat = 420
         for size in [11, 12, 13, 14, 16, 18, 24] as [CGFloat] {
             text("\(Int(size)) pt  The quick brown fox jumps over the lazy dog 0O 1lI 8B {}[]();", size, 100, top)

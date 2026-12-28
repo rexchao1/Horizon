@@ -5,11 +5,12 @@
 #       HORIZON_OUTPUT=queued compares with macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
 #   scripts/eval.sh --uses-my-displays simulated look=1
 #       On simulated glasses: adds, removes, pauses... while filming, and finds blinks and jumps. Stills in build/look.
+#       look=2: other refresh rate, glasses unplugged and back, another screen beside them, Ultrawide and Anchor.
 #   scripts/eval.sh --uses-my-displays simulated [monitors=...]   the first one without glasses; its times mean little.
 # Takes over the displays, so runs queue up, and each waits until nobody has touched the Mac for two minutes (NOW=1 does not).
 set -uo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" != "--uses-my-displays" ]; then sed -n 2,10p "$0"; exit 2; fi
+if [ "${1:-}" != "--uses-my-displays" ]; then sed -n 2,11p "$0"; exit 2; fi
 kind="${2:-}"; shift 2
 if [ "${HORIZON_LOCKED:-}" != 1 ]; then
     # The lock ends with this process, however it ends.
@@ -25,7 +26,9 @@ export HORIZON_REPLAY_MOTION="${HORIZON_REPLAY_MOTION:-$motion}"
 if [ "$kind" = simulated ]; then
     export HORIZON_GLASSES=simulated
     log="$(mktemp)"
-    "$app/horizon-probe" simulate-glasses < /dev/null > "$log" 2>&1 & sim=$!
+    export HORIZON_SIMULATOR="$HORIZON_DATA_DIR/simulator"; mkfifo "$HORIZON_SIMULATOR"
+    # Open for both, so that it neither waits for a writer nor ends with the first.
+    "$app/horizon-probe" simulate-glasses <> "$HORIZON_SIMULATOR" > "$log" 2>&1 & sim=$!
     trap 'kill -TERM $sim 2>/dev/null; wait $sim 2>/dev/null' EXIT
     for _ in $(seq 40); do grep -q READY "$log" && break; sleep 0.25; done
     grep -q READY "$log" || { echo "FAIL no simulated glasses"; cat "$log"; exit 1; }

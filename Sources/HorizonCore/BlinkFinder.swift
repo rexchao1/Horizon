@@ -17,7 +17,9 @@ public struct BlinkFinder: Sendable {
             past.removeAll { time - $0.time > 0.5 }
         }
         guard let last = past.last, last.cells.count == cells.count else { past = []; return }
-        let jumped = zip(last.cells, cells).filter { abs($0 - $1) > 0.12 }.count
+        // A fade may use two or three refreshes when a picture of the film itself is missing; a jump shows more than that.
+        let allowed = Float(max(0.12, min(time - last.time, 0.05) * 6.5))
+        let jumped = zip(last.cells, cells).filter { abs($0 - $1) > allowed }.count
         if jumped > 0 { events.append(Event(time: time, blink: false, cells: jumped)) }
         var blinked = 0
         for i in cells.indices {

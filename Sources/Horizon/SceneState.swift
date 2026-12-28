@@ -15,7 +15,11 @@ enum TrackingMode: String, CaseIterable {
 
 /// Everything a frame needs, shared between the main thread and the render threads.
 final class SceneState: @unchecked Sendable {
+    /// Why the glasses show nothing. They are clear again when no reason is left.
+    enum Dark: Hashable { case closed, stopping, paused, away, changing }
+
     let pose: PoseStore
+    /// Taken before the pose's own, never the other way round.
     private let lock = NSLock()
     private var scene: SpatialScene
     private var forecast = HeadForecast()
@@ -30,33 +34,89 @@ final class SceneState: @unchecked Sendable {
     private var placing = false
     private var rehearsalHead = (yaw: 0.0, pitch: 0.0)
     private var note: (from: CFTimeInterval, until: CFTimeInterval)?
+    private var dark: Set<Dark> = []
+    private var veil = Glide(1), noteVeil = Glide(1)
+    /// Takes the head's lean out when the monitors are let go in front of it, and gives it back slowly.
+    private var lean = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), leaning = Glide(1)
+    /// What the glasses' own chip held before, while the next is dissolving over it.
+    private var stage: [PanelState] = [], staging = Glide(1)
 
     init(layout: MonitorLayout, pose: PoseStore) {
         scene = SpatialScene(layout: layout, optics: .xreal1S)
         self.pose = pose
     }
 
-    var layout: MonitorLayout {
-        get { lock.withLock { scene.layout } }
-        set {
-            lock.withLock {
-                scene.layout = newValue
-                // The others are dimmed for as long as one is focused.
-                if let f = scene.focusedSlot, !newValue.placements.contains(where: { $0.slot == f }) { scene.clearFocus(at: CACurrentMediaTime()) }
-                if !newValue.placements.contains(where: { $0.slot == steadySlot }) { steadySlot = newValue.placements.first?.slot ?? 0 }
-                pair = scene.pair(with: steadySlot, shown: pair)
-            }
+    var layout: MonitorLayout { lock.withLock { scene.layout } }
+
+    /// `havePictures`: monitors that are new here have one already, as in the rehearsal.
+    func show(_ layout: MonitorLayout, _ change: SpatialScene.Change, havePictures: Bool) {
+        let now = CACurrentMediaTime()
+        lock.withLock {
+            let before = heldPanels(at: now)
+            scene.show(layout, change, havePictures: havePictures, at: now)
+            chooseHeld(from: before, at: now)
         }
     }
+    /// For a new session.
+    func begin(_ layout: MonitorLayout, havePictures: Bool) {
+        lock.withLock {
+            scene.begin(layout, havePictures: havePictures)
+            stage = []
+            chooseHeld(from: [], at: 0)
+        }
+    }
+    /// The picture under this key is ready to be shown as that monitor's.
+    func show(picture: Int, of slot: Int) { lock.withLock { scene.show(picture: picture, of: slot, at: CACurrentMediaTime()) } }
+    var waiting: Set<Int> { lock.withLock { scene.waiting } }
+    func freePictureKey(_ slot: Int) -> Int { lock.withLock { scene.freePictureKey(slot) } }
+    func forgetPicture(of slot: Int) { lock.withLock { scene.forgetPicture(of: slot, at: CACurrentMediaTime()) } }
+    /// Pictures nobody looks at any more.
+    func finishedPictures() -> [Int] { lock.withLock { staging.isMoving(at: CACurrentMediaTime()) ? [] : scene.finished(at: CACurrentMediaTime()) } }
+
+    // MARK: Darkness
+
+    /// Fades to black for a reason, or back when it was the last one.
+    func setDark(_ reason: Dark, _ on: Bool, over seconds: Double) {
+        let now = CACurrentMediaTime()
+        lock.withLock {
+            guard on != dark.contains(reason) else { return }
+            if on { dark.insert(reason) } else { dark.remove(reason) }
+            veil.go(to: dark.isEmpty ? 1 : 0, at: now, over: seconds)
+            // A note may be read while looking at the Mac.
+            noteVeil.go(to: dark.subtracting([.away]).isEmpty ? 1 : 0, at: now, over: seconds)
+        }
+    }
+    func isDark(for reason: Dark) -> Bool { lock.withLock { dark.contains(reason) } }
+    var isBlack: Bool { lock.withLock { let now = CACurrentMediaTime(); return veil.value(at: now) == 0 && noteVeil.value(at: now) == 0 } }
+
+    // MARK: Who holds the picture
+
     var trackingMode: TrackingMode {
         get { lock.withLock { mode } }
-        set { lock.withLock { chosenMode = newValue; scene.clearFocus(at: CACurrentMediaTime()) } }
+        set { lock.withLock { chosenMode = newValue; stage = []; scene.clearFocus(at: CACurrentMediaTime()) } }
     }
     /// The glasses' ultrawide picture while they have one.
     var canvas: Optics? {
         get { lock.withLock { wide } }
-        set { lock.withLock { wide = newValue; if newValue != nil { placing = false }; pair = scene.pair(with: steadySlot) } }
+        set { lock.withLock { wide = newValue; stage = []; if newValue != nil { placing = false }; pair = scene.pair(with: steadySlot) } }
     }
+
+    private func heldPanels(at time: Double) -> [PanelState] {
+        guard mode == .steady else { return [] }
+        return wide.map { scene.widePanels(pair, canvas: $0, at: time) } ?? scene.steadyPanel(steadySlot, at: time)
+    }
+
+    /// After the layout or the wish changed. What was held dissolves into what is held now.
+    private func chooseHeld(from before: [PanelState], wanted: Int? = nil, at time: Double) {
+        let (oldSlot, oldPair) = (steadySlot, pair)
+        if let wanted { steadySlot = wanted }
+        if !scene.layout.placements.contains(where: { $0.slot == steadySlot }) { steadySlot = scene.layout.placements.first?.slot ?? 0 }
+        pair = scene.pair(with: steadySlot, shown: pair)
+        guard mode == .steady, !before.isEmpty, wide == nil ? steadySlot != oldSlot : pair != oldPair else { return }
+        stage = before
+        staging.restart(from: 0, to: 1, at: time, over: SpatialScene.transition)
+    }
+
     /// Not used for one steady monitor, which is already shown pixel for pixel.
     var enhancesText: Bool {
         get { lock.withLock { enhances } }
@@ -68,13 +128,15 @@ final class SceneState: @unchecked Sendable {
         set { lock.withLock { live = newValue } }
     }
     /// Frames are drawn for the measured head, so they can be judged against it.
-    var drawsWithHead: Bool { lock.withLock { live && !placing && mode == .around } }
+    var drawsWithHead: Bool { lock.withLock { live && !placing && mode == .around && !leaning.isMoving(at: CACurrentMediaTime()) } }
     var currentSteadySlot: Int { lock.withLock { steadySlot } }
     var focusedSlot: Int? { lock.withLock { mode == .steady ? steadySlot : scene.focusedSlot } }
     var optics: Optics {
         get { lock.withLock { scene.optics } }
         set { lock.withLock { scene.optics = newValue } }
     }
+
+    // MARK: Where it hangs
 
     /// While true the monitors stay in front of the head, so the wearer can choose where they will hang.
     var isPlacing: Bool {
@@ -84,11 +146,18 @@ final class SceneState: @unchecked Sendable {
 
     /// Hangs the monitors where the head looks, or with `level` straight ahead at the height of the horizon.
     func place(level: Bool = false) {
-        pose.recenter()
-        let pitch = level ? 0 : Angles.yawPitch(of: pose.orientation(at: CACurrentMediaTime())).pitch
+        let now = CACurrentMediaTime()
         lock.withLock {
-            placing = false
-            scene.place(yaw: 0, pitch: pitch)
+            // The head and the layout change together, so no frame is drawn with one old and one new.
+            let h = pose.orientation(at: now), look = Angles.yawPitch(of: h)
+            if placing {
+                placing = false
+                scene.place(yaw: look.yaw, pitch: look.pitch)
+                lean = h.inverse * Angles.orientation(yawDegrees: look.yaw, pitchDegrees: look.pitch)
+                leaning.restart(from: 0, to: 1, at: now, over: 0.35)
+                if !level { return }
+            }
+            scene.place(yaw: look.yaw, pitch: level ? 0 : look.pitch, at: now, over: veil.value(at: now) == 0 ? 0 : 0.35)
         }
     }
 
@@ -98,30 +167,36 @@ final class SceneState: @unchecked Sendable {
         return lock.withLock { (Angles.wrap(q.yaw - scene.origin.yaw), q.pitch - scene.origin.pitch) }
     }
 
+    /// The monitors as directions in the world, or nil while the glasses' chip holds them somewhere only it knows.
+    var directions: [LookAway.Monitor]? { lock.withLock { mode == .steady ? nil : scene.directions } }
+
     func turnRehearsal(yaw: Double, pitch: Double) {
         lock.withLock { rehearsalHead = (Angles.wrap(yaw), min(max(pitch, -60), 60)) }
     }
     var rehearsal: (yaw: Double, pitch: Double) { lock.withLock { rehearsalHead } }
 
-    func head(at time: CFTimeInterval) -> simd_quatd {
-        let (live, placing, r) = lock.withLock { (self.live, self.placing, rehearsalHead) }
+    func head(at time: CFTimeInterval) -> simd_quatd { lock.withLock { lockedHead(at: time) } }
+
+    private func lockedHead(at time: CFTimeInterval) -> simd_quatd {
         if live, placing { return simd_quatd(ix: 0, iy: 0, iz: 0, r: 1) }
-        return live ? pose.orientation(at: time) : Angles.orientation(yawDegrees: r.yaw, pitchDegrees: r.pitch)
+        guard live else { return Angles.orientation(yawDegrees: rehearsalHead.yaw, pitchDegrees: rehearsalHead.pitch) }
+        let h = pose.orientation(at: time), k = leaning.value(at: time)
+        return k >= 1 ? h : h * simd_slerp(lean, simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), k)
     }
 
     func focus(_ slot: Int) {
-        let now = CACurrentMediaTime(), h = head(at: now)
+        let now = CACurrentMediaTime()
         lock.withLock {
             guard scene.layout.placements.contains(where: { $0.slot == slot }) else { return }
-            if mode == .steady { steadySlot = slot; pair = scene.pair(with: slot, shown: pair) } else { scene.setFocus(slot, head: h, at: now) }
+            if mode == .steady { chooseHeld(from: heldPanels(at: now), wanted: slot, at: now) } else { scene.setFocus(slot, head: lockedHead(at: now), at: now) }
         }
     }
 
     func clearFocus() { lock.withLock { scene.clearFocus(at: CACurrentMediaTime()) } }
 
     func gazedSlot() -> Int? {
-        let now = CACurrentMediaTime(), h = head(at: now)
-        return lock.withLock { mode == .steady ? steadySlot : scene.gazedSlot(head: h, at: now) }
+        let now = CACurrentMediaTime()
+        return lock.withLock { mode == .steady ? steadySlot : scene.gazedSlot(head: lockedHead(at: now), at: now) }
     }
 
     func showNote(for seconds: Double) {
@@ -132,8 +207,7 @@ final class SceneState: @unchecked Sendable {
 
     /// Runs on a render thread. `time` is when the frame will be seen.
     func frame(at time: CFTimeInterval) -> FrameInput {
-        let h = head(at: time)
-        return lock.withLock {
+        lock.withLock {
             var opacity = 0.0, fading = false
             if let n = note {
                 if time >= n.until { note = nil } else {
@@ -141,26 +215,35 @@ final class SceneState: @unchecked Sendable {
                     fading = opacity < 1
                 }
             }
-            if let wide {
-                return FrameInput(panels: SpatialScene.widePanels(pair, canvas: wide, shape: scene.layout.placements.first { $0.slot == pair.first }?.shape ?? .normal), head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: wide,
-                                  highlighted: nil, animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
+            let light = veil.value(at: time), still = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+            opacity *= noteVeil.value(at: time)
+            // Always the same, so that nothing is drawn while the head moves in the dark.
+            if light == 0 { return FrameInput(panels: [], head: still, optics: wide ?? scene.optics, highlighted: nil, animating: opacity > 0 && fading, noteOpacity: opacity) }
+            fading = fading || veil.isMoving(at: time) || scene.isAnimating(at: time)
+            func finish(_ panels: [PanelState]) -> [PanelState] {
+                panels.map { var p = $0; p.slot = p.picture ?? p.slot; p.opacity *= light; return p }
             }
             if mode == .steady {
-                return FrameInput(panels: scene.steadyPanel(steadySlot), head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: scene.optics,
-                                  highlighted: nil, animating: fading, noteOpacity: opacity)
+                var panels = heldPanels(at: time)
+                if staging.isMoving(at: time) {
+                    let k = staging.value(at: time)
+                    panels = stage + panels.map { var p = $0; p.opacity *= k; return p }
+                    fading = true
+                }
+                return FrameInput(panels: finish(panels), head: still, optics: wide ?? scene.optics, highlighted: nil, animating: fading, noteOpacity: opacity, enhance: wide != nil && enhances ? 1 : 0)
             }
+            let h = lockedHead(at: time), panels = scene.panels(at: time)
             let highlighted = scene.focusedSlot == nil ? scene.gazedSlot(head: h, at: time) : nil
-            return FrameInput(panels: scene.panels(at: time), head: h, optics: scene.optics, highlighted: highlighted,
-                              animating: fading || scene.isAnimating(at: time), noteOpacity: opacity, enhance: enhances ? 1 : 0)
+            return FrameInput(panels: finish(panels), head: h, optics: scene.optics, highlighted: panels.last { $0.slot == highlighted }?.picture,
+                              animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
         }
     }
 
     /// Which way to turn when no monitor is in view, else nil.
     func wayToNearest(at now: CFTimeInterval) -> String? {
-        let h = head(at: now)
-        return lock.withLock {
-            let panels = scene.panels(at: now)
-            guard !panels.contains(where: { SpatialScene.visibility(of: $0, head: h, optics: scene.optics) == .visible }) else { return nil }
+        lock.withLock {
+            let panels = scene.panels(at: now), h = lockedHead(at: now)
+            guard !panels.isEmpty, !panels.contains(where: { SpatialScene.visibility(of: $0, head: h, optics: scene.optics) == .visible }) else { return nil }
             let directions = panels.map { h.inverse.act($0.orientation.act(SIMD3(0, 0, -1))) }
             guard let d = directions.min(by: { $0.z < $1.z }) else { return nil }
             return abs(d.x) > abs(d.y) ? (d.x > 0 ? "right" : "left") : (d.y > 0 ? "up" : "down")
@@ -169,13 +252,21 @@ final class SceneState: @unchecked Sendable {
 
     /// For capture: also counts what the head is about to reach. Call it regularly, about every 8 ms.
     func visibility() -> [Int: Visibility] {
-        let now = CACurrentMediaTime(), h = head(at: now), velocity = usesGlassesMotion ? pose.angularVelocity : .zero
+        let now = CACurrentMediaTime()
         return lock.withLock {
+            let slots = scene.layout.placements.map(\.slot)
+            if dark.contains(.paused), veil.value(at: now) == 0 { return Dictionary(uniqueKeysWithValues: slots.map { ($0, .asleep) }) }
+            var result: [Int: Visibility]
             if mode == .steady {
                 let shown = wide == nil ? [steadySlot] : pair
-                return Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, shown.contains($0.slot) ? .visible : .hidden) })
+                result = Dictionary(uniqueKeysWithValues: slots.map { ($0, shown.contains($0) ? .visible : .hidden) })
+            } else {
+                let h = lockedHead(at: now)
+                result = scene.visibility(head: h, forecast: forecast.poses(head: h, velocity: live ? pose.angularVelocity : .zero, at: now), at: now)
             }
-            return scene.visibility(head: h, forecast: forecast.poses(head: h, velocity: velocity, at: now), at: now)
+            // Its first picture must not wait for a slow stream.
+            for slot in scene.waiting { result[slot] = .visible }
+            return result
         }
     }
 }

@@ -47,8 +47,7 @@ final class OpticsAndSceneTests: XCTestCase {
 
     func testVisibilityNeverHidesSomethingInView() {
         // Brute force: sample rays through the view and check whatever they hit is called visible.
-        var scene = SpatialScene(layout: MonitorLayout.presets[1], optics: optics)
-        scene.layout.placements.append(contentsOf: [])
+        let scene = SpatialScene(layout: MonitorLayout.presets[1], optics: optics)
         for yaw in stride(from: -180.0, to: 180, by: 7) {
             for pitch in [-50.0, -20, 0, 20, 50] {
                 let head = Angles.orientation(yawDegrees: yaw, pitchDegrees: pitch)
@@ -96,6 +95,73 @@ final class OpticsAndSceneTests: XCTestCase {
         let b = scene.panels(at: 0.05).first { $0.slot == 1 }!
         XCTAssertEqual(a.width, b.width, accuracy: 1e-9)
         XCTAssertLessThan(Angles.between(a.orientation, b.orientation), 1e-4)
+    }
+
+    /// Everything a frame shows, sampled 120 times a second: nothing may appear, vanish or move from one frame to the next.
+    func assertCalm(_ scene: SpatialScene, from: Double, _ what: String) {
+        var last = scene.panels(at: from)
+        for i in 1...100 {
+            let now = scene.panels(at: from + Double(i) / 120)
+            for (some, others) in [(last, now), (now, last)] {
+                for a in some {
+                    let b = others.first { $0.picture == a.picture && Angles.between($0.orientation, a.orientation) < 4 }
+                    // Nobody sees what an opaque picture of the same monitor covers.
+                    if b == nil, (last + now).contains(where: { $0.slot == a.slot && $0.picture != a.picture && $0.opacity > 0.99 }) { continue }
+                    XCTAssertLessThan(abs(a.opacity - (b?.opacity ?? 0)), 0.08, "\(what): \(a.picture!)")
+                    guard let b else { continue }
+                    XCTAssertLessThan(abs(a.width - b.width), 0.12, "\(what): \(a.picture!)")
+                    XCTAssertLessThan(abs(a.brightness - b.brightness), 0.08, "\(what): \(a.picture!)")
+                }
+            }
+            last = now
+        }
+    }
+
+    func testNothingInTheSceneBlinksOrJumps() {
+        var scene = SpatialScene(layout: MonitorLayout.presets[0], optics: optics)
+        scene.show(MonitorLayout.presets[1], .calm, havePictures: false, at: 1)
+        XCTAssertEqual(scene.panels(at: 2).map(\.slot), [0], "not before there is a picture")
+        XCTAssertEqual(scene.waiting, [1, 2, 3])
+        for s in 1...3 { scene.show(picture: scene.freePictureKey(s), of: s, at: 2) }
+        assertCalm(scene, from: 2, "appear")
+        XCTAssertEqual(scene.panels(at: 3).count, 4)
+        // A different picture for the same monitor.
+        let key = scene.freePictureKey(1)
+        XCTAssertNotEqual(key, 1)
+        scene.show(picture: key, of: 1, at: 3)
+        assertCalm(scene, from: 3, "dissolve")
+        XCTAssertEqual(scene.panels(at: 3.1).filter { $0.slot == 1 }.count, 2)
+        XCTAssertEqual(scene.finished(at: 3.1), [])
+        XCTAssertEqual(scene.finished(at: 4), [1])
+        // Focus goes from one to another, and to the same one elsewhere.
+        for (i, slot) in [1, 2, 2].enumerated() {
+            scene.setFocus(slot, head: Angles.orientation(yawDegrees: Double(i) * 20, pitchDegrees: 0), at: 4 + Double(i) * 0.1)
+            assertCalm(scene, from: 4 + Double(i) * 0.1, "focus \(i)")
+        }
+        // Another layout, changed again on the way.
+        scene.show(MonitorLayout.presets[3], .calm, havePictures: false, at: 5)
+        scene.show(MonitorLayout.presets[0], .calm, havePictures: false, at: 5.1)
+        assertCalm(scene, from: 5.1, "layout")
+        XCTAssertEqual(scene.panels(at: 6).map(\.slot), [0])
+        XCTAssertEqual(Set(scene.finished(at: 6)), [key, 2, 3])
+        // Wanted again after its real monitor went away: waits for the next one's picture.
+        scene.show(MonitorLayout.presets[1], .calm, havePictures: false, at: 7)
+        XCTAssertEqual(scene.panels(at: 8).map(\.slot), [0])
+    }
+
+    func testRecentringGlidesAndDraggingFollowsAtOnce() {
+        var scene = SpatialScene(layout: MonitorLayout.presets[1], optics: optics)
+        scene.place(yaw: 170, pitch: -10)
+        scene.place(yaw: -170, pitch: 0, at: 1, over: 0.35)
+        assertCalm(scene, from: 1, "recentre")
+        XCTAssertEqual(Angles.yawPitch(of: scene.panels(at: 1.175).first { $0.slot == 0 }!.orientation).yaw, 180, accuracy: 0.5, "the short way round")
+        var l = scene.layout
+        l.placements[0].yaw += 1
+        scene.show(l, .live, havePictures: false, at: 2)
+        XCTAssertEqual(Angles.yawPitch(of: scene.panels(at: 2).first { $0.slot == 0 }!.orientation).yaw, -169, accuracy: 1e-6)
+        l.placements[0].width *= 1.3
+        scene.show(l, .live, havePictures: false, at: 3)
+        assertCalm(scene, from: 3, "a jump of the slider")
     }
 
     func testCapturePolicyRaisesAtOnceAndLowersLater() {

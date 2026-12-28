@@ -32,18 +32,20 @@ final class AppModel {
     let companion: Companion
     let panel = GlassesPanel()
     /// The glasses show nothing while true; monitors and windows stay as they are.
-    var isPaused = false
+    var isPaused = false { didSet { if isPaused != oldValue { session.setPaused(isPaused) } } }
     /// Looking down at the Mac's own screen fades the monitors out and clears the tint.
-    var clearsWhenLookingAway: Bool { didSet { defaults.set(clearsWhenLookingAway, forKey: "lookAway") } }
+    var clearsWhenLookingAway: Bool { didSet { defaults.set(clearsWhenLookingAway, forKey: "lookAway"); session.clearsWhenLookingAway = clearsWhenLookingAway } }
     /// Less work for the glasses: lower refresh rate and brightness.
-    var runsCool: Bool { didSet { defaults.set(runsCool, forKey: "cool") } }
+    var runsCool: Bool { didSet { defaults.set(runsCool, forKey: "cool"); applyCool() } }
     private(set) var layouts: [MonitorLayout]
     private(set) var layout: MonitorLayout
     var selected = 0
     private(set) var saveProblem: String?
     private(set) var glassesState = GlassesControl.State()
     private(set) var refusedShortcuts = 0
-    var mode: TrackingMode { didSet { defaults.set(mode.rawValue, forKey: "mode"); if session.isActive { session.setMode(mode) } } }
+    /// Not for the user to choose: Horizon draws, unless the glasses hold the picture themselves. Only a shortcut changes it, to
+    /// compare the two, and the next start forgets it.
+    var mode = TrackingMode.around { didSet { if session.isActive { session.setMode(mode) } } }
     var sharp: Bool { didSet { defaults.set(sharp, forKey: "sharp"); session.sharp = sharp } }
     var enhancesText: Bool { didSet { defaults.set(enhancesText, forKey: "enhancesText"); session.scene.enhancesText = enhancesText } }
     /// Milliseconds. See `PoseStore.displayLead`.
@@ -60,6 +62,7 @@ final class AppModel {
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let hotKeys = HotKeys()
     @ObservationIgnored private var control: GlassesControl?
+    @ObservationIgnored private var borrowed: Borrowed!
     @ObservationIgnored private var givingBack: Task<Void, Never>?
 
     init(directory: URL, defaults: UserDefaults) throws {
@@ -71,7 +74,6 @@ final class AppModel {
         companion = Companion(session: session)
         clearsWhenLookingAway = defaults.object(forKey: "lookAway") as? Bool ?? true
         runsCool = defaults.bool(forKey: "cool")
-        mode = TrackingMode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .around
         sharp = defaults.object(forKey: "sharp") as? Bool ?? true
         enhancesText = defaults.object(forKey: "enhancesText") as? Bool ?? true
         displayLead = defaults.object(forKey: "displayLead") as? Double ?? 12
@@ -93,6 +95,20 @@ final class AppModel {
         if store.isBlocked { saveProblem = "Your saved layouts cannot be read, so changes will not be saved. The file was left alone." }
         if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
         session.onEnded = { [weak self] in self?.sessionEnded() }
+        borrowed = Borrowed(panel)
+        session.onTick = { [weak self] now in
+            guard let self else { return }
+            self.borrowed.look(away: self.session.isAway, at: now)
+            self.borrowed.tick(at: now)
+        }
+        session.onStopping = { [weak self] in self?.borrowed.giveAllBack() }
+        session.clearsWhenLookingAway = clearsWhenLookingAway
+        applyCool()
+    }
+
+    private func applyCool() {
+        session.runsCool = runsCool
+        borrowed.runsCool = runsCool
     }
 
     // MARK: Layouts
@@ -110,7 +126,7 @@ final class AppModel {
     func update(_ p: Placement) {
         guard let i = layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
         layout.placements[i] = p.clamped()
-        session.apply(layout: layout)
+        session.apply(layout: layout, live: true)
     }
 
     func commit() {
@@ -170,6 +186,8 @@ final class AppModel {
     }
 
     func start() {
+        isPaused = false
+        mode = .around
         session.start(layout: layout, mode: mode)
         guard session.isActive else { return }
         registerHotKeys()
@@ -180,6 +198,7 @@ final class AppModel {
 
     private func sessionEnded() {
         hotKeys.unregister()
+        isPaused = false
         let old = control
         control = nil
         glassesState = .init()
@@ -208,6 +227,8 @@ final class AppModel {
         let isNew = s.link == .connected && glassesState.link != .connected
         glassesState = control == nil ? .init() : s
         if let c = glassesState.calibration { session.use(c) }
+        // Silence says nothing new: they answer again once they are back.
+        if s.anchorOn != nil || s.isUltrawide != nil { session.glassesHold = s.anchorOn == true || s.isUltrawide == true }
         if isNew, usesButtons { control?.takeOverButtons() }
     }
 

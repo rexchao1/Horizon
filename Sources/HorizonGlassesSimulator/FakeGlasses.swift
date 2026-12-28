@@ -45,6 +45,16 @@ public final class FakeGlasses: @unchecked Sendable {
         }
     }
 
+    /// As if chosen in the glasses' own menu. `id` is the one that writes it, or for a setting nobody writes, the one that reads it.
+    public func set(_ id: Int, to v: Int) {
+        lock.withLock {
+            guard let i = settings.firstIndex(where: { $0.write == id || $0.read == id }) else { return }
+            settings[i].value = v
+            replies[settings[i].read] = .value([0x10, UInt8(v)])
+        }
+        onWrite?(id, v)
+    }
+
     private func written(_ type: Int, _ body: [UInt8]) {
         guard let i = settings.firstIndex(where: { $0.write == type }) else { return }
         // An empty request writes 0 on the real glasses too.

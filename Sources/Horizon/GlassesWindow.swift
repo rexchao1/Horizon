@@ -25,6 +25,15 @@ final class GlassesWindow: NSWindow {
         setFrame(screen.frame, display: false)
     }
 
+    /// The Mac's desktop is under it, which would otherwise come and go at once.
+    func fade(to alpha: CGFloat, over seconds: Double) {
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = seconds
+            c.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().alphaValue = alpha
+        }
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
