@@ -29,10 +29,17 @@ What keeps monitors still, each found missing on the glasses once:
   look-ahead after macOS calls a frame shown, cannot be measured without a camera. 12 ms is an estimate; ⌃⌥− and ⌃⌥= change it live.
 - **The head read as late as possible.** macOS asks for a frame one refresh before its deadline; `SurfaceView` waits until 3 ms before it. A worn head
   trembles at about 5 to 12 Hz, and predicting that over 37 ms makes a 10 Hz tremor 2.3 times larger instead of smaller; over 31 ms 1.8, over 20 ms 0.8.
-  So the way to less shake is less delay. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
+  **On the glasses this made it worse** (two monitors: 33 ms from head to frame, was 25 with one; 55 to 74% of frames shown 8 ms after the time macOS
+  promised, so aimed at the wrong moment; cause not yet found). It gained 5 to 8 ms only in a small window on the Mac's own screen. Undo or repair it first.
+  The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
   (`HORIZON_RECORD_MOTION`) should decide any further filter.
 - **Gravity averaged over 3 s in the world**, so the head's own accelerations do not tilt the room.
+
+**Judge any change to this with `horizon-probe steadiness RECORDING`, not by asking someone to wear the glasses.** On the one public recording of real
+motion (one-xr, 28 s, an XREAL One, unknown whether worn), if the glasses add 8 ms, turning shakes by 0.9 to 1.0 pixels with the right look-ahead and
+2.4 when it is 4 ms off: the look-ahead is the value that matters most, and 12 ms is still a guess. Pocket XR's whole chain, with its still lock and
+smoothing, came out at 11 to 19 pixels in turns and 5 near still on the same recording, which is why those two stages are not here.
 
 Recentring moves the layout, never the sensor's calibration. After Start the monitors stay in front of the head until it rests, because Start
 is pressed while looking down at the Mac.
