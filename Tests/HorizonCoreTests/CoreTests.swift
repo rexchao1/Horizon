@@ -351,6 +351,9 @@ final class GlassesMatcherTests: XCTestCase {
     func testOnlyNamedGlassesMatch() {
         XCTAssertNil(GlassesMatcher.find(in: [display("Color LCD", 3456, 2234, builtIn: true), display("Horizon 1", 1920, 1200, horizon: true), display("DELL U2415", 1920, 1200)]))
         XCTAssertNotNil(GlassesMatcher.find(in: [display("XREAL 1S", 1920, 1200)]))
+        let both = [display("XREAL 1S", 1920, 1200), display("XREAL 1S (simulated)", 1920, 1200)]
+        XCTAssertEqual(GlassesMatcher.find(in: both, simulated: true)?.name, "XREAL 1S (simulated)")
+        XCTAssertNil(GlassesMatcher.find(in: [both[0]], simulated: true), "a test never falls back to real ones")
     }
 
     func testGlassesModeIsNativeAtTheHighestOfferedRate() {

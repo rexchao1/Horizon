@@ -57,7 +57,10 @@ struct SkyMap: View {
             .contentShape(.rect)
             .animation(reduceMotion || hold != nil ? nil : .settle, value: layout)
         }
+        // One monitor at a time is chosen, and that is the one the keys move.
+        .defaultFocus($focused, selected)
         .onChange(of: focused) { _, slot in if let slot { selected = slot } }
+        .onChange(of: selected) { _, slot in if focused != nil { focused = slot } }
         .accessibilityElement(children: .contain).accessibilityLabel("Your monitors around you")
     }
 
@@ -132,7 +135,11 @@ struct SkyMap: View {
             }
             change(q, "Move monitor")
         }
-        .onDeleteCommand { onRemove(p.slot) }
+        .onDeleteCommand {
+            onRemove(p.slot)
+            // The keys stay with the map: focus is lost with the monitor that had it.
+            DispatchQueue.main.async { focused = selected }
+        }
         .accessibilityElement()
         .accessibilityLabel("Monitor \(p.slot + 1)").accessibilityValue(place(p))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -171,7 +178,7 @@ struct SkyMap: View {
 
     private func move(_ p: Placement, _ s: Space) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global).onChanged { d in
-            if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot }
+            if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot; focused = p.slot }
             guard let hold, let i = hold.layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
             var q = hold.start
             q.yaw += d.translation.width / hold.space.scale
@@ -211,7 +218,7 @@ struct SkyMap: View {
             .frame(width: 22, height: 22).contentShape(.rect)
             .pointerStyle(.frameResize(position: x < 0 ? (y < 0 ? .topLeading : .bottomLeading) : (y < 0 ? .topTrailing : .bottomTrailing)))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { d in
-                if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot }
+                if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot; focused = p.slot }
                 guard let hold, let i = hold.layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
                 // Along the diagonal, from the centre, which stays where it is.
                 let w = hold.start.apparentWidthDegrees * hold.space.scale / 2, h = hold.start.apparentHeightDegrees * hold.space.scale / 2

@@ -26,7 +26,7 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
 | 16 | Text enhancement (⌃⌥E) | New filter, measured offscreen, light and dark. Not yet judged in the glasses | `horizon-probe text --out DIR` |
-| 17 | Interface: layouts, map, glasses controls, menu bar panel | Every state drawn and viewed; layouts, snapping, making room, old files and undo tested. **Dragging, keyboard and the real menu bar panel not tried by hand** | `--render-ui`; tests |
+| 17 | Interface: layouts, map, glasses controls, menu bar panel | Every state drawn and viewed; layouts, snapping, making room, old files and undo tested. With real mouse and key events, glasses idle: layout tiles, adding, removing, dragging, snapping, corners, Size, text size and undo **verified**. **Not run yet**: anything while a session runs, glasses controls, sound, the menu bar panel, Settings, the smallest window, Tab | `--render-ui`; tests; `scripts/check-ui.sh` (parts `tiles` to `size` have run, the others never) |
 | 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen, off by default; whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
 | 19 | Soft white, warmth, opacity per monitor | Drawing **verified** offscreen; not in the app's settings | Render tests |
 

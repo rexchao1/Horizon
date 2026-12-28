@@ -32,10 +32,12 @@ public enum GlassesMatcher {
 
     /// Only a name match counts. The 1S's exact name is not yet confirmed on hardware, so the
     /// app also lets the user choose; Horizon never guesses that an unknown monitor is the glasses.
-    public static func find(in displays: [DisplayFacts]) -> DisplayFacts? {
+    /// With HORIZON_GLASSES=simulated only the simulated ones do: real ones may be plugged in at the same time, and macOS lists them first.
+    public static func find(in displays: [DisplayFacts], simulated: Bool = ProcessInfo.processInfo.environment["HORIZON_GLASSES"] == "simulated") -> DisplayFacts? {
         displays.first { d in
             guard !d.isBuiltIn, !d.isHorizon else { return false }
             let name = d.name.lowercased()
+            if simulated, !name.contains("(simulated)") { return false }
             return name.contains("xreal") || name.contains("nreal")
         }
     }
