@@ -83,6 +83,10 @@ public actor AgentMonitor {
                 wait = policy.failed(error)
                 let link: MachineStatus.Link = wait == nil ? .signInNeeded : .reconnecting("Trying again.")
                 change(credential) { connection in
+                    // Never answered yet: say so rather than show nothing.
+                    if connection.agents.machines.isEmpty {
+                        connection.agents.machines = [MachineStatus(id: credential.endpoint.absoluteString, name: credential.endpoint.host ?? "Machine", link: link, lastSeen: nil)]
+                    }
                     for index in connection.agents.machines.indices { connection.agents.machines[index].link = link }
                 }
             }

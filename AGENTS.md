@@ -11,4 +11,4 @@ Rules that are easy to break:
 - Never copy from AR Workspace Manager: its licence cannot be combined with ours.
 - Glasses commands go through the allow-list in `ControlWire.swift`. Never add 10079 or 10325 to 10328 (EDID, firmware).
 - Builds need `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
-- Tests are split between XCTest and Swift Testing, one bundle per target. A run that says "0 tests" ran the wrong bundle.
+- Run `scripts/test.sh`. Tests are split between XCTest and Swift Testing, one bundle per target, so other ways may run 0 tests and pass.

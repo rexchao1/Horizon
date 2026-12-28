@@ -34,7 +34,6 @@ final class ControlSession: @unchecked Sendable {
     private let guardianURL: URL?
     private let timing: GlassesControl.Timing
     private var state = GlassesControl.State()
-    private var config: String?
     private var gestures = ButtonGestures()
     private var stopping = false
 
@@ -56,6 +55,9 @@ final class ControlSession: @unchecked Sendable {
     private var writes: [ControlWire.Write] = []
     private var nextRefresh = 0.0
     private var hasAnswered = false
+    /// Settings the glasses have answered about on this connection, and how many of those went unanswered since.
+    private var known: Set<ControlWire.Query> = []
+    private var unanswered = 0
     private var counter: UInt32 = 0
 
     init(owner: GlassesControl, endpoint: ControlEndpoint, guardian: URL?, timing: GlassesControl.Timing) {
@@ -127,12 +129,13 @@ final class ControlSession: @unchecked Sendable {
         nextRefresh = uptime() + timing.refresh
         nextGiveBack = 0
         hasAnswered = false
+        known = []
+        unanswered = 0
     }
 
     private func lostConnection() {
         asked = nil
         writes = []
-        config = nil
         gestures.reset()
         let old = state
         state = .init()
@@ -154,6 +157,8 @@ final class ControlSession: @unchecked Sendable {
             if let a = asked, now >= a.due {
                 asked = nil
                 finish(a.request, nil)
+                // After unplugging, a dead connection can look open for minutes.
+                if unanswered >= 2 { throw ControlError(message: "The glasses stopped answering.") }
             }
             if let g = guardian, !g.isReady, now >= guardianDue {
                 g.finish(restored: true)
@@ -248,9 +253,9 @@ final class ControlSession: @unchecked Sendable {
         switch request {
         case .query(let q):
             if ok { hasAnswered = true }
+            if answer != nil { known.insert(q); unanswered = 0 } else if known.contains(q) { unanswered += 1 }
             switch q {
             case .firmwareVersion: state.firmware = ok ? answer?.text : nil
-            case .factoryConfig: config = ok ? answer?.text : nil
             case .stereo: state.is3D = answer?.flag
             case .ultrawide: state.isUltrawide = answer?.flag
             case .anchor: state.anchorOn = answer?.flag
@@ -310,6 +315,6 @@ final class ControlSession: @unchecked Sendable {
 
     private func publish() {
         state.buttons = haveButtons ? .horizon : wantButtons ? .takingOver : owed ? .givingBack : .glasses
-        owner?.publish(state, config: config, from: self)
+        owner?.publish(state, from: self)
     }
 }

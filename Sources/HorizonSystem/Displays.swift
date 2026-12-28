@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import CVirtualDisplay
 import HorizonCore
+import IOKit
 
 /// Read-only facts about the displays macOS sees.
 public enum Displays {
@@ -21,11 +22,27 @@ public enum Displays {
     public static func facts() -> [DisplayFacts] {
         online().map { id in
             let mode = CGDisplayCopyDisplayMode(id)
-            return DisplayFacts(id: id, name: screen(for: id)?.localizedName ?? "Display \(id)", vendor: CGDisplayVendorNumber(id),
+            return DisplayFacts(id: id, name: screen(for: id)?.localizedName ?? productName(of: id) ?? "Display \(id)", vendor: CGDisplayVendorNumber(id),
                                 pixelsWide: mode?.pixelWidth ?? 0, pixelsHigh: mode?.pixelHeight ?? 0,
                                 refreshRate: mode?.refreshRate ?? 0, isBuiltIn: CGDisplayIsBuiltin(id) != 0,
                                 isHorizon: CGDisplayVendorNumber(id) == horizonVendor)
         }
+    }
+
+    /// The name the display gives itself. AppKit leaves out mirrored displays, and glasses often start mirrored.
+    static func productName(of id: CGDirectDisplayID) -> String? {
+        var all: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebuffer"), &all) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(all) }
+        while case let service = IOIteratorNext(all), service != 0 {
+            defer { IOObjectRelease(service) }
+            guard let a = IORegistryEntryCreateCFProperty(service, "DisplayAttributes" as CFString, nil, 0)?.takeRetainedValue() as? [String: Any],
+                  let product = a["ProductAttributes"] as? [String: Any],
+                  (product["LegacyManufacturerID"] as? NSNumber)?.uint32Value == CGDisplayVendorNumber(id),
+                  (product["ProductID"] as? NSNumber)?.uint32Value == CGDisplayModelNumber(id) else { continue }
+            return product["ProductName"] as? String
+        }
+        return nil
     }
 
     public static func modes(of id: CGDirectDisplayID) -> [String] {

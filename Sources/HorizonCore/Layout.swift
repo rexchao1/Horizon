@@ -131,12 +131,18 @@ public final class LayoutStore {
     public private(set) var selectedID: UUID
     /// Set when an unreadable file was moved aside on load.
     public private(set) var recoveredFrom: URL?
+    /// The file is there but could be neither read nor moved aside, so it must not be written over.
+    public private(set) var isBlocked = false
 
     public init(directory: URL) {
         url = directory.appendingPathComponent("layouts.json")
         layouts = MonitorLayout.presets
         selectedID = MonitorLayout.presets[0].id
-        guard let data = try? Data(contentsOf: url) else { return }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch {
+            isBlocked = (error as? CocoaError)?.code != .fileReadNoSuchFile
+            return
+        }
         if let file = try? JSONDecoder().decode(File.self, from: data), file.version == 1 {
             var ids = Set<UUID>()
             let good = file.layouts.map { $0.sanitized() }.filter { !$0.placements.isEmpty && ids.insert($0.id).inserted }
@@ -144,7 +150,7 @@ public final class LayoutStore {
             selectedID = layouts.first { $0.id == file.selected }?.id ?? layouts[0].id
         } else {
             let aside = directory.appendingPathComponent("layouts-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-            if (try? FileManager.default.moveItem(at: url, to: aside)) != nil { recoveredFrom = aside }
+            if (try? FileManager.default.moveItem(at: url, to: aside)) != nil { recoveredFrom = aside } else { isBlocked = true }
         }
     }
 
@@ -173,6 +179,7 @@ public final class LayoutStore {
     }
 
     public func save() throws {
+        if isBlocked { throw CocoaError(.fileWriteNoPermission, userInfo: [NSLocalizedDescriptionKey: "The existing layouts file cannot be read, so it was left alone."]) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

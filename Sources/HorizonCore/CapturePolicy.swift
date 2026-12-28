@@ -20,6 +20,12 @@ public struct CapturePolicy: Sendable {
         }
     }
 
+    /// The monitor's stream is new, so say its rate again.
+    public mutating func forget(_ slot: Int) {
+        current[slot] = nil
+        lowerSince[slot] = nil
+    }
+
     /// Returns only the slots whose rate changes.
     public mutating func update(_ wanted: [Int: Visibility], at time: TimeInterval) -> [Int: Int] {
         var changes: [Int: Int] = [:]

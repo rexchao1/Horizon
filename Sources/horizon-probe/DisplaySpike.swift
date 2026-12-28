@@ -98,13 +98,13 @@ final class DisplaySpike {
         }
         // Only the first in view; the rest at the trickle rate.
         if count > 1 {
-            for (slot, c) in captures where slot != 0 { try await c.setRate(1) }
+            for (slot, c) in captures where slot != 0 { c.setRate(1) }
             try? await Task.sleep(for: .milliseconds(500))
             captures.values.forEach { $0.resetStatistics() }
             try await measure("One in view", seconds, layout, compositor, captures)
             let t = CACurrentMediaTime()
             let version = captures[1]!.statistics.frames
-            try await captures[1]!.setRate(60)
+            captures[1]!.setRate(60)
             while captures[1]!.statistics.frames < version + 2, CACurrentMediaTime() - t < 3 { try? await Task.sleep(for: .milliseconds(2)) }
             print("  Raising a hidden monitor back to 60: \(f((CACurrentMediaTime() - t) * 1000, 0)) ms to its second fresh frame")
         }

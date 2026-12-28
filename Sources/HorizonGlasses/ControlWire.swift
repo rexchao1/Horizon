@@ -1,6 +1,6 @@
 // Adapted from Pocket XR for Mac (GPL-3.0), Sources/PocketXRCore/ControlWire.swift and SettingsControl.swift.
-// https://github.com/pocket-xr/pocket-xr-mac at 1231572. Changed for Horizon.
-// Scene mode, key events, firmware version and factory config: facts from xr-tools (MIT).
+// https://github.com/pocket-xr/pocket-xr-mac at 1231572. Changed for Horizon, December 2026.
+// Scene mode, key events, firmware version: facts from xr-tools (MIT).
 import Foundation
 
 /// The glasses' control link, TCP 169.254.2.1:52999.
@@ -22,7 +22,6 @@ public enum ControlWire {
     /// Allow-list one: these only read.
     public enum Query: UInt16, CaseIterable, Sendable {
         case firmwareVersion = 0x271D
-        case factoryConfig = 0x271F
         case stereo = 10273 // 0 2D, 1 side by side 3D
         case ultrawide = 10277
         case anchor = 10404 // Spatial Anchor
@@ -32,7 +31,7 @@ public enum ControlWire {
         /// calls that project makes.
         var body: [UInt8] {
             switch self {
-            case .firmwareVersion, .factoryConfig: [0x18, 0x00]
+            case .firmwareVersion: [0x18, 0x00]
             case .stereo, .ultrawide, .anchor, .spaceMode: [0x1A, 0x00]
             }
         }

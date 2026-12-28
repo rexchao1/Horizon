@@ -11,8 +11,6 @@ public enum ScreenRecording {
     @discardableResult public static func request() -> Bool { CGRequestScreenCaptureAccess() }
 }
 
-/// Control methods are called from one task at a time; frames arrive on the capture's own queue.
-///
 /// One stream per virtual monitor, because a ScreenCaptureKit display filter covers exactly
 /// one display. Streams deliver only changed frames, and slow down when out of view.
 public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -33,27 +31,32 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var stats = Statistics()
     private var lastArrival: Double = 0
     private var stopping = false
-    private var pixels: (Int, Int)
-    private var rate = 60
+    private var ended = false
+    private struct Wanted: Equatable { var wide, high, rate: Int }
+    private var wanted: Wanted
+    private var isUpdating = false
 
-    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void) {
+    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void = { _, _ in }) {
         self.slot = slot
         self.onFrame = onFrame
         self.onStop = onStop
-        self.pixels = pixels
+        wanted = Wanted(wide: pixels.0, high: pixels.1, rate: 60)
         queue = DispatchQueue(label: "Horizon capture \(slot + 1)", qos: .userInteractive)
     }
 
     public var statistics: Statistics { lock.withLock { stats } }
     public func resetStatistics() { lock.withLock { stats = Statistics(); lastArrival = 0 } }
 
-    private func configuration() -> SCStreamConfiguration {
+    /// macOS ended the stream by itself. It cannot be used again.
+    public var hasEnded: Bool { lock.withLock { ended } }
+
+    private static func configuration(_ w: Wanted) -> SCStreamConfiguration {
         let c = SCStreamConfiguration()
-        c.width = pixels.0
-        c.height = pixels.1
+        c.width = w.wide
+        c.height = w.high
         c.pixelFormat = kCVPixelFormatType_32BGRA
         c.colorSpaceName = CGColorSpace.sRGB
-        c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
+        c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(w.rate))
         c.queueDepth = 4
         c.showsCursor = true
         c.capturesAudio = false
@@ -64,31 +67,69 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw SystemError("Screen recording cannot see monitor \(slot + 1).")
         }
-        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration(), delegate: self)
+        let now = lock.withLock { wanted }
+        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: Self.configuration(now), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
-        self.stream = stream
+        do {
+            try await limited(5, "Screen recording") { [self] in
+                try await stream.startCapture()
+                // It started after everyone stopped waiting for it.
+                if lock.withLock({ stopping }) { try? await stream.stopCapture() }
+            }
+        } catch {
+            lock.withLock { stopping = true }
+            throw error
+        }
+        lock.withLock { self.stream = stream }
+        update(from: now)
     }
 
-    public func setRate(_ rate: Int) async throws {
-        self.rate = rate
-        try await stream?.updateConfiguration(configuration())
-    }
-
+    public func setRate(_ rate: Int) { change { $0.rate = rate } }
     /// After the monitor's resolution changed.
-    public func setPixels(_ pixels: (Int, Int)) async throws {
-        self.pixels = pixels
-        try await stream?.updateConfiguration(configuration())
+    public func setPixels(_ pixels: (Int, Int)) { change { $0.wide = pixels.0; $0.high = pixels.1 } }
+
+    private func change(_ edit: (inout Wanted) -> Void) {
+        let old = lock.withLock { () -> Wanted in defer { edit(&wanted) }; return wanted }
+        update(from: old)
     }
 
+    /// One update at a time, always ending at the latest wish; a refused one is tried again.
+    private func update(from applied: Wanted) {
+        let stream = lock.withLock { () -> SCStream? in
+            guard let stream = self.stream, !isUpdating, wanted != applied else { return nil }
+            isUpdating = true
+            return stream
+        }
+        guard let stream else { return }
+        Task.detached { [self] in
+            var applied = applied
+            while true {
+                let next = lock.withLock { () -> Wanted? in
+                    if wanted == applied || stopping || ended { isUpdating = false; return nil }
+                    return wanted
+                }
+                guard let next else { return }
+                do {
+                    try await limited(3, "Screen recording") { try await stream.updateConfiguration(Self.configuration(next)) }
+                    applied = next
+                } catch { try? await Task.sleep(for: .milliseconds(500)) }
+            }
+        }
+    }
+
+    /// No frame is handed on after this returns, even if macOS does not confirm the stop.
     public func stop() async {
-        lock.withLock { stopping = true }
-        try? await stream?.stopCapture()
-        stream = nil
+        let old = lock.withLock { () -> SCStream? in
+            stopping = true
+            defer { stream = nil }
+            return stream
+        }
+        queue.sync {}
+        if let old { try? await limited(3, "Screen recording") { try await old.stopCapture() } }
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sample.isValid,
+        guard type == .screen, sample.isValid, !lock.withLock({ stopping }),
               let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw) else { return }
         guard status == .complete, let buffer = sample.imageBuffer else {
@@ -107,12 +148,12 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        if !lock.withLock({ stopping }) { onStop(slot, error) }
+        if !lock.withLock({ ended = true; return stopping }) { onStop(slot, error) }
     }
 }
 
 public enum SCShareable {
     public static func content() async throws -> SCShareableContent {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        try await limited(5, "Screen recording") { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
     }
 }

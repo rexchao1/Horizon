@@ -1,0 +1,57 @@
+# What works, and how we know
+
+Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1. No XREAL glasses were connected.
+"Live" means `scripts/check-displays.sh`, with real virtual monitors on this Mac.
+
+## Acceptance, in stages
+
+| | Stage | State | Evidence |
+| --- | --- | --- | --- |
+| 1 | One real virtual monitor: created, captured, removed | **Verified** | Live |
+| 2 | Four at once, 1920 × 1200 at 2×; each stream shows its own monitor | **Verified** | Live, by colour |
+| 3 | Displays exactly as before after stop, stop during start, quit, `kill`, `kill -9` | **Verified** | Live |
+| 4 | Started again in the same process | **Verified** | Live. macOS fault FB17797423 did not appear |
+| 5 | Focus, pointer jump, shortcuts, changing resolution while running | **Verified** | Live |
+| 6 | Drawing: sharp focus, right places, one-point lines intact | **Verified** offscreen | Render tests, stills viewed |
+| 7 | Head tracking maths | **Verified** on about half a minute of recorded motion from another One-series unit, and simulation | Tests |
+| 8 | Glasses found, 1920 × 1200 signal, output window | Not tested | Hardware test 1, 4 |
+| 9 | Motion from the 1S; monitors stay put | Not tested | Hardware test 2, 4, 6 |
+| 10 | Steady mode with the X1's own anchor | Not tested | Hardware test 5 |
+| 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
+| 12 | Glasses buttons, taken and given back | Tested against a simulated 1S only | Hardware test 3, 8 |
+| 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
+| 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
+| 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
+
+## Measured
+
+Three live runs, four monitors at 1920 × 1200 and 2×, each with a moving test pattern. The tool redraws at up to 120 a second
+even when nothing changes; the app does not, so its idle cost should be lower but is not measured.
+
+| | |
+| --- | --- |
+| Drawing one frame on the GPU | 0.2 to 0.3 ms typical, 3 to 5 ms at the 99th percentile |
+| One monitor in view | 56 to 58 pictures a second, 5 to 9% of one core |
+| All four moving at once | 53 to 58 a second each at best; single monitors fell to 30 to 44 in some runs. 11 to 14% of one core |
+| Nothing moving | 5 to 7% of one core (the tool) |
+| Fresh picture on a monitor that was out of view | 59 to 109 ms |
+| Start, four monitors | 3.8 to 4.1 s, of which 1.6 s are fixed waits |
+| Memory, tool with four monitors | about 585 MB |
+
+Not measured: head motion to light in the glasses, drift, and long sessions. All need the 1S.
+
+## Guesses to settle on hardware
+
+- The 1S's display name, and whether it offers more than 60 Hz at 1920 × 1200.
+- That it sends motion on 169.254.2.1:52998 like the One and One Pro, with the same axes.
+- That it answers the settings and button commands proven on the Aura and One Pro.
+- That Follow, with the stabilizer off, really leaves the picture alone while Horizon tracks.
+
+## Who owns what
+
+| | Owner |
+| --- | --- |
+| Wearing the glasses, running [hardware-test.md](hardware-test.md), sending back the results | Rex |
+| Permissions: Screen Recording, Accessibility, Automation, Microphone, T3 Code sign-in | Rex |
+| Anything published, shared or sold | Rex decides; [ThirdParty/README.md](../ThirdParty/README.md) says what it requires |
+| Fixing what the hardware test finds, choosing the default mode, keeping this page true | The Horizon agent |

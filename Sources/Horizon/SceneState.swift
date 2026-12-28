@@ -31,7 +31,12 @@ final class SceneState: @unchecked Sendable {
 
     var layout: MonitorLayout {
         get { lock.withLock { scene.layout } }
-        set { lock.withLock { scene.layout = newValue } }
+        set {
+            lock.withLock {
+                scene.layout = newValue
+                if !newValue.placements.contains(where: { $0.slot == steadySlot }) { steadySlot = newValue.placements.first?.slot ?? 0 }
+            }
+        }
     }
     var trackingMode: TrackingMode {
         get { lock.withLock { mode } }

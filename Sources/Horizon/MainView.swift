@@ -97,6 +97,7 @@ struct MainView: View {
             }
             if case .failed(let why) = s.phase { Text("Horizon could not start. \(why) Everything has been put back.") }
             if let advice = s.advice { Text(advice) }
+            if let motion = s.motionAdvice { Text(motion) }
             if let conflict = model.glassesState.trackingConflict, s.scene.trackingMode == .around { Text(conflict) }
             if let p = model.saveProblem { Text(p) }
             if let p = model.companion.problem { Text(p) }
@@ -151,7 +152,8 @@ struct MainView: View {
 
     private func legibility(_ p: Placement, _ optics: Optics) -> String {
         let r = p.pixelsPerPoint(optics)
-        return r < 0.8 ? "Small text will be hard to read" : r > 1.25 ? "Wider than your view" : "Text is sharp"
+        if r < 0.8 { return "Small text will be hard to read" }
+        return p.width > optics.fillingWidth(distance: p.distance) * 1.01 ? "Wider than your view" : "Text is sharp"
     }
 
     private func slider(_ name: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (Double) -> Void, text: @escaping (Double) -> String) -> some View {

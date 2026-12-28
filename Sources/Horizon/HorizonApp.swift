@@ -116,6 +116,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             s.focus(1)
             try? await Task.sleep(for: .seconds(1))
             check("focus and pointer reach monitor 2", s.scene.focusedSlot == 1 && s.slotUnderPointer() == 1)
+            if round == 2, var p = model.layout.placements.first(where: { $0.slot == 1 }) {
+                p.resolution = .comfortable
+                model.update(p)
+                let id = s.monitorIDs[1]!
+                check("a new resolution applies while running", await until(5) { CGDisplayBounds(id).width == 1680 })
+                try? await Task.sleep(for: .seconds(1))
+                check("and its picture goes on", s.captureStatistics.count == 4 && s.advice == nil)
+            }
             CGWarpMouseCursorPosition(CGPoint(x: CGDisplayBounds(before.main).midX, y: CGDisplayBounds(before.main).midY))
             await s.stopAndWait()
             try? await Task.sleep(for: .seconds(1))

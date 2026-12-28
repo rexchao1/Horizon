@@ -1,3 +1,5 @@
+// Adapted in part from Pocket XR for Mac (GPL-3.0), https://github.com/pocket-xr/pocket-xr-mac at 1231572.
+// Changed for Horizon, December 2026.
 import AppKit
 import HorizonRender
 

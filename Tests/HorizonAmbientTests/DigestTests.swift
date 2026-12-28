@@ -83,6 +83,15 @@ private func state(_ threads: [AgentThread], link: MachineStatus.Link = .connect
     #expect(digest.setQuiet(false) == nil)
 }
 
+@Test func settledAgentIsNotMentionedAfterQuiet() {
+    var digest = AgentDigest()
+    _ = digest.ingest(state([agent("a", .working), agent("b", .working)]), at: at(0))
+    _ = digest.setQuiet(true)
+    _ = digest.ingest(state([agent("a", .needsYou, updated: 1), agent("b", .working)]), at: at(1))
+    _ = digest.ingest(state([agent("b", .working)]), at: at(2))
+    #expect(digest.setQuiet(false) == nil)
+}
+
 @Test func removedMachineIsForgotten() {
     var digest = AgentDigest()
     _ = digest.ingest(state([agent("a", .working)]), at: at(0))

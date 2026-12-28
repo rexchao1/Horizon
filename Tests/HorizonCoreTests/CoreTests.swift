@@ -146,10 +146,28 @@ final class ArrangementTests: XCTestCase {
     }
 }
 
+extension ArrangementTests {
+    func testLowerRowMeetsTheMonitorAboveIt() {
+        let plan = Arrangement.plan(placements: [
+            Placement(slot: 0, yaw: -24, pitch: 0, resolution: .large), Placement(slot: 1, yaw: 24, pitch: 0, resolution: .spacious),
+            Placement(slot: 2, yaw: -24, pitch: -31, resolution: .large),
+        ], main: mac)
+        XCTAssertEqual(plan.origins[2]!, CGPoint(x: plan.origins[0]!.x, y: plan.origins[0]!.y + 900))
+    }
+}
+
 final class LayoutStoreTests: XCTestCase {
     var dir: URL!
     override func setUp() { dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    func testFileThatCannotBeReadIsNotOverwritten() throws {
+        // A folder in its place cannot be read as a file.
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("layouts.json"), withIntermediateDirectories: true)
+        let s = LayoutStore(directory: dir)
+        XCTAssertTrue(s.isBlocked)
+        XCTAssertThrowsError(try s.save())
+    }
 
     func testRoundTrip() throws {
         let a = LayoutStore(directory: dir)

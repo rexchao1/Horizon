@@ -57,7 +57,21 @@ final class Companion {
 
     // MARK: Agents
 
-    private func refreshMachines() async { machines = (try? await t3.machines()) ?? [] }
+    /// False when the Keychain did not answer; the list then stays as it was.
+    @discardableResult private func refreshMachines() async -> Bool {
+        guard let found = try? await t3.machines() else { return false }
+        machines = found
+        return true
+    }
+
+    /// Nil when all is well.
+    func trouble(with m: T3Credential) -> String? {
+        if m.expiresAt <= Date() { return "Sign in again: remove it and add it once more." }
+        let its = agents.machines.filter { $0.id == m.endpoint.absoluteString }
+        return its.contains { $0.link == .signInNeeded } ? "Sign in again: remove it and add it once more." : its.isEmpty ? nil : "Not answering"
+    }
+
+    var signInNeeded: Bool { agents.machines.contains { $0.link == .signInNeeded } }
 
     func addMachine(_ address: String, window: NSWindow) async -> Bool {
         problem = nil
@@ -69,11 +83,12 @@ final class Companion {
         return false
     }
 
-    func remove(_ machine: T3Credential) async {
+    /// True when the list is known to be up to date.
+    func remove(_ machine: T3Credential) async -> Bool {
         do {
             if try await !t3.remove(machine) { problem = "That machine did not answer. Revoke Horizon in its T3 Code settings too." }
         } catch { problem = error.localizedDescription }
-        await refreshMachines()
+        return await refreshMachines()
     }
 
     private func received(_ state: AgentState) {
@@ -142,10 +157,12 @@ final class Companion {
     }
 
     func perform(_ command: MediaCommand) {
-        switch media.perform(command) {
-        case .sent, .notRunning: problem = nil
-        case .permissionDenied: problem = "Allow Horizon to control Music or Spotify in System Settings, Privacy & Security, Automation."
-        case .failed(_, let code): problem = "The player did not accept that (error \(code))."
+        Task {
+            switch await media.perform(command) {
+            case .sent, .notRunning: problem = nil
+            case .permissionDenied: problem = "Allow Horizon to control Music or Spotify in System Settings, Privacy & Security, Automation."
+            case .failed(_, let code): problem = "The player did not accept that (error \(code))."
+            }
         }
     }
 

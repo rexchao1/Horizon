@@ -55,7 +55,7 @@ the others are there when you turn your head. Seeing more of them at once makes 
 
 ## Tests
 
-`swift test` needs no hardware and changes nothing. `scripts/check-displays.sh` is the live check: it adds real monitors for
+`scripts/test.sh` runs every test in about ten seconds, needs no hardware and changes nothing. `scripts/check-displays.sh` is the live check: it adds real monitors for
 about a minute, so do not use the Mac meanwhile.
 
 ## Licence

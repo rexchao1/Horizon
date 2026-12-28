@@ -110,10 +110,10 @@ private struct AmbientSettings: View {
                 ForEach(model.companion.machines, id: \.endpoint) { m in
                     LabeledContent(m.endpoint.host ?? "Machine") {
                         Button("Remove") { Task {
-                            await model.companion.remove(m)
-                            model.defaults.set(!model.companion.machines.isEmpty, forKey: "hasMachines")
+                            if await model.companion.remove(m) { model.defaults.set(!model.companion.machines.isEmpty, forKey: "hasMachines") }
                         } }
                     }
+                    if let t = model.companion.trouble(with: m) { Text(t).font(.callout).foregroundStyle(.secondary) }
                 }
                 HStack {
                     TextField("Address", text: $address, prompt: Text("https://…"))
@@ -126,6 +126,7 @@ private struct AmbientSettings: View {
                         }
                     }.disabled(address.isEmpty || adding)
                 }
+                if model.companion.signInNeeded { Text("A machine needs you to sign in again. Remove it and add it once more.").foregroundStyle(.secondary) }
             } header: { Text("T3 Code agents") } footer: {
                 Footnote("Copy the MCP URL from T3 Code, Settings, Sharing & access, and choose Read only. A short note appears in the glasses when an agent needs you, fails or finishes.")
             }

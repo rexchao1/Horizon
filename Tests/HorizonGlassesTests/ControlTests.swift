@@ -55,11 +55,17 @@ final class GlassesControlTests: XCTestCase {
         XCTAssertEqual(s.firmware, "1.2.3")
         XCTAssertEqual([s.is3D, s.isUltrawide, s.anchorOn, s.follow], [false, false, false, true])
         XCTAssertNil(s.trackingConflict)
-        XCTAssertEqual(control.factoryConfig, "{}")
         XCTAssertGreaterThan(glasses.heartbeats, 2)
         control.stop()
         XCTAssertEqual(control.state, .init())
-        XCTAssertTrue(Set(glasses.calls.map(\.type)).isSubset(of: [0x271D, 0x271F, 10273, 10277, 10404, 10421]))
+        XCTAssertTrue(Set(glasses.calls.map(\.type)).isSubset(of: [0x271D, 10273, 10277, 10404, 10421]))
+    }
+
+    func testDeadConnectionIsReplaced() {
+        control.start()
+        wait("answers") { control.state.follow == true }
+        glasses.silence()
+        wait("a second connection") { glasses.connections >= 2 }
     }
 
     func testTrackingConflictFollowsTheGlasses() {
@@ -79,7 +85,7 @@ final class GlassesControlTests: XCTestCase {
         glasses.on(10404, .refuse)
         glasses.on(10277, .silent)
         control.start()
-        wait("the last question") { control.factoryConfig != nil && control.state.follow == true }
+        wait("the last question") { control.state.follow == true }
         XCTAssertNil(control.state.anchorOn)
         XCTAssertNil(control.state.isUltrawide)
         XCTAssertEqual(control.state.is3D, false)

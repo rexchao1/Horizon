@@ -67,7 +67,6 @@ public final class GlassesControl: @unchecked Sendable {
     private let lock = NSLock()
     private var session: ControlSession?
     private var current = State()
-    private var config: String?
     private var doubles: Set<GlassesButton> = []
 
     public init(endpoint: ControlEndpoint = .glasses, guardian: URL? = GlassesControl.bundledGuardian,
@@ -79,8 +78,6 @@ public final class GlassesControl: @unchecked Sendable {
     }
 
     public var state: State { lock.withLock { current } }
-    /// The glasses' factory calibration, as JSON. It holds their serial number: do not log it.
-    public var factoryConfig: String? { lock.withLock { config } }
 
     public func start() {
         lock.withLock {
@@ -104,7 +101,6 @@ public final class GlassesControl: @unchecked Sendable {
         let changed = lock.withLock { () -> Bool in
             guard session == nil, current != State() else { return false }
             current = State()
-            config = nil
             return true
         }
         if changed { onState(State()) }
@@ -130,10 +126,9 @@ public final class GlassesControl: @unchecked Sendable {
 
     private func post(_ c: ControlSession.Command) { lock.withLock { session?.post(c) } }
 
-    func publish(_ state: State, config: String?, from s: ControlSession) {
+    func publish(_ state: State, from s: ControlSession) {
         let isNews = lock.withLock { () -> Bool in
             guard session === s else { return false }
-            self.config = config
             defer { current = state }
             return current != state
         }

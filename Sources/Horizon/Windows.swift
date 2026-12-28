@@ -1,15 +1,19 @@
 import AppKit
+import HorizonSystem
 import ApplicationServices
 
 /// Moves other apps' windows between monitors. Needs Accessibility, which is only asked for
 /// when the user turns this on; everything else in Horizon works without it.
-@MainActor
+///
+/// Every call waits for the app that owns the window, so all of it happens off the main thread.
 enum Windows {
+    private static let queue = DispatchQueue(label: "Horizon windows", qos: .userInitiated)
+
     static var isAllowed: Bool { AXIsProcessTrusted() }
     static func request() { AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
 
     /// Where windows were when monitors went away, kept in memory only.
-    struct Remembered {
+    struct Remembered: @unchecked Sendable {
         var window: AXUIElement
         var slot: Int
         var fraction: CGRect
@@ -36,21 +40,24 @@ enum Windows {
         AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, p)
     }
 
-    static func frontWindow() -> AXUIElement? {
+    private static func frontWindow() -> AXUIElement? {
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
         let e = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(e, 0.5)
-        return value(e, kAXFocusedWindowAttribute)
+        guard let w: AXUIElement = value(e, kAXFocusedWindowAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(w, 0.5)
+        return w
     }
 
     /// Keeps the window's relative place and size.
-    static func moveFront(to display: CGDirectDisplayID) -> Bool {
-        guard let w = frontWindow(), let f = frame(w) else { return false }
-        var from: CGDirectDisplayID = 0, n: UInt32 = 0
-        CGGetDisplaysWithPoint(CGPoint(x: f.midX, y: f.midY), 1, &from, &n)
-        let a = CGDisplayBounds(n > 0 ? from : CGMainDisplayID()), b = CGDisplayBounds(display)
-        setFrame(w, place(fraction(f, of: a), in: b))
-        return true
+    static func moveFront(to display: CGDirectDisplayID) {
+        queue.async {
+            guard let w = frontWindow(), let f = frame(w) else { return }
+            var from: CGDirectDisplayID = 0, n: UInt32 = 0
+            CGGetDisplaysWithPoint(CGPoint(x: f.midX, y: f.midY), 1, &from, &n)
+            let a = CGDisplayBounds(n > 0 ? from : CGMainDisplayID()), b = CGDisplayBounds(display)
+            setFrame(w, place(fraction(f, of: a), in: b))
+        }
     }
 
     static func fraction(_ f: CGRect, of a: CGRect) -> CGRect {
@@ -62,15 +69,21 @@ enum Windows {
         return CGRect(x: min(max(b.minX + r.minX * b.width, b.minX), b.maxX - w), y: min(max(b.minY + r.minY * b.height, b.minY), b.maxY - h), width: w, height: h)
     }
 
-    /// Called before monitors are removed.
-    static func remember(on monitors: [Int: CGDirectDisplayID]) -> [Remembered] {
+    /// Called before monitors are removed. Apps that do not answer must not hold up stopping.
+    static func remember(on monitors: [Int: CGDirectDisplayID]) async -> [Remembered] {
         guard isAllowed else { return [] }
+        return (try? await limited(2, "An app") {
+            await withCheckedContinuation { c in queue.async { c.resume(returning: find(on: monitors)) } }
+        }) ?? []
+    }
+
+    private static func find(on monitors: [Int: CGDirectDisplayID]) -> [Remembered] {
         var result: [Remembered] = []
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != getpid() {
             let e = AXUIElementCreateApplication(app.processIdentifier)
-            // An app that does not answer must not hold up stopping.
             AXUIElementSetMessagingTimeout(e, 0.15)
             for w in (value(e, kAXWindowsAttribute) as [AXUIElement]?) ?? [] {
+                AXUIElementSetMessagingTimeout(w, 0.15)
                 guard let f = frame(w) else { continue }
                 if let (slot, id) = monitors.first(where: { CGDisplayBounds($0.value).contains(CGPoint(x: f.midX, y: f.midY)) }) {
                     result.append(Remembered(window: w, slot: slot, fraction: fraction(f, of: CGDisplayBounds(id))))
@@ -81,9 +94,9 @@ enum Windows {
     }
 
     static func putBack(_ windows: [Remembered], on monitors: [Int: CGDirectDisplayID]) {
-        guard isAllowed else { return }
-        for w in windows {
-            if let id = monitors[w.slot] { setFrame(w.window, place(w.fraction, in: CGDisplayBounds(id))) }
+        guard isAllowed, !windows.isEmpty else { return }
+        queue.async {
+            for w in windows { if let id = monitors[w.slot] { setFrame(w.window, place(w.fraction, in: CGDisplayBounds(id))) } }
         }
     }
 }

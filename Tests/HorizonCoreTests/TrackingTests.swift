@@ -133,6 +133,15 @@ final class HeadTrackerTests: XCTestCase {
         XCTAssertLessThan(Angles.between(t.orientation(ahead: 5), t.orientation()), 3.2)
     }
 
+    func testLongGapTakesPitchFromGravityAtOnce() {
+        var t = HeadTracker()
+        simulate(&t, from: 0, seconds: 2, pose: still())
+        let bias = t.bias
+        simulate(&t, from: 10, seconds: 0.2, pose: still(0, -50))
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).pitch, -50, accuracy: 0.5)
+        XCTAssertLessThan(simd_length(t.bias - bias), 0.001)
+    }
+
     func testGapDoesNotSpin() {
         var t = HeadTracker()
         simulate(&t, from: 0, seconds: 1, pose: still())

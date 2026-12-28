@@ -50,6 +50,7 @@ final class AppModel {
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let hotKeys = HotKeys()
     @ObservationIgnored private var control: GlassesControl?
+    @ObservationIgnored private var givingBack: Task<Void, Never>?
 
     init(directory: URL, defaults: UserDefaults) throws {
         self.defaults = defaults
@@ -71,6 +72,7 @@ final class AppModel {
         session.movesPointer = movesPointer
         session.chosenGlasses = defaults.string(forKey: "chosenGlasses")
         session.refreshGlasses()
+        if store.isBlocked { saveProblem = "Your saved layouts cannot be read, so changes will not be saved. The file was left alone." }
         if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
         session.onEnded = { [weak self] in self?.sessionEnded() }
     }
@@ -162,15 +164,14 @@ final class AppModel {
         control = nil
         glassesState = .init()
         // Waits for the glasses to take their buttons back, so not on the main thread.
-        if let old { Task.detached { old.stop() } }
+        if let old { givingBack = Task.detached { old.stop() } }
     }
 
     /// Returns once displays, buttons and streams are all as they were.
     func quit() async {
-        let old = control
         if session.isActive { await session.stopAndWait() }
         companion.stopAll()
-        if let old { await Task.detached { old.stop() }.value }
+        await givingBack?.value
     }
 
     func level() { if let m = session.level() { mount = m } }
@@ -255,7 +256,7 @@ final class AppModel {
         ]
         if usesVoice { keys[.init(code: kVK_ANSI_V)] = { [weak self] in self?.run(.talk) } }
         for p in layout.placements {
-            keys[.init(code: digits[p.slot])] = { [weak self] in self?.session.focus(p.slot) }
+            keys[.init(code: digits[p.slot])] = { [weak self] in self?.session.focus(p.slot, toggles: true) }
             keys[.init(code: digits[p.slot], shift: true)] = { [weak self] in self?.session.moveFrontWindow(to: p.slot) }
         }
         hotKeys.register(keys)

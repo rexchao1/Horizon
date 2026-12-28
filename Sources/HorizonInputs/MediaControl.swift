@@ -26,8 +26,8 @@ public enum MediaResult: Equatable, Sendable {
     case failed(MediaPlayer, code: Int)
 }
 
-/// Apple Music and Spotify over Apple Events. The first command to each app prompts, and the call
-/// blocks until the prompt is answered.
+/// Apple Music and Spotify over Apple Events. The first command to each app prompts; the answer is awaited
+/// off the main thread, and a player that hangs is given two seconds.
 ///
 /// AirPods stem presses already control the playing app through macOS. This does not intercept
 /// them, and posts no synthetic keys.
@@ -39,26 +39,38 @@ public final class MediaControl {
 
     private let isRunning: (MediaPlayer) -> Bool
     private let run: Run
+    private let mayControl: @Sendable (MediaPlayer) async -> Bool
 
     public convenience init() {
         self.init(isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.rawValue).isEmpty },
-                  run: MediaControl.appleScript)
+                  run: MediaControl.appleScript, mayControl: MediaControl.askPermission)
     }
 
-    init(isRunning: @escaping (MediaPlayer) -> Bool, run: @escaping Run) {
+    init(isRunning: @escaping (MediaPlayer) -> Bool, run: @escaping Run, mayControl: @escaping @Sendable (MediaPlayer) async -> Bool = { _ in true }) {
+        self.mayControl = mayControl
         self.isRunning = isRunning
         self.run = run
     }
 
     /// With no `player`, the one that is playing, else the first one open.
-    public func perform(_ command: MediaCommand, on player: MediaPlayer? = nil) -> MediaResult {
-        let open = (player.map { [$0] } ?? MediaPlayer.allCases).filter(isRunning)
-        guard var target = open.first else { return .notRunning }
+    public func perform(_ command: MediaCommand, on player: MediaPlayer? = nil) async -> MediaResult {
+        let running = (player.map { [$0] } ?? MediaPlayer.allCases).filter(isRunning)
+        guard let first = running.first else { return .notRunning }
+        var open: [MediaPlayer] = []
+        for p in running where await mayControl(p) { open.append(p) }
+        guard var target = open.first else { return .permissionDenied(first) }
         if open.count > 1, let playing = open.first(where: isPlaying) { target = playing }
         switch run(Self.script(command.verb, target)) {
         case .success: return .sent(target)
         case .failure(let error): return Self.result(error.code, target)
         }
+    }
+
+    private static let askPermission: @Sendable (MediaPlayer) async -> Bool = { player in
+        await Task.detached {
+            let target = NSAppleEventDescriptor(bundleIdentifier: player.rawValue)
+            return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true) == noErr
+        }.value
     }
 
     private func isPlaying(_ player: MediaPlayer) -> Bool {
@@ -72,9 +84,11 @@ public final class MediaControl {
     static func script(_ statement: String, _ player: MediaPlayer) -> String {
         """
         if application id "\(player.rawValue)" is running then
-            tell application id "\(player.rawValue)"
-                \(statement)
-            end tell
+            with timeout of 2 seconds
+                tell application id "\(player.rawValue)"
+                    \(statement)
+                end tell
+            end timeout
         else
             error number -600
         end if

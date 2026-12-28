@@ -72,7 +72,14 @@ public struct HeadTracker: Sendable {
         guard dt > 0, dt < 0.1 else {
             lastTime = sample.time
             resetWindow(at: sample.time)
+            previousMean = nil
             angularVelocity = .zero
+            // After a long gap the head may be anywhere. Take pitch and roll from gravity at once:
+            // easing towards them would be slow, and would be learned as bias.
+            let size = simd_length(accel)
+            if dt <= 0 || dt >= 1, size > 1 {
+                world = (simd_quatd(from: simd_normalize(world.act(accel / size)), to: SIMD3(0, 1, 0)) * world).normalized
+            }
             return
         }
         lastTime = sample.time

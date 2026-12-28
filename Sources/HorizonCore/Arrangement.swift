@@ -33,8 +33,6 @@ public enum Arrangement {
         let edge = existing.first { $0.maxX == left }!
         let top = edge.minY
         let base = rows.isEmpty ? [] : rows[level]
-        // Every row uses the widest and tallest monitor's cell, so mixed resolutions stay aligned.
-        let cell = CGSize(width: placements.map(\.resolution.pointsWide).max() ?? 0, height: placements.map(\.resolution.pointsHigh).max() ?? 0)
         func size(_ p: Placement) -> CGSize { CGSize(width: p.resolution.pointsWide, height: p.resolution.pointsHigh) }
         var origins: [Int: CGPoint] = [:]
         var rects: [CGRect] = []
@@ -48,15 +46,19 @@ public enum Arrangement {
             rects.append(r)
             x += r.width
         }
-        for (r, row) in rows.enumerated() where r != level {
+        // Outwards from the level row, so each row meets the real edge of what is already there.
+        for r in Array((0..<level).reversed()) + Array(rows.indices.dropFirst(level + 1)) {
+            let row = rows[r]
             // Line up each other row with the monitor closest in yaw on the level row.
             var start = base.enumerated().min { abs($0.element.yaw - row[0].yaw) < abs($1.element.yaw - row[0].yaw) }?.offset ?? 0
             start = max(0, min(start, max(0, base.count - row.count)))
             var x = levelStarts.isEmpty ? left : levelStarts[start]
+            let end = x + row.map { size($0).width }.reduce(0, +)
+            let met = (existing + rects).filter { $0.minX < end && $0.maxX > x }
+            let above = met.map(\.minY).min() ?? top, below = met.map(\.maxY).max() ?? top
             for p in row {
                 let s = size(p)
-                // Rows above rest on the row below them; rows below hang from the one above.
-                let y = r < level ? top - CGFloat(level - r - 1) * cell.height - s.height : top + CGFloat(r - level) * cell.height
+                let y = r < level ? above - s.height : below
                 origins[p.slot] = CGPoint(x: x, y: y)
                 rects.append(CGRect(origin: origins[p.slot]!, size: s))
                 x += s.width

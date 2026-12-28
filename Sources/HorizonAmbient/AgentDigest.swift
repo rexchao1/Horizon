@@ -77,6 +77,10 @@ public struct AgentDigest: Sendable {
                 if before == nil, thread.updatedAt <= machine.newest { continue }
                 changed(thread)
             }
+            // Settled or deleted meanwhile, so there is nothing left to say about it.
+            let present = Set(threads.map(\.id))
+            pending = pending.filter { $0.key.machine != status.id || present.contains($0.key.id) }
+            finished = finished.filter { $0.machine != status.id || present.contains($0.id) }
             machine.newest = threads.map(\.updatedAt).reduce(machine.newest, max)
             machines[status.id] = machine
         }

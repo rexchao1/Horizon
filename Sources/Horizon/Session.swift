@@ -12,6 +12,7 @@ final class Session {
     private(set) var phase = SessionPhase.idle
     /// Things the user should know that do not stop the session.
     private(set) var advice: String?
+    private(set) var motionAdvice: String?
     private(set) var glasses: DisplayFacts?
     private(set) var monitorIDs: [Int: CGDirectDisplayID] = [:]
     private(set) var isGlassesSession = false
@@ -32,7 +33,15 @@ final class Session {
     @ObservationIgnored private var remembered: [Windows.Remembered] = []
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var restarts: [Int: Int] = [:]
+    /// Pictures being started again, how often that was tried, and when to try next.
+    @ObservationIgnored private var revivals: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var attempts: [Int: Int] = [:]
+    @ObservationIgnored private var nextAttempt: [Int: CFTimeInterval] = [:]
+    @ObservationIgnored private var resuming: Task<Void, Never>?
+    @ObservationIgnored private var resizing: Task<Void, Never>?
+    @ObservationIgnored private var nextResume: CFTimeInterval = 0
+    @ObservationIgnored private var arranged: [Int: Resolution] = [:]
+    @ObservationIgnored private var lastPointerSlot: Int?
     @ObservationIgnored private var displayCheck: Task<Void, Never>?
     @ObservationIgnored private var wantedMode = TrackingMode.around
     @ObservationIgnored var sharp = true
@@ -67,7 +76,10 @@ final class Session {
         }
         advice = nil
         needsScreenRecording = false
-        restarts = [:]
+        motionAdvice = nil
+        attempts = [:]
+        nextAttempt = [:]
+        lastPointerSlot = nil
         wantedMode = mode
         scene.layout = layout
         scene.trackingMode = glasses == nil ? .around : mode
@@ -112,7 +124,7 @@ final class Session {
                     self.onEnded?()
                 }
             case .suspendOutput: closeWindow()
-            case .resumeOutput: Task { await self.resume() }
+            case .resumeOutput: resume()
             }
         }
     }
@@ -131,25 +143,21 @@ final class Session {
             // Arranged too early, macOS has not placed them yet and does it over (found by Pocket XR).
             try await Task.sleep(for: .seconds(1))
         case .arrangement:
-            try arrange()
+            try await arrange()
             try await Task.sleep(for: .milliseconds(600))
             Windows.putBack(remembered, on: monitors.ids)
             remembered = []
         case .capture:
             let content = try await SCShareable.content()
-            for (slot, id) in monitors.ids { try await startCapture(slot, id, content) }
+            for (slot, id) in monitors.ids {
+                try await startCapture(slot, id, content)
+                try Task.checkCancellation()
+            }
         case .tracking:
             guard isGlassesSession else { break }
             link.start()
             for _ in 0..<60 where !pose.isReady { try await Task.sleep(for: .milliseconds(100)) }
-            if pose.isReady {
-                scene.usesGlassesMotion = true
-                pose.recenter()
-            } else if wantedMode == .around {
-                // Four monitors nobody can look around at are useless; one steady one is not.
-                scene.trackingMode = .steady
-                advice = "No motion from the glasses, so one monitor is shown at a time. Check that Ethernet is on in the glasses' menu, then start again."
-            }
+            followMotion()
         case .presentation:
             if isGlassesSession { try openWindow() }
             startTimer()
@@ -161,16 +169,23 @@ final class Session {
         case .presentation:
             timer?.invalidate()
             timer = nil
+            for t in [resuming, resizing] { t?.cancel(); await t?.value }
+            resuming = nil
+            resizing = nil
             closeWindow()
         case .tracking:
             link.stop()
             scene.usesGlassesMotion = false
+            motionAdvice = nil
         case .capture:
-            for c in captures.values { await c.stop() }
+            for t in revivals.values { t.cancel() }
+            for t in revivals.values { await t.value }
+            revivals = [:]
+            await withTaskGroup(of: Void.self) { g in for c in captures.values { g.addTask { await c.stop() } } }
             captures = [:]
             policy = CapturePolicy()
         case .arrangement:
-            if remembered.isEmpty { remembered = Windows.remember(on: monitors.ids) }
+            if remembered.isEmpty { remembered = await Windows.remember(on: monitors.ids) }
         case .virtualDisplays:
             monitors.onLost = nil
             await monitors.removeAll()
@@ -188,14 +203,32 @@ final class Session {
 
     // MARK: Pieces
 
-    private func arrange() throws {
+    private var resolutions: [Int: Resolution] { Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, $0.resolution) }) }
+
+    private func arrange() async throws {
         let ours = Set(monitors.ids.values)
+        if let g = glasses?.id {
+            // Whichever of the two mirrors the other. Apart first, because until then both report the same place.
+            let mirrors = Displays.online().filter { d in !ours.contains(d) && (d == g ? CGDisplayMirrorsDisplay(d) != 0 : CGDisplayMirrorsDisplay(d) == g) }
+            if !mirrors.isEmpty {
+                var apart = Displays.Change()
+                apart.unmirror = mirrors
+                changedDisplays = true
+                try Displays.apply(apart)
+                try await Task.sleep(for: .milliseconds(800))
+            }
+        }
         let real = Displays.online().filter { !ours.contains($0) && $0 != glasses?.id && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
         // The Mac's own screen is the anchor whatever macOS currently calls the main display.
         guard let anchor = real.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? real.first else { throw SystemError("No screen of this Mac's own is on.") }
         var change = Displays.Change()
-        let plan = Arrangement.plan(placements: scene.layout.placements, main: CGDisplayBounds(anchor),
-                                    others: real.filter { $0 != anchor }.map(CGDisplayBounds), glasses: glasses.map { _ in CGSize(width: 1920, height: 1200) })
+        // If the glasses had become the main display, the Mac's own screen takes that place back.
+        let glassesWereMain = glasses?.id == CGMainDisplayID()
+        let shift = glassesWereMain ? CGDisplayBounds(anchor).origin : .zero
+        func bounds(_ id: CGDirectDisplayID) -> CGRect { CGDisplayBounds(id).offsetBy(dx: -shift.x, dy: -shift.y) }
+        if glassesWereMain { for d in real { change.origins[d] = bounds(d).origin } }
+        let plan = Arrangement.plan(placements: scene.layout.placements, main: bounds(anchor),
+                                    others: real.filter { $0 != anchor }.map(bounds), glasses: glasses.map { _ in CGSize(width: 1920, height: 1200) })
         for p in scene.layout.placements {
             guard let id = monitors.ids[p.slot] else { continue }
             change.origins[id] = plan.origins[p.slot]
@@ -203,37 +236,24 @@ final class Session {
         }
         if let g = glasses?.id {
             change.origins[g] = plan.glasses
-            if CGDisplayIsInMirrorSet(g) != 0 { change.unmirror.append(g) }
             if let mode = Displays.glassesMode(g) { change.modes[g] = mode }
         }
         changedDisplays = true
+        arranged = resolutions
         try Displays.apply(change)
     }
 
     private func startCapture(_ slot: Int, _ id: CGDirectDisplayID, _ content: SCShareableContent) async throws {
         guard let pixels = monitors.pixels(slot: slot) else { throw SystemError("Monitor \(slot + 1) has no size.") }
         let compositor = compositor
-        let c = MonitorCapture(slot: slot, pixels: pixels, onFrame: { compositor.update(slot: $0, pixelBuffer: $1) },
-                               onStop: { [weak self] slot, _ in Task { @MainActor in self?.captureStopped(slot) } })
+        let c = MonitorCapture(slot: slot, pixels: pixels, onFrame: { compositor.update(slot: $0, pixelBuffer: $1) })
         try await c.start(displayID: id, content: content)
         captures[slot] = c
+        policy.forget(slot)
     }
 
-    private func captureStopped(_ slot: Int) {
-        guard phase == .running, let id = monitors.ids[slot] else { return }
-        captures[slot] = nil
-        let attempt = restarts[slot, default: 0]
-        guard attempt < 5 else {
-            advice = "macOS keeps stopping the picture of monitor \(slot + 1). Stop and start again."
-            return
-        }
-        restarts[slot] = attempt + 1
-        Task {
-            try? await Task.sleep(for: .seconds(Double(attempt) * 0.5 + 0.3))
-            guard phase == .running, captures[slot] == nil, let content = try? await SCShareable.content() else { return }
-            do { try await startCapture(slot, id, content) } catch { captureStopped(slot) }
-        }
-    }
+    /// The monitors' real sizes, after macOS changed them.
+    private func matchPixels() { for (slot, c) in captures { if let p = monitors.pixels(slot: slot) { c.setPixels(p) } } }
 
     private func monitorLost(_ slot: Int) {
         monitorIDs = monitors.ids
@@ -268,15 +288,37 @@ final class Session {
         window = nil
     }
 
-    private func resume() async {
-        try? await Task.sleep(for: .milliseconds(600))
-        guard phase == .running else { return }
-        do {
-            try arrange()
-            try await Task.sleep(for: .milliseconds(600))
-            guard phase == .running, window == nil else { return }
-            try openWindow()
-        } catch { advice = "The glasses came back but could not be used: \(error.localizedDescription)" }
+    /// Tried again every few seconds by `tick` for as long as the glasses are there without a picture.
+    private func resume() {
+        guard resuming == nil else { return }
+        resuming = Task {
+            defer { resuming = nil; nextResume = CACurrentMediaTime() + 3 }
+            do {
+                try await Task.sleep(for: .milliseconds(600))
+                guard phase == .running, glasses != nil else { return }
+                try await arrange()
+                try await Task.sleep(for: .milliseconds(600))
+                guard phase == .running, window == nil, glasses != nil else { return }
+                matchPixels()
+                advice = nil
+                try openWindow()
+            } catch is CancellationError {} catch { advice = "The glasses came back but cannot be used yet. \(error.localizedDescription)" }
+        }
+    }
+
+    /// Puts right a resolution chosen while the session could not act on it.
+    private func matchResolutions() {
+        let wanted = resolutions
+        guard resizing == nil, wanted != arranged else { return }
+        arranged = wanted // Also when it fails: once refused, asking again would only make the screens blink.
+        resizing = Task {
+            defer { resizing = nil }
+            do {
+                try await arrange()
+                try await Task.sleep(for: .milliseconds(500))
+                matchPixels()
+            } catch is CancellationError {} catch { advice = error.localizedDescription }
+        }
     }
 
     // MARK: While running
@@ -286,15 +328,57 @@ final class Session {
         timer?.tolerance = 0.01
     }
 
+    /// Decides from the motion itself, so it does not matter whether it is late, stops or comes back.
+    private func followMotion() {
+        guard isGlassesSession else { return }
+        let age = pose.age
+        if !scene.usesGlassesMotion, pose.isReady, age < 0.3 {
+            pose.recenter()
+            scene.usesGlassesMotion = true
+            scene.trackingMode = wantedMode
+            motionAdvice = nil
+        } else if motionAdvice == nil, !pose.isReady || age > 1.5 {
+            scene.usesGlassesMotion = false
+            // Four monitors nobody can look around at are useless; one steady one is not.
+            scene.trackingMode = .steady
+            if wantedMode == .around {
+                motionAdvice = "No motion from the glasses, so one monitor is shown at a time. If this stays, check that Ethernet is on in the glasses' menu."
+            }
+        }
+    }
+
+    /// Starts again any picture macOS has ended, for as long as the session runs.
+    private func revive(at now: CFTimeInterval) {
+        for (slot, id) in monitors.ids where captures[slot]?.hasEnded ?? true {
+            guard revivals[slot] == nil, now >= nextAttempt[slot, default: 0] else { continue }
+            captures[slot] = nil
+            let n = attempts[slot, default: 0] + 1
+            attempts[slot] = n
+            nextAttempt[slot] = now + min(5, 0.5 * Double(n))
+            if n == 5 { advice = "macOS keeps stopping the picture of monitor \(slot + 1). Horizon keeps trying." }
+            revivals[slot] = Task {
+                defer { revivals[slot] = nil }
+                guard let content = try? await SCShareable.content(), !Task.isCancelled else { return }
+                try? await startCapture(slot, id, content)
+                if n >= 5, captures[slot] != nil { advice = nil }
+            }
+        }
+    }
+
     private func tick() {
         let now = CACurrentMediaTime()
         if case .waitingForGlasses = phase { run(model.handle(.tick(now))) }
         guard phase == .running else { return }
-        if scene.trackingMode == .steady, let slot = slotUnderPointer(), slot != scene.currentSteadySlot { scene.focus(slot) }
-        for (slot, rate) in policy.update(scene.visibility(), at: now) {
-            guard let c = captures[slot] else { continue }
-            Task { try? await c.setRate(rate) }
+        followMotion()
+        revive(at: now)
+        matchResolutions()
+        if isGlassesSession, glasses != nil, window == nil, now >= nextResume { resume() }
+        // Only when the pointer arrives on another monitor, or it would undo the shortcuts.
+        if let slot = slotUnderPointer(), slot != lastPointerSlot {
+            lastPointerSlot = slot
+            if scene.trackingMode == .steady, slot != scene.currentSteadySlot { scene.focus(slot) }
         }
+        for (slot, rate) in policy.update(scene.visibility(), at: now) { captures[slot]?.setRate(rate) }
     }
 
     func slotUnderPointer() -> Int? {
@@ -303,6 +387,8 @@ final class Session {
     }
 
     private func displaysChanged() {
+        // At once: macOS may move the window onto the Mac's own screen, where it would cover everything.
+        if let w = window, !Displays.online().contains(w.displayID) { closeWindow() }
         displayCheck?.cancel()
         // macOS sends several of these for one change.
         displayCheck = Task { [weak self] in
@@ -313,7 +399,7 @@ final class Session {
             if had != nil, self.glasses == nil { self.run(self.model.handle(.glassesLost(at: CACurrentMediaTime()))) }
             if let g = self.glasses {
                 if case .waitingForGlasses = self.phase { self.run(self.model.handle(.glassesReturned)) } else if self.phase == .running, let w = self.window {
-                    if w.displayID != g.id { self.closeWindow(); await self.resume() } else if let s = Displays.screen(for: g.id), w.frame != s.frame { w.setFrame(s.frame, display: false) }
+                    if w.displayID != g.id { self.closeWindow(); self.resume() } else if let s = Displays.screen(for: g.id), w.frame != s.frame { w.setFrame(s.frame, display: false) }
                     if g != had { self.note(for: g) }
                 }
             }
@@ -322,8 +408,8 @@ final class Session {
 
     private func woke() {
         guard phase == .running else { return }
-        restarts = [:]
-        // Streams usually survive sleep; ones that did not report it themselves and restart.
+        attempts = [:]
+        nextAttempt = [:]
         displaysChanged()
     }
 
@@ -336,26 +422,19 @@ final class Session {
     // MARK: Actions
 
     func apply(layout: MonitorLayout) {
-        let old = scene.layout
+        // Moving a monitor is only a picture. `tick` notices a different resolution, which is a real display change.
         scene.layout = layout
-        // Moving a monitor is only a picture. A different resolution is a real display change.
-        guard phase == .running, zip(old.placements, layout.placements).contains(where: { $0.resolution != $1.resolution }) else { return }
-        Task {
-            do {
-                try arrange()
-                try await Task.sleep(for: .milliseconds(500))
-                for (slot, c) in captures { if let p = monitors.pixels(slot: slot) { try await c.setPixels(p) } }
-            } catch { advice = error.localizedDescription }
-        }
     }
 
     func setMode(_ mode: TrackingMode) {
-        guard mode == .steady || !isGlassesSession || pose.isReady else { return }
+        wantedMode = mode
+        motionAdvice = nil
+        // Without motion `followMotion` puts the steady monitor back, and says why.
         scene.trackingMode = mode
     }
 
-    func focus(_ slot: Int) {
-        if scene.trackingMode == .around, scene.focusedSlot == slot { scene.clearFocus(); return }
+    func focus(_ slot: Int, toggles: Bool = false) {
+        if toggles, scene.trackingMode == .around, scene.focusedSlot == slot { scene.clearFocus(); return }
         scene.focus(slot)
         if movesPointer { movePointer(to: slot) }
     }
@@ -384,12 +463,18 @@ final class Session {
     func moveFrontWindow(to slot: Int?) {
         guard phase == .running else { return }
         let target = slot.map { monitors.ids[$0] } ?? CGMainDisplayID()
-        if let target { _ = Windows.moveFront(to: target) }
+        if let target { Windows.moveFront(to: target) }
     }
 
-    func recenter() { if scene.usesGlassesMotion { pose.recenter() } else { scene.turnRehearsal(yaw: 0, pitch: 0) } }
+    func recenter() {
+        // A focused monitor hangs where it was brought up, which would no longer be in front.
+        if scene.trackingMode == .around { scene.clearFocus() }
+        if scene.usesGlassesMotion { pose.recenter() } else { scene.turnRehearsal(yaw: 0, pitch: 0) }
+    }
+
     func level() -> SensorMount? {
         guard scene.usesGlassesMotion else { return nil }
+        if scene.trackingMode == .around { scene.clearFocus() }
         pose.level()
         return pose.mount
     }

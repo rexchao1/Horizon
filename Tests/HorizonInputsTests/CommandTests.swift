@@ -44,33 +44,33 @@ import Testing
         }
     }
 
-    @Test func neverLaunches() {
+    @Test func neverLaunches() async {
         let fake = Fake()
-        #expect(fake.control.perform(.playPause) == .notRunning)
+        #expect(await fake.control.perform(.playPause) == .notRunning)
         fake.open = [.spotify]
-        #expect(fake.control.perform(.next, on: .music) == .notRunning)
+        #expect(await fake.control.perform(.next, on: .music) == .notRunning)
         #expect(fake.sent.isEmpty)
     }
 
-    @Test func choosesThePlayingPlayer() {
+    @Test func choosesThePlayingPlayer() async {
         let fake = Fake()
         fake.open = [.music, .spotify]
-        #expect(fake.control.perform(.next) == .sent(.music))
+        #expect(await fake.control.perform(.next) == .sent(.music))
         fake.playing = .spotify
-        #expect(fake.control.perform(.previous) == .sent(.spotify))
+        #expect(await fake.control.perform(.previous) == .sent(.spotify))
         #expect(fake.sent.last?.contains("previous track") == true)
         #expect(fake.sent.last?.contains("is running") == true)
     }
 
-    @Test func errorsAreResults() {
+    @Test func errorsAreResults() async {
         let fake = Fake()
         fake.open = [.music]
         fake.error = -1743
-        #expect(fake.control.perform(.playPause) == .permissionDenied(.music))
+        #expect(await fake.control.perform(.playPause) == .permissionDenied(.music))
         fake.error = -600
-        #expect(fake.control.perform(.playPause) == .notRunning)
+        #expect(await fake.control.perform(.playPause) == .notRunning)
         fake.error = -1708
-        #expect(fake.control.perform(.playPause) == .failed(.music, code: -1708))
+        #expect(await fake.control.perform(.playPause) == .failed(.music, code: -1708))
     }
 }
 
