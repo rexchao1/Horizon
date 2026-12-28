@@ -169,7 +169,7 @@ final class Session {
             if isGlassesSession { link.start() }
             // The first question starts macOS's recording service, which can happen meanwhile.
             Task { _ = try? await SCShareable.content() }
-            try await monitors.create(scene.layout.placements.map { .init(slot: $0.slot, resolution: $0.resolution, sharp: sharp) }, tuning: tuning)
+            try await monitors.create(scene.layout.placements.map { .init($0, sharp: sharp) }, tuning: tuning)
             try Task.checkCancellation()
             startTimes.mark("created", at: CACurrentMediaTime())
             monitorIDs = monitors.ids
@@ -299,7 +299,7 @@ final class Session {
         for p in scene.layout.placements {
             guard let id = monitors.ids[p.slot] else { continue }
             change.origins[id] = plan.origins[p.slot]
-            if let mode = try monitors.modeChange(slot: p.slot, resolution: p.resolution, sharp: sharp) { modes[id] = mode }
+            if let mode = try monitors.modeChange(p, sharp: sharp) { modes[id] = mode }
         }
         // What was asked about them before is then no longer true.
         if !modes.isEmpty { earlyContent = nil }
@@ -508,7 +508,7 @@ final class Session {
                 }
                 // Their windows go to the other displays by themselves: macOS sees to that.
                 if !old.isEmpty { await monitors.remove(old, tuning: tuning) }
-                try await monitors.create(scene.layout.placements.map { .init(slot: $0.slot, resolution: $0.resolution, sharp: sharp) }, tuning: tuning)
+                try await monitors.create(scene.layout.placements.map { .init($0, sharp: sharp) }, tuning: tuning)
                 try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)
                 earlyContent = nil
                 try await arrange()

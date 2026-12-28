@@ -142,7 +142,7 @@ final class SceneState: @unchecked Sendable {
                 }
             }
             if let wide {
-                return FrameInput(panels: SpatialScene.widePanels(pair, canvas: wide), head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: wide,
+                return FrameInput(panels: SpatialScene.widePanels(pair, canvas: wide, shape: scene.layout.placements.first { $0.slot == pair.first }?.shape ?? .normal), head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: wide,
                                   highlighted: nil, animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
             }
             if mode == .steady {

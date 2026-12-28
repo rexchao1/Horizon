@@ -208,11 +208,12 @@ public final class ArrangementKeeper {
 @MainActor
 public final class VirtualMonitors {
     public struct Request: Sendable {
-        public var slot: Int, resolution: Resolution, sharp: Bool
-        public init(slot: Int, resolution: Resolution, sharp: Bool) { (self.slot, self.resolution, self.sharp) = (slot, resolution, sharp) }
+        public var slot: Int, resolution: Resolution, shape: Shape, sharp: Bool
+        public init(slot: Int, resolution: Resolution, shape: Shape = .normal, sharp: Bool) { (self.slot, self.resolution, self.shape, self.sharp) = (slot, resolution, shape, sharp) }
+        public init(_ p: Placement, sharp: Bool) { self.init(slot: p.slot, resolution: p.resolution, shape: p.shape, sharp: sharp) }
     }
     private struct Made: @unchecked Sendable {
-        var slot: Int, token: Int, display: HZVirtualDisplay
+        var slot: Int, shape: Shape, token: Int, display: HZVirtualDisplay
     }
 
     public private(set) var ids: [Int: CGDirectDisplayID] = [:]
@@ -281,13 +282,15 @@ public final class VirtualMonitors {
 
     private nonisolated static func make(_ r: Request, _ token: Int, for owner: VirtualMonitors?) throws -> Made {
         // The wanted size goes first: macOS opens a new monitor in the first mode it is given.
-        let sizes = ([r.resolution] + Resolution.allCases.filter { $0 != r.resolution }).map { NSValue(size: NSSize(width: $0.pointsWide, height: $0.pointsHigh)) }
+        let sizes = ([r.resolution] + Resolution.allCases.filter { $0 != r.resolution }).map { NSValue(size: NSSize(width: $0.pointsWide * (r.shape == .ultrawide ? 2 : 1), height: $0.pointsHigh)) }
+        // An ultrawide one is another monitor to macOS, or it would remember the wrong size for the slot.
+        let serial = UInt32(r.slot + 1 + (r.shape == .ultrawide ? 100 : 0))
         // The pool, because a reference left in one would keep the monitor on after it was removed.
         return try autoreleasepool {
-            let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: UInt32(r.slot + 1), sizes: sizes, hiDPI: r.sharp, refreshRate: 60) { [weak owner] in
+            let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: serial, sizes: sizes, hiDPI: r.sharp, refreshRate: 60) { [weak owner] in
                 MainActor.assumeIsolated { owner?.lost(r.slot, token) }
             }
-            return Made(slot: r.slot, token: token, display: display)
+            return Made(slot: r.slot, shape: r.shape, token: token, display: display)
         }
     }
 
@@ -311,16 +314,19 @@ public final class VirtualMonitors {
     }
 
     /// The mode change a monitor needs, or nil when it already has it.
-    public func modeChange(slot: Int, resolution: Resolution, sharp: Bool) throws -> CGDisplayMode? {
-        guard let id = ids[slot] else { return nil }
+    public func modeChange(_ p: Placement, sharp: Bool) throws -> CGDisplayMode? {
+        guard let id = ids[p.slot] else { return nil }
         let (modes, offers) = Displays.offers(id)
         // A Mac that refuses the 2x size still gets the monitor, only less sharp.
-        guard let i = ModeChoice.monitor(offers, resolution, sharp: sharp) ?? ModeChoice.monitor(offers, resolution, sharp: false) else {
-            throw SystemError("Monitor \(slot + 1) does not offer \(resolution.pointsWide) × \(resolution.pointsHigh).")
+        guard let i = ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: sharp) ?? ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: false) else {
+            throw SystemError("Monitor \(p.slot + 1) does not offer \(p.pointsWide) × \(p.pointsHigh).")
         }
         let now = CGDisplayCopyDisplayMode(id)
         return now?.width == modes[i].width && now?.pixelWidth == modes[i].pixelWidth ? nil : modes[i]
     }
+
+    /// macOS cannot turn one into the other: it has to be removed and made again.
+    public func shape(slot: Int) -> Shape? { displays[slot]?.shape }
 
     /// What macOS really made, in pixels.
     public func pixels(slot: Int) -> (Int, Int)? { ids[slot].flatMap(CGDisplayCopyDisplayMode).map { ($0.pixelWidth, $0.pixelHeight) } }

@@ -86,8 +86,8 @@ static NSError *HZError(NSString *message) {
         descriptor.serialNum = serial;
         descriptor.maxPixelsWide = width * scale;
         descriptor.maxPixelsHigh = height * scale;
-        // A 27-inch 16:10 desk monitor, whatever its resolution.
-        descriptor.sizeInMillimeters = CGSizeMake(582, 364);
+        // As high as a 27-inch 16:10 desk monitor, whatever its resolution.
+        descriptor.sizeInMillimeters = CGSizeMake(round(364.0 * width / height), 364);
         // sRGB primaries: capture and compositing stay in one colour space.
         descriptor.redPrimary = CGPointMake(0.640, 0.330);
         descriptor.greenPrimary = CGPointMake(0.300, 0.600);
