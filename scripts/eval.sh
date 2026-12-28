@@ -34,4 +34,4 @@ if [ "$kind" = simulated ]; then
     grep -q READY "$log" || { echo "FAIL no simulated glasses"; cat "$log"; exit 1; }
     sleep 1
 elif [ "$kind" != real ]; then echo "real or simulated?"; exit 2; fi
-perl -e '$p = fork; if (!$p) { exec @ARGV or die } $SIG{ALRM} = sub { print "FAIL took too long\n"; kill TERM => $p; sleep 10; kill KILL => $p }; alarm 150; waitpid($p, 0); exit($? >> 8)' "$app/Horizon" --eval "$@"
+perl -e '$p = fork; if (!$p) { exec @ARGV or die } $SIG{ALRM} = sub { print "FAIL took too long\n"; kill TERM => $p; sleep 10; kill KILL => $p }; alarm 240; waitpid($p, 0); exit($? >> 8)' "$app/Horizon" --eval "$@"

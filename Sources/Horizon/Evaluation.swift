@@ -1,5 +1,6 @@
 import AppKit
 import HorizonCore
+import HorizonGlasses
 import HorizonRender
 import HorizonSystem
 import QuartzCore
@@ -136,8 +137,23 @@ struct Evaluation {
             session.link.nod(to: 0)
             try? await Task.sleep(for: .seconds(1))
         } else {
+            // What the simulated glasses say of themselves, not what the interface shows.
+            func inGlasses(_ s: ControlWire.Setting) -> Int? { model.glassesState.settings[s] }
+            _ = await until(5) { inGlasses(.brightness) != nil && inGlasses(.tint) != nil }
+            model.panel.set(.brightness, to: 6)
+            model.panel.set(.tint, to: 2)
+            say(await until(5) { inGlasses(.brightness) == 6 && inGlasses(.tint) == 2 }, "brightness and tint set")
+            session.link.nod(to: -32)
+            say(await until(4) { inGlasses(.tint) == 0 }, "tint clears while looking at the Mac")
+            session.link.nod(to: 0)
+            say(await until(4) { inGlasses(.tint) == 2 }, "and comes back")
+            session.link.nod(to: -32)
+            try? await Task.sleep(for: .milliseconds(700))
+            session.link.nod(to: 0)
+            say(!(await until(2) { inGlasses(.tint) != 2 }), "a glance leaves the tint alone")
             for (cool, name) in [(true, "cool"), (false, "not cool")] {
                 await step(name, 2) { model.runsCool = cool } _: { session.isSettled && session.glasses.map { Displays.refreshRate($0.id) == (cool ? 60 : 120) } ?? false }
+                say(await until(4) { inGlasses(.brightness) == (cool ? 4 : 6) }, "brightness \(cool ? "4" : "6 again")")
             }
             await step("a screen beside them comes and goes", 2) { Simulator.say("screen 4") } _: { true }
             _ = await until(8) { all() && Displays.online().count == before.entries.count + session.monitorIDs.count }
