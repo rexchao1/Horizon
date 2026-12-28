@@ -15,9 +15,9 @@ struct HorizonApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands { if let model = delegate.model { MonitorCommands(model: model) } }
         Settings { if let model = delegate.model { SettingsView(model: model) } }
-        MenuBarExtra("Horizon", systemImage: "sun.horizon") {
+        MenuBarExtra {
             if let model = delegate.model { MenuPanel(model: model) }
-        }
+        } label: { Image(systemName: "sun.horizon").accessibilityLabel("Horizon") }
         .menuBarExtraStyle(.window)
     }
 }

@@ -153,10 +153,9 @@ struct DuskSlider: View {
             @unknown default: break
             }
         }
-        .accessibilityElement()
-        .accessibilityLabel(name)
-        .accessibilityValue(spoken)
-        .accessibilityAdjustableAction { move($0 == .increment ? 1 : -1) }
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { value }, set: { if $0 != value { set($0); ended() } }), in: range, step: step) { Text(name) }.accessibilityValue(spoken).disabled(!isEnabled)
+        }
     }
 
     private func move(_ by: Double) {

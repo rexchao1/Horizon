@@ -202,26 +202,32 @@ private struct TextSizeMenu: View {
     let model: AppModel
     let placement: Placement
     let optics: Optics
+    private func with(_ r: Resolution) {
+        var p = placement
+        p.resolution = r
+        model.update(p)
+        model.commit("Change text size")
+    }
     static let names: [(Resolution, String)] = [(.large, "Largest text"), (.comfortable, "Larger text"), (.standard, "Standard text"), (.spacious, "More space")]
 
     var body: some View {
         let isSmall = placement.pixelsPerPoint(optics) < 0.8
         HStack(spacing: 8) {
             Menu {
-                ForEach(Self.names, id: \.0) { r, name in
-                    var p = placement
-                    let _ = p.resolution = r
-                    Button { model.update(p); model.commit("Change text size") } label: {
-                        if r == placement.resolution { Image(systemName: "checkmark") }
-                        Text("\(name), \(p.pointsWide) × \(p.pointsHigh)")
+                Picker("Text size", selection: Binding(get: { placement.resolution }, set: { with($0) })) {
+                    ForEach(Self.names, id: \.0) { r, name in
+                        var p = placement
+                        let _ = p.resolution = r
+                        // Verbatim, or it would read 1,920 × 1,200.
+                        Text(verbatim: "\(name), \(p.pointsWide) × \(p.pointsHigh)").tag(r)
                     }
-                }
+                }.pickerStyle(.inline).labelsHidden()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "textformat.size")
                     Text(Self.names.first { $0.0 == placement.resolution }?.1 ?? "")
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)).foregroundStyle(Dusk.soft)
-                }
+                }.accessibilityElement(children: .combine)
             }
             .menuStyle(.button).buttonStyle(QuietButton(height: 30)).menuIndicator(.hidden).fixedSize()
             .help("How large text is, and how much fits").accessibilityLabel("Text size")

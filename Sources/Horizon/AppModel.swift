@@ -211,6 +211,8 @@ final class AppModel {
     func start() {
         session.start(layout: layout, mode: .around)
         guard session.isActive else { return }
+        // A pause belongs to the session it was asked for in.
+        isPaused = false
         registerHotKeys()
         connectGlasses()
         if let calibration { session.use(calibration) }

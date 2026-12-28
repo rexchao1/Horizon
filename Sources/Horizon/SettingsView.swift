@@ -69,7 +69,7 @@ private struct GlassesSettings: View {
                 Section("Glasses not found?") {
                     let others = displays.filter { !$0.isBuiltIn && !$0.isHorizon }
                     ForEach(others, id: \.id) { d in
-                        LabeledContent("\(d.name), \(d.pixelsWide) × \(d.pixelsHigh)") { Button("These are my glasses") { model.chooseGlasses(d.name) } }
+                        LabeledContent("\(d.name), \(d.pixelsWide) × \(d.pixelsHigh)" as String) { Button("These are my glasses") { model.chooseGlasses(d.name) } }
                     }
                     if others.isEmpty { Text("This Mac sees no other display. Check that the cable sits firmly at both ends.").foregroundStyle(.secondary) }
                 }
