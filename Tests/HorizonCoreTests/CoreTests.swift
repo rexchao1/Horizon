@@ -116,11 +116,11 @@ final class ArrangementTests: XCTestCase {
         let external = CGRect(x: 1728, y: -200, width: 2560, height: 1440)
         for others in [[], [external]] {
             var mixed = MonitorLayout.presets
-            for i in mixed.indices { for j in mixed[i].placements.indices { mixed[i].placements[j].resolution = Resolution.allCases[(i + j) % 4] } }
+            for i in mixed.indices { for j in mixed[i].placements.indices { mixed[i].placements[j].resolution = Resolution.allCases[(i + j) % 4]; if (i + j) % 3 == 0 { mixed[i].placements[j].reshape(.ultrawide) } } }
             for layout in MonitorLayout.presets + mixed {
                 let plan = Arrangement.plan(placements: layout.placements, main: mac, others: others, glasses: CGSize(width: 1920, height: 1200))
                 XCTAssertEqual(plan.origins.count, layout.placements.count)
-                let rects = [mac] + others + layout.placements.map { CGRect(origin: plan.origins[$0.slot]!, size: CGSize(width: $0.resolution.pointsWide, height: $0.resolution.pointsHigh)) }
+                let rects = [mac] + others + layout.placements.map { CGRect(origin: plan.origins[$0.slot]!, size: CGSize(width: $0.pointsWide, height: $0.pointsHigh)) }
                 for (i, a) in rects.enumerated() { for b in rects[(i + 1)...] { XCTAssertTrue(a.intersection(b).isEmpty, layout.name) } }
                 // Reachable: grow each rectangle by one point and flood fill.
                 var reached: Set<Int> = [0], frontier = [0]
@@ -229,6 +229,21 @@ final class LayoutStoreTests: XCTestCase {
     func testLayoutsWithoutAKnownResolutionStillLoad() throws {
         let old = #"{"slot":1,"yaw":5,"pitch":0,"distance":1.6,"width":1.3,"resolution":"holographic"}"#
         XCTAssertEqual(try JSONDecoder().decode(Placement.self, from: Data(old.utf8)).resolution, .standard)
+    }
+
+    func testAnUltrawideMonitorIsAsHighAndSharpAsAStandardOneAndSurvivesTheFile() throws {
+        var p = Placement(slot: 0, yaw: 0, pitch: 0)
+        let height = p.height, sharpness = p.pixelsPerPoint(.xreal1S)
+        p.reshape(.ultrawide)
+        XCTAssertEqual(p, Placement(slot: 0, yaw: 0, pitch: 0, shape: .ultrawide))
+        XCTAssertEqual([p.pointsWide, p.pointsHigh], [3840, 1200])
+        XCTAssertEqual(p.height, height, accuracy: 1e-9)
+        XCTAssertEqual(p.pixelsPerPoint(.xreal1S), sharpness, accuracy: 1e-9)
+        XCTAssertEqual(try JSONDecoder().decode(Placement.self, from: JSONEncoder().encode(p)), p)
+        // One more goes beside it without touching it, in the ordinary shape.
+        let next = try XCTUnwrap(MonitorLayout(name: "", placements: [p]).next)
+        XCTAssertEqual(next.shape, .normal)
+        XCTAssertGreaterThan(abs(next.yaw), (p.apparentWidthDegrees + next.apparentWidthDegrees) / 2)
     }
 
     func testImpossibleValuesAreRepaired() {

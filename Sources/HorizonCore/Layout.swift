@@ -19,6 +19,15 @@ public enum Resolution: String, Codable, CaseIterable, Sendable {
     public var pointsHigh: Int { pointsWide * 5 / 8 }
 }
 
+/// How wide a monitor is for its height. `Resolution` says how much fits on it, so text is as large on either.
+public enum Shape: String, Codable, CaseIterable, Sendable {
+    /// 16:10, like the glasses.
+    case normal
+    /// Two of those side by side without a gap: 3840 × 1200 at the standard size.
+    case ultrawide
+    public var aspect: Double { self == .ultrawide ? Slots.aspect * 2 : Slots.aspect }
+}
+
 /// Where one monitor stands around the wearer.
 public struct Placement: Codable, Equatable, Identifiable, Sendable {
     /// 0...3. Also the virtual display's serial, so windows return to the same monitor.
@@ -29,15 +38,19 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     public var distance: Double
     public var width: Double
     public var resolution: Resolution
+    /// Setting it alone leaves the width; `reshape` keeps the monitor as high as it was.
+    public var shape: Shape
     public var id: Int { slot }
 
-    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.2, resolution: Resolution = .standard) {
+    /// Without a width: as wide as its shape is at the height of a standard monitor.
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double? = nil, resolution: Resolution = .standard, shape: Shape = .normal) {
         self.slot = slot
         self.yaw = yaw
         self.pitch = pitch
         self.distance = distance
-        self.width = width
+        self.width = width ?? 0.75 * shape.aspect
         self.resolution = resolution
+        self.shape = shape
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,13 +62,25 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         width = try c.decode(Double.self, forKey: .width)
         // An unknown value from a later version must not lose the whole layout.
         resolution = (try? c.decode(Resolution.self, forKey: .resolution)) ?? .standard
+        // Not in files from before there were ultrawide ones.
+        shape = (try? c.decode(Shape.self, forKey: .shape)) ?? .normal
     }
 
+    public var height: Double { width / shape.aspect }
+    public var pointsWide: Int { shape == .ultrawide ? resolution.pointsWide * 2 : resolution.pointsWide }
+    public var pointsHigh: Int { resolution.pointsHigh }
     public var apparentWidthDegrees: Double { atan(width / 2 / distance) * 360 / .pi }
+    public var apparentHeightDegrees: Double { atan(height / 2 / distance) * 360 / .pi }
+
+    /// The other shape at the same height and text size.
+    public mutating func reshape(_ new: Shape) {
+        width *= new.aspect / shape.aspect
+        shape = new
+    }
 
     /// Glasses pixels per monitor point. Below 1, small text loses detail.
     public func pixelsPerPoint(_ optics: Optics) -> Double {
-        width / optics.pixelExactWidth(distance: distance, pointsWide: resolution.pointsWide)
+        width / optics.pixelExactWidth(distance: distance, pointsWide: pointsWide)
     }
 
     public func clamped() -> Placement {
@@ -101,12 +126,14 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         func beside(_ p: Placement, _ side: Double) -> Placement {
             var q = p
             q.slot = slot
-            q.yaw += side * (p.apparentWidthDegrees + 1.5)
+            q.reshape(.normal)
+            q.yaw += side * ((p.apparentWidthDegrees + q.apparentWidthDegrees) / 2 + 1.5)
             return q
         }
         func above(_ p: Placement) -> Placement {
             var q = p
             q.slot = slot
+            q.reshape(.normal)
             q.pitch += 29
             return q
         }

@@ -20,7 +20,7 @@ public enum Arrangement {
             if let first = rows.last?.first, p.pitch - first.pitch < 14 { rows[rows.count - 1].append(p) } else { rows.append([p]) }
         }
         rows = rows.map { $0.sorted { $0.yaw < $1.yaw } }
-        func size(_ p: Placement) -> CGSize { CGSize(width: p.resolution.pointsWide, height: p.resolution.pointsHigh) }
+        func size(_ p: Placement) -> CGSize { CGSize(width: p.pointsWide, height: p.pointsHigh) }
         let center = placements.min { hypot($0.yaw, $0.pitch) < hypot($1.yaw, $1.pitch) }!
         let pointsPerDegree = size(center).width / center.apparentWidthDegrees
         let middle = main?.midX ?? size(center).width / 2

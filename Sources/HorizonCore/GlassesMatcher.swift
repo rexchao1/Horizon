@@ -72,7 +72,7 @@ public enum ModeChoice {
         return best(3840, 1080...1200) ?? best(1920, 1200...1200)
     }
 
-    public static func monitor(_ offers: [ModeOffer], _ r: Resolution, sharp: Bool) -> Int? {
-        offers.indices.first { offers[$0].width == r.pointsWide && offers[$0].height == r.pointsHigh && offers[$0].pixelWidth == r.pointsWide * (sharp ? 2 : 1) }
+    public static func monitor(_ offers: [ModeOffer], wide: Int, high: Int, sharp: Bool) -> Int? {
+        offers.indices.first { offers[$0].width == wide && offers[$0].height == high && offers[$0].pixelWidth == wide * (sharp ? 2 : 1) }
     }
 }
