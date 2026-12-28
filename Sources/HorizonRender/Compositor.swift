@@ -106,7 +106,7 @@ public struct ScanOut: Equatable, Sendable {
     public init(headAtLastRow: simd_quatd, strength: Double) { self.headAtLastRow = headAtLastRow; self.strength = strength }
 
     /// The heads for the top and the bottom row. The middle row's never depends on the strength.
-    func ends(from first: simd_quatd) -> (top: simd_quatd, bottom: simd_quatd) {
+    public func ends(from first: simd_quatd) -> (top: simd_quatd, bottom: simd_quatd) {
         let middle = simd_slerp(first, headAtLastRow, 0.5), k = min(max(strength, -1), 1)
         let low = simd_slerp(middle, headAtLastRow, abs(k)), high = simd_slerp(middle, first, abs(k))
         return k < 0 ? (low, high) : (high, low)

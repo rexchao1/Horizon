@@ -8,11 +8,13 @@ import simd
 /// How well small text survives being drawn on a monitor in space while a real head moves. Offscreen only.
 ///
 ///     horizon-probe text [--out DIR] [--recording FILE] [--quick]
+///     horizon-probe text --scan [--recording FILE] [--scan-time MS] [--read-to-shown MS]
 ///
 /// Every frame is drawn as the glasses would show it, then seen as an eye sees it that follows the monitor: blurred by the
 /// eye's own optics and laid back onto the monitor, so that only what the drawing adds is left. The measure for all of it is
 /// a real monitor of the same resolution hanging in the same place.
 func textQuality() throws {
+    if flag("scan") { return try scanOut() }
     let out = option("out").map { URL(fileURLWithPath: $0, isDirectory: true) }
     if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
     let judge = try TextJudge()
@@ -58,8 +60,7 @@ final class TextJudge {
     init() throws {
         c = try Compositor()
         target = c.makeOffscreenTarget(optics: optics)!
-        let file = option("recording") ?? NSHomeDirectory() + "/Library/Application Support/Horizon/recordings/worn-2026-12-28.f64"
-        let samples = try Recording.read(URL(fileURLWithPath: file))
+        let samples = try wornMotion()
         var tracker = HeadTracker(), poses: [simd_quatd] = [], next = samples[0].time
         for s in samples { tracker.add(s); if s.time >= next { poses.append(tracker.orientation); next += 1 / 120.0 } }
         // The calmest second-quarter of a slow turn and of rest, found by how far the head went and how evenly.
@@ -245,5 +246,61 @@ final class TextJudge {
         big.interpolationQuality = .none
         big.draw(crop, in: CGRect(x: 0, y: 0, width: 1200, height: 540))
         return big.makeImage()!
+    }
+}
+
+private func wornMotion() throws -> [IMUSample] {
+    let file = option("recording") ?? NSHomeDirectory() + "/Library/Application Support/Horizon/recordings/worn-2026-12-28.f64"
+    return try Recording.read(URL(fileURLWithPath: file))
+}
+
+/// How far the picture's corners are from where they belong while the head turns, if the glasses light their rows one after
+/// another, with and without `ScanOut`. The head is the recorded one, predicted as in the app.
+private func scanOut() throws {
+    let samples = try wornMotion(), optics = Optics.xreal1S
+    let scan = (option("scan-time").flatMap(Double.init) ?? 8) / 1000, ahead = (option("read-to-shown").flatMap(Double.init) ?? 20) / 1000
+    var tracker = HeadTracker(), predictor = HeadPredictor(), poses: [simd_quatd] = []
+    for s in samples { tracker.add(s); poses.append(tracker.orientation) }
+    func real(_ t: Double, from i: Int) -> simd_quatd {
+        var j = i
+        while j < samples.count - 2, samples[j + 1].time < t { j += 1 }
+        return simd_slerp(poses[j], poses[j + 1], min(max((t - samples[j].time) / (samples[j + 1].time - samples[j].time), 0), 1))
+    }
+    struct Case { var name: String, strength: Double, early: Double, rolls: Double }
+    let cases = [Case(name: "rows roll, not corrected, aimed at the middle row", strength: 0, early: 0, rolls: 1),
+                 Case(name: "rows roll, not corrected, aimed at the top row", strength: 0, early: 0.5, rolls: 1),
+                 Case(name: "rows roll, corrected", strength: 1, early: 0, rolls: 1),
+                 Case(name: "rows roll, corrected the wrong way round", strength: -1, early: 0, rolls: 1),
+                 Case(name: "all rows light together, corrected by mistake", strength: 1, early: 0, rolls: 0)]
+    let corners = [SIMD2(-0.95, 0.95), SIMD2(0.95, 0.95), SIMD2(-0.95, -0.95), SIMD2(0.95, -0.95)]
+    var off = [[[Double]]](repeating: [[], []], count: cases.count), lean = [[Double]](repeating: [], count: cases.count), speeds: [Double] = []
+    var next = 0, again = HeadTracker()
+    let start = samples[0].time
+    for frame in 60..<Int((samples.last!.time - start - 0.2) * 120) {
+        let read = start + Double(frame) / 120
+        while next < samples.count, samples[next].time <= read { again.add(samples[next]); predictor.add(again.orientation, again.rate, samples[next].time); next += 1 }
+        guard again.angularSpeed > 20 else { continue }
+        speeds.append(again.angularSpeed)
+        for (n, c) in cases.enumerated() {
+            let middle = read + ahead - c.early * scan
+            guard let first = predictor.predict(middle - scan / 2), let last = predictor.predict(middle + scan / 2) else { continue }
+            let (top, bottom) = ScanOut(headAtLastRow: last, strength: c.strength).ends(from: first)
+            var e: [SIMD2<Double>] = []
+            for p in corners {
+                let ray = SIMD3(p.x * optics.halfTangents.x, p.y * optics.halfTangents.y, -1), row = (1 - p.y) / 2
+                let drawn = simd_slerp(top, bottom, row), lit = real(read + ahead + (row - 0.5) * scan * c.rolls, from: next - 1)
+                let d = (lit.inverse * drawn).act(ray)
+                e.append((SIMD2(d.x, d.y) / -d.z - SIMD2(ray.x, ray.y)) * optics.focal)
+            }
+            off[n][0] += [simd_length(e[0]), simd_length(e[1])]
+            off[n][1] += [simd_length(e[2]), simd_length(e[3])]
+            lean[n].append(simd_length(e[2] + e[3] - e[0] - e[1]) / 2)
+        }
+    }
+    func say(_ v: [Double]) -> String { let s = v.sorted(); return s.isEmpty ? "–" : "\(f(s[s.count / 2], 1)) (\(f(s[s.count * 95 / 100], 1)))" }
+    print("\(speeds.count) frames with the head faster than 20°/s, middle \(f(speeds.sorted()[speeds.count / 2], 0))°/s; rows \(f(scan * 1000, 1)) ms from top to bottom.")
+    print("Glasses pixels away from the right place, middle and 95th percentile. Lean: the bottom against the top.")
+    for (n, c) in cases.enumerated() {
+        print("  \(c.name.padding(toLength: 50, withPad: " ", startingAt: 0)) top corners \(say(off[n][0]))  bottom corners \(say(off[n][1]))  lean \(say(lean[n]))")
     }
 }

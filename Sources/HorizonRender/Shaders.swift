@@ -133,7 +133,9 @@ fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buff
     // Less than one step of the 8 bits, so that dimmed and tinted gradients do not band. Exact colours stay exact.
     float grain = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
     colour = max(colour + grain * 0.95 / 255.0 * max(0.077, 2.0 * sqrt(colour) - 0.05), 0.0);
-    float light = p.glow * 0.55 * exp(-max(distance, 0.0) * 260.0) * (1.0 - inside);
+    // A soft light that is gone at the end of the margin. Brighter, it would be one more line that crawls.
+    float reach = saturate(1.0 - max(distance, 0.0) / margin);
+    float light = p.glow * 0.05 * reach * reach * reach * (1.0 - inside);
     // Black is transparent in the glasses: premultiplied alpha keeps the surround clear.
     float3 rim = float3(1.0, 0.80, 0.58) * light;
     return float4(colour * inside + rim, max(inside, light)) * p.opacity;

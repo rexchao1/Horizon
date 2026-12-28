@@ -120,6 +120,90 @@ final class RenderTests: XCTestCase {
         XCTAssertTrue(isReleased(second))
     }
 
+    private let ahead = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+
+    private func draw(_ c: Compositor, _ panels: [PanelState], head: simd_quatd, scan: ScanOut? = nil, comfort: Comfort = Comfort()) throws -> [UInt8] {
+        let target = try XCTUnwrap(c.makeOffscreenTarget(optics: .xreal1S)), b = try XCTUnwrap(c.queue.makeCommandBuffer())
+        c.encode(into: target, buffer: b, panels: panels, head: head, optics: .xreal1S, enhance: 1, scanOut: scan, comfort: comfort)
+        b.commit()
+        b.waitUntilCompleted()
+        var all = [UInt8](repeating: 0, count: 1920 * 1200 * 4)
+        target.getBytes(&all, bytesPerRow: 7680, from: MTLRegionMake2D(0, 0, 1920, 1200), mipmapLevel: 0)
+        return all
+    }
+
+    /// Each row must look as if the whole picture had been drawn for the head at that row's time.
+    func testEachRowIsDrawnForItsOwnHead() throws {
+        let c = try Compositor()
+        c.update(slot: 0, image: solid(1, 1, 1))
+        var small = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0)
+        small[0].width = 0.9
+        // Half a degree each way: a head turning at 120° a second.
+        let first = Angles.orientation(yawDegrees: -0.5, pitchDegrees: -0.2), last = Angles.orientation(yawDegrees: 0.5, pitchDegrees: 0.2)
+        func leftEdge(_ p: [UInt8], _ y: Int) -> Double {
+            let row = (0..<960).map { Double(p[(y * 1920 + $0) * 4 + 1]) / 255 }
+            return 960 - row.reduce(0, +)
+        }
+        for k in [1.0, -1, 0] {
+            let picture = try draw(c, small, head: first, scan: ScanOut(headAtLastRow: last, strength: k))
+            for y in [200, 600, 1000] {
+                let head = simd_slerp(first, last, 0.5 + k * ((Double(y) + 0.5) / 1200 - 0.5))
+                XCTAssertEqual(leftEdge(picture, y), leftEdge(try draw(c, small, head: head), y), accuracy: 0.1, "row \(y), strength \(k)")
+            }
+        }
+    }
+
+    func testOpacityLetsWhatIsBehindThrough() throws {
+        let c = try Compositor()
+        c.update(slot: 0, image: solid(1, 0, 0))
+        c.update(slot: 1, image: solid(0, 0, 1))
+        var two = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0)
+        two.append(two[0])
+        two[1].slot = 1
+        two[1].opacity = 0.5
+        let i = (600 * 1920 + 960) * 4
+        var p = try draw(c, two, head: ahead)
+        // Half the light of each: 188 in sRGB.
+        XCTAssertEqual(Int(p[i]), 188, accuracy: 2)
+        XCTAssertEqual(Int(p[i + 2]), 188, accuracy: 2)
+        two[1].opacity = 0
+        p = try draw(c, two, head: ahead)
+        XCTAssertEqual([p[i], p[i + 2]], [0, 255])
+    }
+
+    func testSoftWhiteLeavesDarkWindowsAlone() throws {
+        let c = try Compositor(), i = (600 * 1920 + 960) * 4
+        let panels = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0)
+        func shown(_ v: CGFloat, _ comfort: Comfort) throws -> [Int] {
+            c.update(slot: 0, image: solid(v, v, v))
+            return try draw(c, panels, head: ahead, comfort: comfort)[i..<i + 3].map(Int.init)
+        }
+        // Nothing asked for: every grey exactly as the Mac drew it, in spite of the grain against banding.
+        for v in [0, 3, 30, 128, 255] { XCTAssertEqual(try shown(CGFloat(v) / 255, Comfort()), [v, v, v]) }
+        let soft = Comfort(white: 0.6)
+        XCTAssertEqual(try shown(1, soft)[1], 203, accuracy: 2)
+        XCTAssertEqual(try shown(0.5, soft)[1], 128, accuracy: 1)
+        let warm = try shown(1, Comfort(warmth: 1))
+        XCTAssertEqual(warm[2], 255)
+        XCTAssertLessThan(warm[0], warm[1])
+    }
+
+    /// A dimmed dark gradient has shades between two steps of the 8 bits; on average they must come out, or it bands.
+    func testDimmedGreysKeepTheirShade() throws {
+        let c = try Compositor()
+        var panels = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0)
+        panels[0].brightness = 0.7
+        func light(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        func shade(_ l: Double) -> Double { l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055 }
+        for v in stride(from: 12, to: 60, by: 3) {
+            c.update(slot: 0, image: solid(Double(v) / 255, Double(v) / 255, Double(v) / 255))
+            let p = try draw(c, panels, head: ahead)
+            var sum = 0
+            for y in 500..<600 { for x in 900..<1000 { sum += Int(p[(y * 1920 + x) * 4 + 1]) } }
+            XCTAssertEqual(Double(sum) / 10_000, shade(light(Double(v) / 255) * 0.7) * 255, accuracy: 0.25, "grey \(v)")
+        }
+    }
+
     func testUploadsChangeVersionOnly() throws {
         let c = try Compositor()
         let v = c.version
