@@ -30,7 +30,8 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     public let slot: Int
     private var stream: SCStream?
     private let queue: DispatchQueue
-    private let onFrame: @Sendable (Int, CVPixelBuffer) -> Void
+    /// With when macOS showed it.
+    private let onFrame: @Sendable (Int, CVPixelBuffer, Double) -> Void
     private let onStop: @Sendable (Int, Error) -> Void
     private let lock = NSLock()
     private var stats = Statistics()
@@ -42,7 +43,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var wanted: Wanted
     private var isUpdating = false
 
-    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void = { _, _ in }) {
+    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer, Double) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void = { _, _ in }) {
         self.slot = slot
         self.onFrame = onFrame
         self.onStop = onStop
@@ -157,7 +158,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
             lastArrival = now
             lastShown = shown
         }
-        onFrame(slot, buffer)
+        onFrame(slot, buffer, shown)
         let done = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         lock.withLock { stats.handling.add((done - now) * 1000) }
     }

@@ -217,15 +217,18 @@ final class Session {
             // Only listens. Early, because the first readings take a moment; `tracking` waits for them.
             if isGlassesSession {
                 link.start()
-                // Black from the first moment: the desktop there would only be seen being moved about.
-                try? openWindow()
             }
             // The first question starts macOS's recording service, which can happen meanwhile.
             Task { _ = try? await SCShareable.content() }
             // macOS makes them one after another, a quarter second each. So the one the wearer sees first comes first, and
             // the others fade in when they are ready: `matchMonitors` sees that they are missing.
             for p in scene.layout.placements { desk.hold(p.slot, isNew: true) }
-            try await monitors.create(first.map { [.init($0, sharp: sharp)] } ?? [], tuning: tuning)
+            let making = Task { try await monitors.create(first.map { [.init($0, sharp: sharp)] } ?? [], tuning: tuning) }
+            // Black from the first moment: the desktop there would only be seen being moved about. While macOS makes the monitor.
+            await Task.yield()
+            if isGlassesSession { try? openWindow() }
+            startTimes.mark("black", at: CACurrentMediaTime())
+            try await making.value
             try Task.checkCancellation()
             startTimes.mark("created", at: CACurrentMediaTime())
             monitorIDs = monitors.ids
@@ -396,6 +399,9 @@ final class Session {
         arrangedAround = ownDisplays
         arrangedCool = runsCool
         try Displays.apply(change)
+        // At once, not when AppKit hears of it, or the desktop shows beside it meanwhile.
+        if let w = window, let g = glasses?.id, w.displayID == g { w.cover(CGDisplayBounds(g)) }
+        startTimes.mark("asked for the arrangement", at: CACurrentMediaTime())
         keeper.arranged(expected)
     }
 
@@ -456,7 +462,7 @@ final class Session {
         guard let pixels = monitors.pixels(slot: slot) else { throw SystemError("Monitor \(slot + 1) has no size.") }
         let desk = desk
         desk.expect(slot, pixels)
-        let c = MonitorCapture(slot: slot, pixels: pixels, onFrame: { desk.received($0, $1) })
+        let c = MonitorCapture(slot: slot, pixels: pixels, onFrame: { slot, picture, _ in desk.received(slot, picture) })
         try await c.start(displayID: id, content: content)
         captures[slot] = c
         policy.forget(slot)

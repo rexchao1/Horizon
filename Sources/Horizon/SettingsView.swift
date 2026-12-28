@@ -1,17 +1,31 @@
 import HorizonAmbient
 import HorizonCore
+import HorizonGlasses
 import HorizonSystem
 import SwiftUI
 
 struct SettingsView: View {
+    enum Pane: String, CaseIterable { case glasses, picture, shortcuts, notes, mac }
     @Bindable var model: AppModel
+    @State private var pane = Pane.glasses
     var body: some View {
-        TabView {
-            Tab("Picture", systemImage: "display") { PictureSettings(model: model) }
-            Tab("Controls", systemImage: "keyboard") { ControlSettings(model: model) }
-            Tab("Around you", systemImage: "bell") { AmbientSettings(model: model) }
-            Tab("Your Mac", systemImage: "macwindow") { MacSettings() }
-        }.frame(width: 560, height: 520)
+        TabView(selection: $pane) {
+            Tab("Glasses", systemImage: "eyeglasses", value: .glasses) { Self.view(.glasses, model) }
+            Tab("Picture", systemImage: "display", value: .picture) { Self.view(.picture, model) }
+            Tab("Shortcuts", systemImage: "keyboard", value: .shortcuts) { Self.view(.shortcuts, model) }
+            Tab("Notes", systemImage: "bell", value: .notes) { Self.view(.notes, model) }
+            Tab("Your Mac", systemImage: "macwindow", value: .mac) { Self.view(.mac, model) }
+        }.frame(width: 580, height: 560)
+    }
+
+    @ViewBuilder static func view(_ pane: Pane, _ model: AppModel) -> some View {
+        switch pane {
+        case .glasses: GlassesSettings(model: model)
+        case .picture: PictureSettings(model: model)
+        case .shortcuts: ControlSettings(model: model)
+        case .notes: AmbientSettings(model: model)
+        case .mac: MacSettings()
+        }
     }
 }
 
@@ -21,73 +35,25 @@ private struct Footnote: View {
     var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading) }
 }
 
-private struct PictureSettings: View {
+/// What one sets once. Brightness, tint, colour and sound are in the main window.
+private struct GlassesSettings: View {
     @Bindable var model: AppModel
     @State private var displays: [DisplayFacts] = []
-    var body: some View {
-        Form {
-            Section {
-                Picker("Head tracking", selection: $model.mode) {
-                    Text("Monitors around you").tag(TrackingMode.around)
-                    Text("Held by the glasses").tag(TrackingMode.steady)
-                }
-                Text(model.mode == .around
-                    ? "Horizon keeps every monitor in place as you turn. Set the glasses to Follow, with the stabilizer off, so only one of them moves the picture."
-                    : "The glasses' own chip holds the picture still. Set the glasses to Anchor: one full-size monitor, or two side by side with Ultrawide on. Switch monitors with a shortcut or by moving the pointer onto one.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("Text enhancement", isOn: $model.enhancesText)
-                Toggle("Extra-sharp text", isOn: $model.sharp).disabled(model.session.isActive)
-                Toggle("Move the pointer when focusing a monitor", isOn: $model.movesPointer)
-            } footer: { Footnote("Text enhancement keeps letters crisp while your head moves. Extra-sharp draws each monitor at twice its resolution. It takes effect at the next start.") }
-            Section {
-                LabeledContent("Look-ahead") {
-                    HStack { Slider(value: $model.displayLead, in: 0...48, step: 3).frame(width: 200); Text("\(Int(model.displayLead)) ms").monospacedDigit().frame(width: 48, alignment: .trailing) }
-                }
-            } footer: { Footnote("Covers the time the picture takes to reach your eyes. More if monitors trail behind your head when you turn, less if they run ahead.") }
-            if model.session.glasses == nil {
-                Section("Glasses not found?") {
-                    ForEach(displays.filter { !$0.isBuiltIn && !$0.isHorizon }, id: \.id) { d in
-                        LabeledContent("\(d.name), \(d.pixelsWide) × \(d.pixelsHigh)") {
-                            Button("These are my glasses") {
-                                model.chooseGlasses(d.name)
-                            }
-                        }
-                    }
-                    if displays.allSatisfy(\.isBuiltIn) { Text("No other display is connected.").foregroundStyle(.secondary) }
-                }
-            }
-            if let name = model.session.chosenGlasses {
-                Section { LabeledContent("Using “\(name)” as the glasses") { Button("Forget") { model.chooseGlasses(nil) } } }
-            }
-            if let f = model.glassesState.firmware { Section { LabeledContent("Glasses firmware", value: f) } }
-        }.formStyle(.grouped).onAppear { displays = Displays.facts() }
-    }
-}
 
-private struct ControlSettings: View {
-    @Bindable var model: AppModel
-    @State private var windowsAllowed = Windows.isAllowed
-    private let shortcuts = [
-        ("1 to 4", "Focus a monitor, again to leave"), ("F", "Focus the monitor you look at"), ("Tab", "Next monitor"),
-        ("R", "Recenter"), ("Shift R", "Recenter, level with the horizon"), ("S", "Held by the glasses, on or off"),
-        ("E", "Text enhancement, on or off"), ("− and =", "Less or more look-ahead"), ("P", "Bring the pointer to where you look"), ("G", "Glance: time, agents, music"), ("Escape", "Stop Horizon"),
-    ]
     var body: some View {
+        let look = model.look, isOff = look.settings.isEmpty
         Form {
             Section {
-                ForEach(shortcuts, id: \.0) { LabeledContent($0.1, value: "⌃⌥ \($0.0)") }
-            } header: { Text("Shortcuts, while Horizon is on") } footer: {
-                if model.refusedShortcuts > 0 { Footnote("\(model.refusedShortcuts) of these are used by another app and will not work here.") }
+                Picker("Turn off when not used", selection: number(.autoOff, look)) {
+                    ForEach(Array(["After 30 seconds", "After 5 minutes", "After 10 minutes", "After 20 minutes", "After 1 hour", "Never"].enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
+                    if look.settings[.autoOff] == nil { Text("Not known").tag(-1) }
+                }
+                Toggle("Turn the screens off when you take them off", isOn: flag(.sleepsWhenTakenOff, look))
+                Toggle("Steady the picture in a car or train", isOn: flag(.stabilizer, look))
+            } footer: {
+                Footnote(isOff ? "Horizon can change these while it is on and the glasses are plugged in." : "The glasses remember these. Steadying is for when everything shakes. At a desk it makes the monitors follow your head a little.")
             }
-            Section {
-                LabeledContent("Send the front window to a monitor", value: "⌃⌥⇧ 1 to 4")
-                LabeledContent("Bring it back to this Mac", value: "⌃⌥⇧ 0")
-                if !windowsAllowed { Button("Allow Horizon to move windows…") { Windows.request() } }
-            } header: { Text("Windows") } footer: {
-                Footnote(windowsAllowed ? "Horizon also puts windows back on their monitors when you start again." : "Needs Accessibility. Dragging windows between monitors works without it.")
-            }
+            .disabled(isOff)
             Section {
                 Toggle("Use the buttons on the glasses", isOn: $model.usesButtons)
                 if model.usesButtons {
@@ -98,8 +64,76 @@ private struct ControlSettings: View {
                     }
                 }
                 if let p = model.glassesState.buttonsProblem { Text(p).foregroundStyle(.secondary) }
-            } header: { Text("Glasses buttons") } footer: {
-                Footnote("While this is on, the buttons no longer change brightness or mode. They return to normal when Horizon stops, even if it crashes. Not yet confirmed on the XREAL 1S.")
+            } footer: { Footnote("While this is on, the buttons no longer change brightness. They return to normal when Horizon stops.") }
+            if look.glasses == nil {
+                Section("Glasses not found?") {
+                    let others = displays.filter { !$0.isBuiltIn && !$0.isHorizon }
+                    ForEach(others, id: \.id) { d in
+                        LabeledContent("\(d.name), \(d.pixelsWide) × \(d.pixelsHigh)") { Button("These are my glasses") { model.chooseGlasses(d.name) } }
+                    }
+                    if others.isEmpty { Text("This Mac sees no other display. Check that the cable sits firmly at both ends.").foregroundStyle(.secondary) }
+                }
+            }
+            if let name = model.session.chosenGlasses { Section { LabeledContent("Using “\(name)” as the glasses") { Button("Forget") { model.chooseGlasses(nil) } } } }
+            if let f = model.glassesState.firmware { Section { LabeledContent("Software on the glasses", value: f) } }
+        }
+        .formStyle(.grouped)
+        .onAppear { displays = Displays.facts() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in displays = Displays.facts() }
+    }
+
+    private func number(_ s: ControlWire.Setting, _ look: Look) -> Binding<Int> { Binding(get: { look.settings[s] ?? -1 }, set: { if $0 >= 0 { model.panel.set(s, to: $0) } }) }
+    private func flag(_ s: ControlWire.Setting, _ look: Look) -> Binding<Bool> { Binding(get: { look.settings[s] == 1 }, set: { model.panel.set(s, to: $0 ? 1 : 0) }) }
+}
+
+private struct PictureSettings: View {
+    @Bindable var model: AppModel
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Keep text crisp while your head moves", isOn: $model.enhancesText)
+                Toggle("Extra sharp text", isOn: $model.sharp).disabled(model.session.isActive)
+            } footer: { Footnote("Extra sharp costs the Mac a little more work. A change counts from the next start.") }
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Look-ahead", value: AppModel.leadInWords(model.displayLead).capitalized(with: nil))
+                    HStack(spacing: 10) {
+                        Text("Less").font(.callout).foregroundStyle(.secondary)
+                        Slider(value: $model.displayLead, in: 0...48, step: 3) { Text("Look-ahead") }.labelsHidden()
+                        Text("More").font(.callout).foregroundStyle(.secondary)
+                        Button("Standard") { model.displayLead = AppModel.standardLead }.disabled(model.displayLead == AppModel.standardLead)
+                    }
+                }
+            } footer: { Footnote("Turn your head from side to side. If the monitors trail behind, choose more. If they run ahead, choose less.") }
+            Section {
+                Toggle("Move the pointer to a monitor you focus", isOn: $model.movesPointer)
+            } footer: { Footnote("Focusing brings one monitor in front of you, at the size that fits your view.") }
+        }.formStyle(.grouped)
+    }
+}
+
+private struct ControlSettings: View {
+    @Bindable var model: AppModel
+    @State private var windowsAllowed = Windows.isAllowed
+    private let shortcuts = [
+        ("R", "Bring the monitors to where you look"), ("⇧ R", "The same, level with the horizon"), ("H", "Pause or show the picture"),
+        ("1 to 4", "Focus a monitor, again to leave"), ("F", "Focus the monitor you look at"), ("Tab", "Next monitor"),
+        ("P", "Bring the pointer to where you look"), ("G", "Glance at time, agents and music"), ("E", "Crisp text on or off"),
+        ("− and =", "Less or more look-ahead"), ("Escape", "Stop Horizon"),
+    ]
+    var body: some View {
+        Form {
+            Section {
+                ForEach(shortcuts, id: \.0) { LabeledContent($0.1, value: "⌃⌥ \($0.0)") }
+            } header: { Text("While Horizon is on") } footer: {
+                Footnote(model.refusedShortcuts > 0 ? "\(model.refusedShortcuts) of these are used by another app and will not work here." : "You never need these. Everything is in the window and the menu bar too.")
+            }
+            Section {
+                LabeledContent("Send the front window to a monitor", value: "⌃⌥⇧ 1 to 4")
+                LabeledContent("Bring it back to this Mac", value: "⌃⌥⇧ 0")
+                if !windowsAllowed { Button("Allow Horizon to move windows…") { Windows.request() } }
+            } header: { Text("Windows") } footer: {
+                Footnote(windowsAllowed ? "Horizon also puts windows back on their monitors when you start again." : "Needs Accessibility. Dragging windows between monitors works without it.")
             }
         }.formStyle(.grouped)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in windowsAllowed = Windows.isAllowed }
@@ -139,7 +173,7 @@ private struct AmbientSettings: View {
             Section {
                 Toggle("Quiet", isOn: Binding(get: { model.companion.isQuiet }, set: { model.companion.setQuiet($0) }))
                 Toggle("Know what Music and Spotify are playing", isOn: $model.showsMusic)
-            } header: { Text("Notes") } footer: { Footnote("Quiet holds every note back and gives you one summary afterwards.") }
+            } header: { Text("Notes in the glasses") } footer: { Footnote("Quiet holds every note back and gives you one summary afterwards.") }
             Section {
                 Toggle("Nod twice to open T3 Code, shake twice to dismiss", isOn: $model.usesGestures)
                 if model.usesGestures { Toggle("Use AirPods when the glasses give no motion", isOn: $model.usesAirPods) }
@@ -156,7 +190,7 @@ private struct AmbientSettings: View {
 private struct MacSettings: View {
     private let tips: [(String, String, String)] = [
         ("Keep the Dock and menu bar out of the way", "Turn on automatic hiding for both. Each monitor gains about a tenth of its height.", "com.apple.Desktop-Settings.extension"),
-        ("Give each monitor its own Spaces", "Turn on “Displays have separate Spaces” in Mission Control, so a full-screen app on one leaves the others alone.", "com.apple.Desktop-Settings.extension"),
+        ("Give each monitor its own Spaces", "Turn on “Displays have separate Spaces” under Mission Control, so a full-screen app on one leaves the others alone.", "com.apple.Desktop-Settings.extension"),
         ("Find the pointer", "Turn on “Shake mouse pointer to locate”, or make it larger, under Accessibility, Display, Pointer.", "com.apple.Accessibility-Settings.extension"),
     ]
     var body: some View {

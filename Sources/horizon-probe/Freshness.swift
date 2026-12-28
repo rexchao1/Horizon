@@ -40,7 +40,7 @@ enum Freshness {
         Motion(name: "glance, back after 2 s", seconds: 12, look: path([Step(at: 5, yaw: 44, pitch: 0, takes: 0.35, overshoot: 0.08), Step(at: 7.5, yaw: 0, pitch: 0, takes: 0.35, overshoot: 0.08)])),
         Motion(name: "sweep across all, 88°", seconds: 8, look: path(from: (-44, 0), [Step(at: 5, yaw: 44, pitch: 0, takes: 0.6, overshoot: 0.05)])),
         Motion(name: "Arc: far monitor, 88°", layout: MonitorLayout.presets[3], seconds: 8, look: path(from: (22, 0), [Step(at: 5, yaw: -66, pitch: 0, takes: 0.6, overshoot: 0.05)])),
-        Motion(name: "Quad: diagonal", layout: MonitorLayout.presets[2], seconds: 8, look: path(from: (-22, 0), [Step(at: 5, yaw: 22, pitch: 29, takes: 0.4, overshoot: 0.08)])),
+        Motion(name: "Quad: diagonal", layout: MonitorLayout.presets[2], seconds: 8, look: path(from: (-23.5, -14.5), [Step(at: 5, yaw: 23.5, pitch: 14.5, takes: 0.4, overshoot: 0.08)])),
         Motion(name: "slow pan, 10°/s", seconds: 16, look: { t in (min(max(t - 3, 0) * 10, 88) - 44, 0) }),
         Motion(name: "reversals", seconds: 9, look: path([Step(at: 5, yaw: 30, pitch: 0, takes: 0.3), Step(at: 5.2, yaw: -40, pitch: 0, takes: 0.35), Step(at: 5.5, yaw: 44, pitch: 5, takes: 0.4)])),
         Motion(name: "looking around, 20 s", seconds: 25, look: path((0..<11).map { i in

@@ -9,12 +9,13 @@ import SwiftUI
 
 /// What a glasses button, a shortcut or a voice command can do.
 enum HorizonAction: String, CaseIterable, Identifiable {
-    case none, recenter, focus, nextMonitor, glance, quiet, talk, playPause, nextTrack
+    case none, recenter, pause, focus, nextMonitor, glance, quiet, talk, playPause, nextTrack
     var id: String { rawValue }
     var title: String {
         switch self {
         case .none: "Nothing"
         case .recenter: "Recenter"
+        case .pause: "Pause or show the picture"
         case .focus: "Focus what I look at"
         case .nextMonitor: "Next monitor"
         case .glance: "Glance"
@@ -40,12 +41,15 @@ final class AppModel {
     private(set) var layouts: [MonitorLayout]
     private(set) var layout: MonitorLayout
     var selected = 0
+    /// The window shows what the glasses show instead of the map.
+    var showsPreview = false
+    /// Set only when drawing the interface to files.
+    @ObservationIgnored var pretend: Look?
+    /// The main window's, so that Undo in the menu works.
+    @ObservationIgnored var undo: UndoManager?
     private(set) var saveProblem: String?
     private(set) var glassesState = GlassesControl.State()
     private(set) var refusedShortcuts = 0
-    /// Not for the user to choose: Horizon draws, unless the glasses hold the picture themselves. Only a shortcut changes it, to
-    /// compare the two, and the next start forgets it.
-    var mode = TrackingMode.around { didSet { if session.isActive { session.setMode(mode) } } }
     var sharp: Bool { didSet { defaults.set(sharp, forKey: "sharp"); session.sharp = sharp } }
     var enhancesText: Bool { didSet { defaults.set(enhancesText, forKey: "enhancesText"); session.scene.enhancesText = enhancesText } }
     /// Milliseconds. See `PoseStore.displayLead`.
@@ -90,6 +94,8 @@ final class AppModel {
         session.scene.enhancesText = enhancesText
         session.movesPointer = movesPointer
         session.pose.displayLead = displayLead / 1000
+        // Who holds the picture still is no longer a choice.
+        defaults.removeObject(forKey: "mode")
         // Written by an earlier version, from the pose of the head. It made monitors swing.
         defaults.removeObject(forKey: "mountPitch")
         session.chosenGlasses = defaults.string(forKey: "chosenGlasses")
@@ -130,10 +136,27 @@ final class AppModel {
         session.apply(layout: layout, live: true)
     }
 
-    func commit() {
+    /// The same for several, because a monitor that grows pushes the others aside.
+    func update(_ l: MonitorLayout) { for p in l.placements where !layout.placements.contains(p) { update(p) } }
+
+    func commit(_ change: String = "Change monitors") {
+        // By its own number: undoing may lead back to a layout that is not shown now.
+        let before = store.layouts.first { $0.id == layout.id } ?? store.selected
         store.selected = layout
         layouts = store.layouts
         save()
+        rememberForUndo(before, change)
+    }
+
+    private func rememberForUndo(_ before: MonitorLayout, _ change: String) {
+        guard let undo, before != layout else { return }
+        undo.registerUndo(withTarget: self) { m in
+            MainActor.assumeIsolated {
+                m.layout = before
+                m.changed(change)
+            }
+        }
+        undo.setActionName(change)
     }
 
     func saveCopy(named name: String) {
@@ -143,32 +166,45 @@ final class AppModel {
         save()
     }
 
-    func rename(_ name: String) { layout.name = name; commit() }
+    func renameLayout(_ id: UUID, to name: String) {
+        store.rename(id, to: name)
+        layouts = store.layouts
+        if layout.id == id { layout.name = store.selected.name }
+        save()
+    }
 
-    func deleteLayout() {
-        store.deleteSelected()
+    /// Only the user's own; the built-in ones stay.
+    func deleteLayout(_ id: UUID) {
+        store.delete(id)
         layouts = store.layouts
         selectLayout(store.selectedID)
+    }
+
+    /// A built-in layout the user changed, as it came.
+    func putLayoutBack() {
+        guard let original = MonitorLayout.gallery.first(where: { $0.id == layout.id }) else { return }
+        layout = original
+        changed("Put layout back")
     }
 
     /// Also while running: the session makes the real monitor follow.
     func addMonitor() {
         guard let p = layout.next else { return }
         layout.placements.append(p)
+        changed("Add monitor")
         selected = p.slot
-        monitorsChanged()
     }
 
     func removeMonitor(_ slot: Int) {
         guard layout.placements.count > 1 else { return }
         layout.placements.removeAll { $0.slot == slot }
-        if selected == slot { selected = layout.placements.first?.slot ?? 0 }
-        monitorsChanged()
+        changed("Remove monitor")
     }
 
-    private func monitorsChanged() {
+    private func changed(_ what: String) {
+        if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
         session.apply(layout: layout)
-        commit()
+        commit(what)
         // Each monitor has its own.
         if session.isActive { registerHotKeys() }
     }
@@ -188,8 +224,7 @@ final class AppModel {
 
     func start() {
         isPaused = false
-        mode = .around
-        session.start(layout: layout, mode: mode)
+        session.start(layout: layout, mode: .around)
         guard session.isActive else { return }
         registerHotKeys()
         connectGlasses()
@@ -286,6 +321,7 @@ final class AppModel {
         switch action {
         case .none: break
         case .recenter: session.recenter()
+        case .pause: if session.isActive { isPaused.toggle() }
         case .focus: session.toggleFocus()
         case .nextMonitor: session.focusNext()
         case .glance: companion.glance()
@@ -296,9 +332,15 @@ final class AppModel {
         }
     }
 
+    static let standardLead = 12.0
+    static func leadInWords(_ ms: Double) -> String {
+        let steps = Int(((ms - standardLead) / 3).rounded())
+        return steps == 0 ? "standard" : "\(abs(steps)) \(abs(steps) == 1 ? "step" : "steps") \(steps > 0 ? "more" : "less")"
+    }
+
     private func changeLead(by step: Double) {
         displayLead = min(max(displayLead + step, 0), 48)
-        companion.say("Look-ahead \(Int(displayLead)) ms", "More if monitors trail behind your head, less if they run ahead.")
+        companion.say("Look-ahead: \(Self.leadInWords(displayLead))", "More if monitors trail behind your head, less if they run ahead.")
     }
 
     /// Only held while a session runs, so Horizon takes nothing from other apps the rest of the time.
@@ -311,10 +353,7 @@ final class AppModel {
             .init(code: kVK_ANSI_F): { [weak self] in self?.run(.focus) },
             .init(code: kVK_Tab): { [weak self] in self?.run(.nextMonitor) },
             .init(code: kVK_ANSI_G): { [weak self] in self?.run(.glance) },
-            .init(code: kVK_ANSI_S): { [weak self] in
-                guard let self else { return }
-                self.mode = self.session.scene.trackingMode == .steady ? .around : .steady
-            },
+            .init(code: kVK_ANSI_H): { [weak self] in self?.run(.pause) },
             .init(code: kVK_ANSI_E): { [weak self] in self?.enhancesText.toggle() },
             .init(code: kVK_ANSI_Minus): { [weak self] in self?.changeLead(by: -3) },
             .init(code: kVK_ANSI_Equal): { [weak self] in self?.changeLead(by: 3) },

@@ -21,7 +21,7 @@ struct Evaluation {
         let before = Displays.snapshot()
         var layout = MonitorLayout(name: "Eval", placements: [Placement(slot: 0, yaw: 0, pitch: 0)])
         while layout.placements.count < count, let next = layout.next { layout.placements.append(next) }
-        model.selectLayout(model.layouts[0].id)
+        model.selectLayout(MonitorLayout.one.id)
         if let l = options["look"] { return await look(before, l) }
         session.start(layout: layout, mode: .around)
         guard await until(20, { session.phase == .running }), await until(15, { session.scene.drawsWithHead }) else {
@@ -69,7 +69,7 @@ struct Evaluation {
             guard let id = session.glasses?.id else { return false }
             if id == filmed, camera?.hasEnded == false { return true }
             await camera?.stop()
-            let c = MonitorCapture(slot: 0, pixels: (960, 600), onFrame: { film.add($1) })
+            let c = MonitorCapture(slot: 0, pixels: (960, 600), onFrame: { film.add($1, at: $2) })
             guard let content = try? await SCShareableContent.current, (try? await c.start(displayID: id, content: content)) != nil else { return false }
             (camera, filmed) = (c, id)
             return true
@@ -91,12 +91,13 @@ struct Evaluation {
             say(ok, "\(name): \(blinks.count) blinks, \(jumps.count) jumps"
                 + (events.first.map { " (first after \(Int(($0.time - film.began) * 1000)) ms, \($0.cells) of 160 places)" } ?? "")
                 + (arrived ? "" : ", NEVER GOT THERE") + ", light \(String(format: "%.3f", light)), \(frames) new pictures, cpu \(Int(cpu))%")
+            if let e = events.first { print("     " + film.pace(around: e.time)) }
             film.save(folder.appendingPathComponent(kind + "-" + name.replacingOccurrences(of: " ", with: "-") + ".png"))
         }
         func change(_ slot: Int, _ edit: (inout Placement) -> Void) { var p = model.layout.placements.first { $0.slot == slot }!; edit(&p); model.update(p) }
         func all() -> Bool { session.isSettled && session.monitorIDs.count == model.layout.placements.count }
 
-        if kind == "2" { model.selectLayout(model.layouts[1].id) }
+        if kind == "2" { model.selectLayout(MonitorLayout.threeAndTop.id) }
         await step("start", 3, moving: true) { model.start() } _: { session.phase == .running && !session.scene.isPlacing && all() }
         guard session.phase == .running else { print("FAIL did not start: \(session.phase) \(session.advice ?? "")"); await session.stopAndWait(); exit(1) }
         print("     \(session.startTimes) | made in \(session.monitorAnswerTimes)")
@@ -108,15 +109,15 @@ struct Evaluation {
             await step("remove and add at once", 2) { model.addMonitor(); model.removeMonitor(1); model.addMonitor() } _: { all() }
             await step("bigger", 1, moving: true) { change(0) { $0.width *= 1.2 } }
             await step("other resolution") { change(0) { $0.resolution = .comfortable } } _: { all() }
-            await step("ultrawide") { change(0) { $0.reshape(.ultrawide) } } _: { all() }
+            await step("ultrawide", moving: true) { change(0) { $0.reshape(.ultrawide) } } _: { all() }
             await step("ultrawide other resolution") { change(0) { $0.resolution = .standard } } _: { all() }
-            await step("normal again") { change(0) { $0.reshape(.normal) } } _: { all() }
+            await step("normal again", moving: true) { change(0) { $0.reshape(.normal) } } _: { all() }
             await step("focus another", 1, moving: true) { session.focus(1) }
             await step("focus the first", 1, moving: true) { session.focus(0) }
             await step("focus off", 1, moving: true) { session.scene.clearFocus() }
-            await step("other layout", 2, moving: true) { model.selectLayout(model.layouts[1].id) } _: { all() }
-            await step("two layouts at once", 2, moving: true) { model.selectLayout(model.layouts[2].id); model.selectLayout(model.layouts[3].id) } _: { all() }
-            await step("back to desk", 2, moving: true) { model.selectLayout(model.layouts[1].id) } _: { all() }
+            await step("other layout", 2, moving: true) { model.selectLayout(MonitorLayout.threeAndTop.id) } _: { all() }
+            await step("two layouts at once", 2, moving: true) { model.selectLayout(MonitorLayout.four.id); model.selectLayout(MonitorLayout.two.id) } _: { all() }
+            await step("back to desk", 2, moving: true) { model.selectLayout(MonitorLayout.threeAndTop.id) } _: { all() }
             session.link.nod(to: 8)
             try? await Task.sleep(for: .seconds(1))
             await step("recentre", 1, moving: true) { session.recenter() }
@@ -189,10 +190,14 @@ private final class Film: @unchecked Sendable {
     var result: ([BlinkFinder.Event], Int) { lock.withLock { (finder.events, frames) } }
     /// How bright the last picture is on the whole.
     var light: Double { lock.withLock { brightness } }
-    private var brightness = 0.0
-    func startOver(moving: Bool) { lock.withLock { finder = BlinkFinder(moving: moving); frames = 0; began = CACurrentMediaTime() } }
+    private var brightness = 0.0, means: [(time: Double, light: Float)] = []
+    /// When each picture near that time was shown and how bright it was, to see what kind of fault it is.
+    func pace(around time: Double) -> String {
+        lock.withLock { means.filter { abs($0.time - time) < 0.12 }.map { String(format: "%.0f:%.3f", ($0.time - began) * 1000, $0.light) }.joined(separator: " ") }
+    }
+    func startOver(moving: Bool) { lock.withLock { finder = BlinkFinder(moving: moving); means = []; frames = 0; began = CACurrentMediaTime() } }
 
-    func add(_ b: CVPixelBuffer) {
+    func add(_ b: CVPixelBuffer, at time: Double) {
         CVPixelBufferLockBaseAddress(b, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
         let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
@@ -208,7 +213,7 @@ private final class Film: @unchecked Sendable {
             }
         }
         let mean = cells.reduce(0, +) / 160
-        lock.withLock { brightness = Double(mean); finder.add(cells, at: CACurrentMediaTime()); frames += 1; last = b }
+        lock.withLock { brightness = Double(mean); finder.add(cells, at: time); means.append((time, mean)); frames += 1; last = b }
     }
 
     func save(_ url: URL) {

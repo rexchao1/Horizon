@@ -178,7 +178,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
-        layer.displaySyncEnabled = screen == nil
+        layer.displaySyncEnabled = screen == nil || ProcessInfo.processInfo.environment["HORIZON_SYNC"] == "1"
     }
 
     var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }

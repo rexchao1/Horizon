@@ -301,15 +301,58 @@ final class LayoutStoreTests: XCTestCase {
         let b = LayoutStore(directory: dir)
         XCTAssertEqual(b.selected.name, "Mine")
         XCTAssertEqual(b.selected.placements[0].yaw, 12)
-        XCTAssertEqual(b.layouts.count, MonitorLayout.presets.count + 1)
+        XCTAssertEqual(b.layouts.count, MonitorLayout.gallery.count + 1)
+        XCTAssertEqual(b.layouts.first { $0.id == MonitorLayout.recommended.id }, .recommended)
     }
 
     func testDamagedFileIsKeptAside() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("{oops".utf8).write(to: dir.appendingPathComponent("layouts.json"))
         let s = LayoutStore(directory: dir)
-        XCTAssertEqual(s.layouts, MonitorLayout.presets)
+        XCTAssertEqual(s.layouts, MonitorLayout.gallery)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(s.recoveredFrom)), Data("{oops".utf8))
+    }
+
+    func testFilesFromBeforeTheGalleryKeepWhatTheUserMade() throws {
+        // As the first version left it on the wearer's Mac: Single was given a second monitor, the others are untouched.
+        var layouts = MonitorLayout.former
+        layouts[0].placements.append(Placement(slot: 1, yaw: 36, pitch: 8, distance: 1.1, width: 0.66))
+        layouts.append(MonitorLayout(name: "Reading", placements: [Placement(slot: 2, yaw: 5, pitch: 0)]))
+        func load(selected: UUID) throws -> LayoutStore {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try JSONEncoder().encode(LayoutStore.File(selected: selected, layouts: layouts)).write(to: dir.appendingPathComponent("layouts.json"))
+            return LayoutStore(directory: dir)
+        }
+        let s = try load(selected: layouts[0].id)
+        XCTAssertEqual(Array(s.layouts.prefix(MonitorLayout.gallery.count)), MonitorLayout.gallery)
+        XCTAssertEqual(s.layouts.dropFirst(MonitorLayout.gallery.count).map(\.name), ["My single", "Reading"])
+        XCTAssertEqual(s.selected.placements, layouts[0].placements)
+        try s.save()
+        let again = LayoutStore(directory: dir)
+        XCTAssertEqual(again.layouts, s.layouts)
+        XCTAssertEqual(again.selectedID, s.selectedID)
+        // The one no longer offered stays for someone who was using it.
+        XCTAssertEqual(try load(selected: layouts[3].id).selected.placements, layouts[3].placements)
+        XCTAssertEqual(try load(selected: layouts[2].id).selected, .four)
+    }
+
+    func testABuiltInLayoutCanBeChangedPutBackAndNotDeleted() throws {
+        let s = LayoutStore(directory: dir)
+        var l = MonitorLayout.two
+        l.placements[0].yaw = -30
+        s.selected = l
+        try s.save()
+        let b = LayoutStore(directory: dir)
+        XCTAssertEqual(b.selected, l)
+        XCTAssertTrue(LayoutStore.isChanged(b.selected))
+        b.delete(l.id)
+        XCTAssertEqual(b.selected, l)
+        // Kept under a name of its own, the built-in one is free again.
+        b.duplicateSelected(name: "Mine")
+        XCTAssertEqual(b.layouts.first { $0.id == l.id }, .two)
+        XCTAssertEqual(b.selected.placements, l.placements)
+        b.delete(b.selectedID)
+        XCTAssertEqual(b.layouts, MonitorLayout.gallery)
     }
 
     func testLayoutsWithoutAKnownResolutionStillLoad() throws {
@@ -439,6 +482,61 @@ final class UltrawideTests: XCTestCase {
     }
 }
 
+final class LayoutGeometryTests: XCTestCase {
+    /// As the eye sees it: a fine net of rays through one monitor, and none may meet another.
+    func coverEachOther(_ l: MonitorLayout) -> Bool {
+        let panels = SpatialScene(layout: l, optics: .xreal1S).panels(at: 0)
+        for a in panels { for b in panels where b.slot != a.slot {
+            for i in 0...40 { for j in 0...40 {
+                let c = a.corners, x = Double(i) / 40, y = Double(j) / 40
+                let ray = (c[0] * (1 - x) + c[1] * x) * (1 - y) + (c[2] * (1 - x) + c[3] * x) * y
+                let p = b.orientation.inverse.act(ray)
+                if p.z < 0, abs(p.x / -p.z * b.distance) < b.width / 2, abs(p.y / -p.z * b.distance) < b.height / 2 { return true }
+            } }
+        } }
+        return false
+    }
+
+    func testBuiltInMonitorsNeverCoverEachOtherAndTextIsSharp() {
+        for l in MonitorLayout.gallery {
+            XCTAssertFalse(coverEachOther(l), l.name)
+            for p in l.placements {
+                XCTAssertEqual(p.pixelsPerPoint(.xreal1S), 1, accuracy: 0.04, l.name)
+                if p.shape == .normal { XCTAssertLessThan(p.apparentWidthDegrees, Optics.xreal1S.horizontalFOVDegrees) }
+            }
+        }
+        // The net does find it: the four of earlier versions.
+        XCTAssertTrue(coverEachOther(MonitorLayout.former[2]))
+    }
+
+    func testAGrowingMonitorPushesTheOthersAside() {
+        for l in MonitorLayout.gallery { for p in l.placements { for size in [20.0, 41, 55, 70] {
+            var m = l
+            m.placements[m.placements.firstIndex { $0.slot == p.slot }!] = p.sized(size)
+            m = m.makingRoom(for: p.slot)
+            XCTAssertFalse(coverEachOther(m), "\(l.name), monitor \(p.slot + 1) at \(size)")
+            let q = m.placements.first { $0.slot == p.slot }!
+            XCTAssertEqual(q.yaw, p.yaw)
+            XCTAssertEqual(q.size, size, accuracy: 1e-9)
+        } } }
+        XCTAssertEqual(MonitorLayout.threeAndTop.makingRoom(for: 0), .threeAndTop)
+    }
+
+    func testDraggingSnapsGentlyAndDroppingOnAnotherSwaps() {
+        let l = MonitorLayout.two
+        func drag(_ yaw: Double, _ pitch: Double) -> Placement { l.snapped(Placement(slot: 2, yaw: yaw, pitch: pitch), reach: 1.5).placement }
+        XCTAssertEqual(drag(65.2, 1.1).pitch, 0)
+        XCTAssertEqual(drag(65.2, 1.1).yaw, 66, accuracy: 0.1)
+        XCTAssertEqual(drag(80, 9), Placement(slot: 2, yaw: 80, pitch: 9))
+        var m = l
+        m.placements[0].yaw = 18
+        let d = m.dropped(0, from: l.placements[0])
+        XCTAssertEqual(d.placements.map(\.yaw), [22, -22])
+        m.placements[0].yaw = -2
+        XCTAssertFalse(coverEachOther(m.dropped(0, from: l.placements[0])))
+    }
+}
+
 final class AddMonitorTests: XCTestCase {
     func testMonitorsAddedOneByOneNeverOverlap() {
         for preset in MonitorLayout.presets {
@@ -446,7 +544,7 @@ final class AddMonitorTests: XCTestCase {
             while let p = l.next {
                 for q in l.placements {
                     XCTAssertNotEqual(p.slot, q.slot)
-                    XCTAssertTrue(abs(p.pitch - q.pitch) > 20 || abs(p.yaw - q.yaw) > 40, "\(p) on \(q)")
+                    XCTAssertFalse(p.footprint.overlaps(q.footprint), "\(p) on \(q)")
                 }
                 l.placements.append(p)
             }

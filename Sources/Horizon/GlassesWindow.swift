@@ -34,6 +34,12 @@ final class GlassesWindow: NSWindow {
         }
     }
 
+    /// Where the display now is, counted from the top left of the main one as macOS itself does.
+    func cover(_ b: CGRect) {
+        let f = NSRect(x: b.minX, y: CGDisplayBounds(CGMainDisplayID()).height - b.maxY, width: b.width, height: b.height)
+        if f != frame { setFrame(f, display: false) }
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
