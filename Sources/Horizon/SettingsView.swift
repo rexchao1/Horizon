@@ -15,6 +15,12 @@ struct SettingsView: View {
     }
 }
 
+private struct Footnote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
 private struct PictureSettings: View {
     @Bindable var model: AppModel
     @State private var displays: [DisplayFacts] = []
@@ -33,20 +39,21 @@ private struct PictureSettings: View {
             Section {
                 Toggle("Extra-sharp text", isOn: $model.sharp).disabled(model.session.isActive)
                 Toggle("Move the pointer when focusing a monitor", isOn: $model.movesPointer)
-            } footer: { Text("Extra-sharp draws each monitor at twice its resolution. It takes effect at the next start.") }
+            } footer: { Footnote("Extra-sharp draws each monitor at twice its resolution. It takes effect at the next start.") }
             if model.session.glasses == nil {
                 Section("Glasses not found?") {
                     ForEach(displays.filter { !$0.isBuiltIn && !$0.isHorizon }, id: \.id) { d in
                         LabeledContent("\(d.name), \(d.pixelsWide) × \(d.pixelsHigh)") {
                             Button("These are my glasses") {
-                                model.session.manualGlasses = d.id
-                                model.defaults.set(NSNumber(value: d.id), forKey: "manualGlasses")
-                                model.session.refreshGlasses()
+                                model.chooseGlasses(d.name)
                             }
                         }
                     }
                     if displays.allSatisfy(\.isBuiltIn) { Text("No other display is connected.").foregroundStyle(.secondary) }
                 }
+            }
+            if let name = model.session.chosenGlasses {
+                Section { LabeledContent("Using “\(name)” as the glasses") { Button("Forget") { model.chooseGlasses(nil) } } }
             }
             if let f = model.glassesState.firmware { Section { LabeledContent("Glasses firmware", value: f) } }
         }.formStyle(.grouped).onAppear { displays = Displays.facts() }
@@ -66,14 +73,14 @@ private struct ControlSettings: View {
             Section {
                 ForEach(shortcuts, id: \.0) { LabeledContent($0.1, value: "⌃⌥ \($0.0)") }
             } header: { Text("Shortcuts, while Horizon is on") } footer: {
-                if model.refusedShortcuts > 0 { Text("\(model.refusedShortcuts) of these are used by another app and will not work here.") }
+                if model.refusedShortcuts > 0 { Footnote("\(model.refusedShortcuts) of these are used by another app and will not work here.") }
             }
             Section {
                 LabeledContent("Send the front window to a monitor", value: "⌃⌥⇧ 1 to 4")
                 LabeledContent("Bring it back to this Mac", value: "⌃⌥⇧ 0")
                 if !windowsAllowed { Button("Allow Horizon to move windows…") { Windows.request() } }
             } header: { Text("Windows") } footer: {
-                Text(windowsAllowed ? "Horizon also puts windows back on their monitors when you start again." : "Needs Accessibility. Dragging windows between monitors works without it.")
+                Footnote(windowsAllowed ? "Horizon also puts windows back on their monitors when you start again." : "Needs Accessibility. Dragging windows between monitors works without it.")
             }
             Section {
                 Toggle("Use the buttons on the glasses", isOn: $model.usesButtons)
@@ -86,7 +93,7 @@ private struct ControlSettings: View {
                 }
                 if let p = model.glassesState.buttonsProblem { Text(p).foregroundStyle(.secondary) }
             } header: { Text("Glasses buttons") } footer: {
-                Text("While this is on, the buttons no longer change brightness or mode. They return to normal when Horizon stops, even if it crashes. Not yet confirmed on the XREAL 1S.")
+                Footnote("While this is on, the buttons no longer change brightness or mode. They return to normal when Horizon stops, even if it crashes. Not yet confirmed on the XREAL 1S.")
             }
         }.formStyle(.grouped)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in windowsAllowed = Windows.isAllowed }
@@ -120,18 +127,18 @@ private struct AmbientSettings: View {
                     }.disabled(address.isEmpty || adding)
                 }
             } header: { Text("T3 Code agents") } footer: {
-                Text("Copy the MCP URL from T3 Code, Settings, Sharing & access, and choose Read only. A short note appears in the glasses when an agent needs you, fails or finishes.")
+                Footnote("Copy the MCP URL from T3 Code, Settings, Sharing & access, and choose Read only. A short note appears in the glasses when an agent needs you, fails or finishes.")
             }
             Section {
                 Toggle("Quiet", isOn: Binding(get: { model.companion.isQuiet }, set: { model.companion.setQuiet($0) }))
                 Toggle("Know what Music and Spotify are playing", isOn: $model.showsMusic)
-            } header: { Text("Notes") } footer: { Text("Quiet holds every note back and gives you one summary afterwards.") }
+            } header: { Text("Notes") } footer: { Footnote("Quiet holds every note back and gives you one summary afterwards.") }
             Section {
                 Toggle("Nod twice to open T3 Code, shake twice to dismiss", isOn: $model.usesGestures)
                 if model.usesGestures { Toggle("Use AirPods when the glasses give no motion", isOn: $model.usesAirPods) }
                 Toggle("Voice commands", isOn: Binding(get: { model.usesVoice }, set: { on in Task { await model.setVoice(on) } }))
             } header: { Text("Hands-free") } footer: {
-                Text("Head gestures only count for a few seconds after an agent asks for you. For voice, press ⌃⌥ V and speak; recognition stays on this Mac. A new shortcut works from the next start.")
+                Footnote("Head gestures only count for a few seconds after an agent asks for you. For voice, press ⌃⌥ V and speak; recognition stays on this Mac. A new shortcut works from the next start.")
             }
             if let p = model.companion.problem { Text(p).foregroundStyle(.secondary) }
         }.formStyle(.grouped)
@@ -159,7 +166,7 @@ private struct MacSettings: View {
                     Text("Firefox").fontWeight(.medium)
                     Text("Hide the sidebar and use one window per monitor. If pages look small, set Default zoom to 110% in Firefox’s settings.").font(.callout).foregroundStyle(.secondary)
                 }
-            } footer: { Text("These are suggestions. Horizon never changes them for you.") }
+            } footer: { Footnote("These are suggestions. Horizon never changes them for you.") }
         }.formStyle(.grouped)
     }
 }

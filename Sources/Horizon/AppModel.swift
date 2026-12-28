@@ -30,8 +30,8 @@ enum HorizonAction: String, CaseIterable, Identifiable {
 final class AppModel {
     let session: Session
     let companion: Companion
-    private(set) var layouts: [Layout]
-    private(set) var layout: Layout
+    private(set) var layouts: [MonitorLayout]
+    private(set) var layout: MonitorLayout
     var selected = 0
     private(set) var saveProblem: String?
     private(set) var glassesState = GlassesControl.State()
@@ -69,7 +69,8 @@ final class AppModel {
         buttonActions = (defaults.dictionary(forKey: "buttonActions") as? [String: String] ?? [:]).compactMapValues(HorizonAction.init)
         session.sharp = sharp
         session.movesPointer = movesPointer
-        session.manualGlasses = (defaults.object(forKey: "manualGlasses") as? NSNumber)?.uint32Value
+        session.chosenGlasses = defaults.string(forKey: "chosenGlasses")
+        session.refreshGlasses()
         if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
         session.onEnded = { [weak self] in self?.sessionEnded() }
     }
@@ -134,6 +135,13 @@ final class AppModel {
 
     // MARK: Session
 
+    /// By name, because macOS gives a display a new number when it is plugged in again.
+    func chooseGlasses(_ name: String?) {
+        defaults.set(name, forKey: "chosenGlasses")
+        session.chosenGlasses = name
+        session.refreshGlasses()
+    }
+
     var mount: SensorMount {
         get { SensorMount(pitchDegrees: defaults.double(forKey: "mountPitch")) }
         set { defaults.set(newValue.pitchDegrees, forKey: "mountPitch") }
@@ -168,11 +176,18 @@ final class AppModel {
     func level() { if let m = session.level() { mount = m } }
 
     private func startControl() {
-        let c = GlassesControl(onState: { [weak self] s in Task { @MainActor in self?.glassesState = s } },
+        let c = GlassesControl(onState: { [weak self] s in Task { @MainActor in self?.controlChanged(s) } },
                                onButton: { [weak self] p in Task { @MainActor in self?.pressed(p) } })
         control = c
         c.start()
         applyButtons()
+    }
+
+    /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
+    private func controlChanged(_ s: GlassesControl.State) {
+        let isNew = s.link == .connected && glassesState.link != .connected
+        glassesState = control == nil ? .init() : s
+        if isNew, usesButtons { control?.takeOverButtons() }
     }
 
     // MARK: Inputs

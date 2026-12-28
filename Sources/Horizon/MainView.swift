@@ -139,7 +139,7 @@ struct MainView: View {
                     Text("Larger text, 1680 × 1050").tag(Resolution.comfortable)
                     Text("Standard, 1920 × 1200").tag(Resolution.standard)
                     Text("More space, 2560 × 1600").tag(Resolution.spacious)
-                }.labelsHidden().fixedSize()
+                }.labelsHidden().frame(width: 216)
                 Text(legibility(p, optics)).font(.system(size: 12)).foregroundStyle(p.pixelsPerPoint(optics) < 0.8 ? Dusk.light : Dusk.soft)
             }
             HStack(spacing: 22) {

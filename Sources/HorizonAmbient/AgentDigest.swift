@@ -7,6 +7,11 @@ public struct AgentSummary: Sendable, Equatable {
     public var finishedSinceLook = 0
     /// Some machine is not answering, so the counts may be old.
     public var isStale = false
+
+    public init(working: Int = 0, waiting: Int = 0, finishedSinceLook: Int = 0, isStale: Bool = false) {
+        self.working = working; self.waiting = waiting
+        self.finishedSinceLook = finishedSinceLook; self.isStale = isStale
+    }
 }
 
 /// Something worth interrupting for. One notice carries everything that happened close together.

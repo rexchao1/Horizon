@@ -30,7 +30,7 @@ final class OpticsAndSceneTests: XCTestCase {
 
     func testNoPresetIsFullyVisibleWithFourMonitors() {
         // The field of view is finite: this pins the honest claim that at most two of four fit at once.
-        for layout in Layout.presets where layout.placements.count == 4 {
+        for layout in MonitorLayout.presets where layout.placements.count == 4 {
             let scene = SpatialScene(layout: layout, optics: optics)
             for yaw in stride(from: -90.0, through: 90, by: 5) {
                 let head = Angles.orientation(yawDegrees: yaw, pitchDegrees: 0)
@@ -47,7 +47,7 @@ final class OpticsAndSceneTests: XCTestCase {
 
     func testVisibilityNeverHidesSomethingInView() {
         // Brute force: sample rays through the view and check whatever they hit is called visible.
-        var scene = SpatialScene(layout: Layout.presets[1], optics: optics)
+        var scene = SpatialScene(layout: MonitorLayout.presets[1], optics: optics)
         scene.layout.placements.append(contentsOf: [])
         for yaw in stride(from: -180.0, to: 180, by: 7) {
             for pitch in [-50.0, -20, 0, 20, 50] {
@@ -68,12 +68,12 @@ final class OpticsAndSceneTests: XCTestCase {
     }
 
     func testBehindIsHidden() {
-        let scene = SpatialScene(layout: Layout.presets[0], optics: optics)
+        let scene = SpatialScene(layout: MonitorLayout.presets[0], optics: optics)
         XCTAssertEqual(SpatialScene.visibility(of: scene.panels(at: 0)[0], head: Angles.orientation(yawDegrees: 180, pitchDegrees: 0), optics: optics), .hidden)
     }
 
     func testFocusBringsMonitorToGazePixelExactAndRestores() {
-        var scene = SpatialScene(layout: Layout.presets[1], optics: optics)
+        var scene = SpatialScene(layout: MonitorLayout.presets[1], optics: optics)
         let before = scene.panels(at: 0)
         let head = Angles.orientation(yawDegrees: 20, pitchDegrees: -8)
         scene.setFocus(1, head: head, at: 10)
@@ -89,7 +89,7 @@ final class OpticsAndSceneTests: XCTestCase {
     }
 
     func testInterruptedFocusDoesNotJump() {
-        var scene = SpatialScene(layout: Layout.presets[1], optics: optics)
+        var scene = SpatialScene(layout: MonitorLayout.presets[1], optics: optics)
         scene.setFocus(1, head: Angles.orientation(yawDegrees: 0, pitchDegrees: 0), at: 0)
         let a = scene.panels(at: 0.05).first { $0.slot == 1 }!
         scene.clearFocus(at: 0.05)
@@ -114,9 +114,9 @@ final class ArrangementTests: XCTestCase {
     func testEveryPresetIsConnectedAndDoesNotOverlap() {
         let external = CGRect(x: 1728, y: -200, width: 2560, height: 1440)
         for others in [[], [external]] {
-            var mixed = Layout.presets
+            var mixed = MonitorLayout.presets
             for i in mixed.indices { for j in mixed[i].placements.indices { mixed[i].placements[j].resolution = Resolution.allCases[(i + j) % 4] } }
-            for layout in Layout.presets + mixed {
+            for layout in MonitorLayout.presets + mixed {
                 let plan = Arrangement.plan(placements: layout.placements, main: mac, others: others, glasses: CGSize(width: 1920, height: 1200))
                 XCTAssertEqual(plan.origins.count, layout.placements.count)
                 let rects = [mac] + others + layout.placements.map { CGRect(origin: plan.origins[$0.slot]!, size: CGSize(width: $0.resolution.pointsWide, height: $0.resolution.pointsHigh)) }
@@ -138,7 +138,7 @@ final class ArrangementTests: XCTestCase {
     }
 
     func testPointerOrderFollowsHeadOrder() {
-        let o = Arrangement.plan(placements: Layout.presets[1].placements, main: mac).origins
+        let o = Arrangement.plan(placements: MonitorLayout.presets[1].placements, main: mac).origins
         XCTAssertLessThan(o[1]!.x, o[0]!.x)
         XCTAssertLessThan(o[0]!.x, o[2]!.x)
         XCTAssertEqual(o[3]!.x, o[0]!.x)
@@ -160,14 +160,14 @@ final class LayoutStoreTests: XCTestCase {
         let b = LayoutStore(directory: dir)
         XCTAssertEqual(b.selected.name, "Mine")
         XCTAssertEqual(b.selected.placements[0].yaw, 12)
-        XCTAssertEqual(b.layouts.count, Layout.presets.count + 1)
+        XCTAssertEqual(b.layouts.count, MonitorLayout.presets.count + 1)
     }
 
     func testDamagedFileIsKeptAside() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("{oops".utf8).write(to: dir.appendingPathComponent("layouts.json"))
         let s = LayoutStore(directory: dir)
-        XCTAssertEqual(s.layouts, Layout.presets)
+        XCTAssertEqual(s.layouts, MonitorLayout.presets)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(s.recoveredFrom)), Data("{oops".utf8))
     }
 
@@ -177,7 +177,7 @@ final class LayoutStoreTests: XCTestCase {
     }
 
     func testImpossibleValuesAreRepaired() {
-        let l = Layout(name: "x", placements: [
+        let l = MonitorLayout(name: "x", placements: [
             Placement(slot: 9, yaw: 0, pitch: 0), Placement(slot: 1, yaw: 400, pitch: 500, distance: .nan, width: -1), Placement(slot: 1, yaw: 0, pitch: 0),
         ]).sanitized()
         XCTAssertEqual(l.placements, [Placement(slot: 1, yaw: 40, pitch: 60, distance: 1.6, width: 0.3)])

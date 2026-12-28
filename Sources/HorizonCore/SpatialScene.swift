@@ -38,7 +38,7 @@ public enum Visibility: Int, Comparable, Sendable {
 /// Focus brings one monitor to where the wearer is looking at pixel-exact size.
 /// The layout itself is never modified.
 public struct SpatialScene: Sendable {
-    public var layout: Layout
+    public var layout: MonitorLayout
     public var optics: Optics
     public static let transition: TimeInterval = 0.18
 
@@ -51,7 +51,7 @@ public struct SpatialScene: Sendable {
     }
     private var focus: Focus?
 
-    public init(layout: Layout, optics: Optics) {
+    public init(layout: MonitorLayout, optics: Optics) {
         self.layout = layout
         self.optics = optics
     }

@@ -24,12 +24,12 @@ final class SceneState: @unchecked Sendable {
     private var rehearsalHead = (yaw: 0.0, pitch: 0.0)
     private var note: (from: CFTimeInterval, until: CFTimeInterval)?
 
-    init(layout: Layout, pose: PoseStore) {
+    init(layout: MonitorLayout, pose: PoseStore) {
         scene = SpatialScene(layout: layout, optics: .xreal1S)
         self.pose = pose
     }
 
-    var layout: Layout {
+    var layout: MonitorLayout {
         get { lock.withLock { scene.layout } }
         set { lock.withLock { scene.layout = newValue } }
     }

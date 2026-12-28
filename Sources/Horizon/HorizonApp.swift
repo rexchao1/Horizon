@@ -61,13 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { model = try AppModel(directory: directory, defaults: defaults) } catch { failure = "Horizon cannot run on this Mac. \(error.localizedDescription)" }
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any window exists, so nothing appears on screen.
         if let i = CommandLine.arguments.firstIndex(of: "--render-ui"), i + 1 < CommandLine.arguments.count {
             NSApp.setActivationPolicy(.prohibited)
-            NSApp.windows.forEach { $0.orderOut(nil) }
             do { try drawInterface(to: URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)) } catch { print(error); exit(1) }
             exit(0)
         }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         model?.start(at: true)
         // Ctrl-C, kill and logout all go through the same orderly stop.
         for s in [SIGINT, SIGTERM, SIGHUP] {
@@ -82,16 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, !quitting else { return .terminateNow }
         quitting = true
-        Task {
-            // Never hang a logout: process exit undoes the displays anyway.
-            await withTaskGroup(of: Void.self) { g in
-                g.addTask { await model.quit() }
-                g.addTask { try? await Task.sleep(for: .seconds(8)) }
-                await g.next()
-                g.cancelAll()
-            }
-            sender.reply(toApplicationShouldTerminate: true)
-        }
+        // Never hang a logout: process exit undoes the displays anyway. Whichever ends first quits.
+        Task { await model.quit(); sender.reply(toApplicationShouldTerminate: true) }
+        Task { try? await Task.sleep(for: .seconds(8)); exit(0) }
         return .terminateLater
     }
 
@@ -117,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.selectLayout(l.id)
             try draw(MainView(model: model), size, "layout-\(l.name.lowercased())")
         }
-        model.selectLayout(Layout.presets[1].id)
+        model.selectLayout(MonitorLayout.presets[1].id)
         let c = model.session.compositor, target = c.makeOffscreenTarget(optics: .xreal1S)!, b = c.queue.makeCommandBuffer()!
         model.session.scene.turnRehearsal(yaw: 14, pitch: 4)
         c.setNote(NoteCard.make(title: "Checkout redesign is waiting for you", detail: "MacBook Pro", isUrgent: true))

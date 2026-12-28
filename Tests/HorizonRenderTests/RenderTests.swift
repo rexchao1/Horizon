@@ -31,7 +31,7 @@ final class RenderTests: XCTestCase {
         c.update(slot: 0, image: solid(1, 0, 0))
         c.update(slot: 2, image: solid(0, 0, 1))
         c.update(slot: 3, image: solid(0, 1, 0))
-        let panels = SpatialScene(layout: Layout.presets[1], optics: .xreal1S).panels(at: 0)
+        let panels = SpatialScene(layout: MonitorLayout.presets[1], optics: .xreal1S).panels(at: 0)
         // Between centre and right: red on the left of the view, blue on the right, a gap between.
         var (n, pixel) = try render(c, panels, Angles.orientation(yawDegrees: 23.5, pitchDegrees: 0))
         XCTAssertEqual(n, 2)
@@ -51,7 +51,7 @@ final class RenderTests: XCTestCase {
         let c = try Compositor()
         let picture = RehearsalPicture.make(slot: 0)
         c.update(slot: 0, image: picture)
-        var scene = SpatialScene(layout: Layout.presets[0], optics: .xreal1S)
+        var scene = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S)
         scene.setFocus(0, head: Angles.orientation(yawDegrees: 0, pitchDegrees: 0), at: 0)
         let (_, pixel) = try render(c, scene.panels(at: 1), Angles.orientation(yawDegrees: 0, pitchDegrees: 0))
         // One-point line pairs survive only if monitor pixels land on glasses pixels, upright.
@@ -66,6 +66,6 @@ final class RenderTests: XCTestCase {
         c.update(slot: 0, image: solid(1, 1, 1))
         XCTAssertEqual(c.version, v + 1)
         c.removeAllPictures()
-        XCTAssertEqual(try render(c, SpatialScene(layout: Layout.presets[0], optics: .xreal1S).panels(at: 0), simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)).0, 0)
+        XCTAssertEqual(try render(c, SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0), simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)).0, 0)
     }
 }

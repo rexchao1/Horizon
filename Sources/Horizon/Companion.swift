@@ -46,6 +46,12 @@ final class Companion {
     /// Only touches the Keychain if the user has added a machine before.
     func start(hasMachines: Bool, music: Bool) {
         if hasMachines { Task { await refreshMachines(); try? await t3.start() } }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.machines.isEmpty else { return }
+                Task { await self.monitor.resume() }
+            }
+        }
         setMusic(music)
     }
 
@@ -139,7 +145,7 @@ final class Companion {
         switch media.perform(command) {
         case .sent, .notRunning: problem = nil
         case .permissionDenied: problem = "Allow Horizon to control Music or Spotify in System Settings, Privacy & Security, Automation."
-        case .failed(let why): problem = "The player refused: \(why)"
+        case .failed(_, let code): problem = "The player did not accept that (error \(code))."
         }
     }
 
@@ -148,25 +154,34 @@ final class Companion {
     /// The glasses' own motion is used when there is some; AirPods stand in when there is not.
     func setGestures(_ on: Bool, airPods useAirPods: Bool) {
         gesturesOn = on
-        gestures.isArmed = false
-        session.pose.onMotion(on ? { [weak self] t, v in Task { @MainActor in self?.motion(t, v) } } : nil)
+        arm(false)
         if on, useAirPods {
             do { try airPods.start() } catch { problem = "AirPods motion is not available right now." }
         } else { airPods.stop() }
     }
 
+    /// Motion is only passed along during the few seconds a gesture could mean something.
+    private func arm(_ on: Bool) {
+        gestures.isArmed = on
+        guard on else { session.pose.onMotion(nil); return }
+        session.pose.onMotion { [weak self] t, v in
+            // The main queue keeps samples in order; separate tasks would not.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.motion(t, v) } }
+        }
+    }
+
     private func askForGesture(seconds: Double) {
-        gestures.isArmed = true
+        arm(true)
         answerDeadline?.cancel()
         answerDeadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            if !Task.isCancelled { self?.gestures.isArmed = false }
+            if !Task.isCancelled { self?.arm(false) }
         }
     }
 
     private func motion(_ time: Double, _ velocity: SIMD3<Double>) {
         guard gestures.isArmed, let g = gestures.add(time: time, angularVelocity: velocity) else { return }
-        gestures.isArmed = false
+        arm(false)
         session.scene.hideNote()
         // A nod only opens the app that is asking. It never answers an agent for the user.
         if g == .doubleNod { openT3() }

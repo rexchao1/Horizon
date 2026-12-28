@@ -80,7 +80,7 @@ func bench() throws {
         compositor.removeAllPictures()
         for slot in 0..<4 { compositor.update(slot: slot, image: RehearsalPicture.make(slot: slot, scale: scale)) }
         let target = compositor.makeOffscreenTarget(optics: .xreal1S)!
-        for preset in [Layout.presets[1], Layout.presets[2]] {
+        for preset in [MonitorLayout.presets[1], MonitorLayout.presets[2]] {
             var cpu = Timings(capacity: frames), gpu = Timings(capacity: frames)
             var drawn = 0, load = ProcessLoad()
             let scene = SpatialScene(layout: preset, optics: .xreal1S)
@@ -111,7 +111,7 @@ func renderStills() throws {
     let compositor = try Compositor()
     let scale = flag("hidpi") ? 2 : 1
     for slot in 0..<4 { compositor.update(slot: slot, image: RehearsalPicture.make(slot: slot, scale: scale)) }
-    var scene = SpatialScene(layout: Layout.presets[1], optics: .xreal1S)
+    var scene = SpatialScene(layout: MonitorLayout.presets[1], optics: .xreal1S)
     func still(_ name: String, _ yaw: Double, _ pitch: Double, at t: Double = 0) throws {
         let head = Angles.orientation(yawDegrees: yaw, pitchDegrees: pitch)
         let target = compositor.makeOffscreenTarget(optics: .xreal1S)!

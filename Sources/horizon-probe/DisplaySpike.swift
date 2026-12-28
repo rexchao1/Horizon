@@ -40,7 +40,7 @@ final class DisplaySpike {
         print("  Created in \(f((CACurrentMediaTime() - began) * 1000, 0)) ms: \(monitors.ids.sorted { $0.key < $1.key })")
         try? await Task.sleep(for: .seconds(1))
 
-        let layout = Layout(name: "spike", placements: Array(Layout.presets[1].placements.prefix(count)))
+        let layout = MonitorLayout(name: "spike", placements: Array(MonitorLayout.presets[1].placements.prefix(count)))
         let real = before.entries.map(\.bounds)
         let main = CGDisplayBounds(before.main)
         let plan = Arrangement.plan(placements: layout.placements, main: main, others: real.filter { $0 != main })
@@ -124,7 +124,7 @@ final class DisplaySpike {
         try? await Task.sleep(for: .seconds(1))
     }
 
-    private func measure(_ name: String, _ seconds: Double, _ layout: Layout, _ compositor: Compositor, _ captures: [Int: MonitorCapture]) async throws {
+    private func measure(_ name: String, _ seconds: Double, _ layout: MonitorLayout, _ compositor: Compositor, _ captures: [Int: MonitorCapture]) async throws {
         let scene = SpatialScene(layout: layout, optics: .xreal1S)
         let target = compositor.makeOffscreenTarget(optics: .xreal1S)!
         var load = ProcessLoad(), gpu = Timings()

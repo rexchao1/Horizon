@@ -4,7 +4,7 @@ import SwiftUI
 /// The space around the wearer, unrolled: left to right is turning the head, up is looking up.
 /// Monitors are drawn at their true apparent size and dragged into place.
 struct SkyMap: View {
-    let layout: Layout
+    let layout: MonitorLayout
     @Binding var selected: Int
     /// Head direction in degrees, or nil when nothing is moving it.
     var head: (yaw: Double, pitch: Double)

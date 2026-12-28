@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>app.horizon.mac</string>
+	<key>CFBundleName</key><string>Horizon</string>
+	<key>CFBundleExecutable</key><string>Horizon</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>GPL-3.0. Adapts parts of Pocket XR for Mac.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Horizon reads head motion from your glasses over their USB network link.</string>
+	<key>NSMotionUsageDescription</key><string>Horizon reads AirPods motion so you can nod or shake your head to answer a note.</string>
+	<key>NSAppleEventsUsageDescription</key><string>Horizon plays, pauses and skips in Music and Spotify when you ask it to.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Horizon listens only while you give a voice command.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Horizon turns your voice commands into actions, on this Mac.</string>
+</dict>
+</plist>

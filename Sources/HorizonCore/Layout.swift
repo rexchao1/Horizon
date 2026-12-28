@@ -71,7 +71,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct Layout: Codable, Equatable, Identifiable, Sendable {
+public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var placements: [Placement]
@@ -83,7 +83,7 @@ public struct Layout: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Drops impossible slots and duplicates, so a hand-edited or damaged file cannot break a session.
-    public func sanitized() -> Layout {
+    public func sanitized() -> MonitorLayout {
         var seen = Set<Int>()
         var copy = self
         copy.placements = placements
@@ -93,23 +93,23 @@ public struct Layout: Codable, Equatable, Identifiable, Sendable {
         return copy
     }
 
-    public static let presets: [Layout] = [
-        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, name: "Single", placements: [
+    public static let presets: [MonitorLayout] = [
+        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, name: "Single", placements: [
             Placement(slot: 0, yaw: 0, pitch: 0),
         ]),
-        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!, name: "Desk", placements: [
+        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!, name: "Desk", placements: [
             Placement(slot: 0, yaw: 0, pitch: 0),
             Placement(slot: 1, yaw: -47, pitch: 0),
             Placement(slot: 2, yaw: 47, pitch: 0),
             Placement(slot: 3, yaw: 0, pitch: 31),
         ]),
-        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!, name: "Quad", placements: [
+        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!, name: "Quad", placements: [
             Placement(slot: 0, yaw: -23.5, pitch: 0),
             Placement(slot: 1, yaw: 23.5, pitch: 0),
             Placement(slot: 2, yaw: -23.5, pitch: 31),
             Placement(slot: 3, yaw: 23.5, pitch: 31),
         ]),
-        Layout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!, name: "Arc", placements: [
+        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-000000000004")!, name: "Arc", placements: [
             Placement(slot: 0, yaw: -23.5, pitch: 0),
             Placement(slot: 1, yaw: 23.5, pitch: 0),
             Placement(slot: 2, yaw: -70.5, pitch: 0),
@@ -123,19 +123,19 @@ public final class LayoutStore {
     struct File: Codable {
         var version = 1
         var selected: UUID?
-        var layouts: [Layout]
+        var layouts: [MonitorLayout]
     }
 
     public let url: URL
-    public private(set) var layouts: [Layout]
+    public private(set) var layouts: [MonitorLayout]
     public private(set) var selectedID: UUID
     /// Set when an unreadable file was moved aside on load.
     public private(set) var recoveredFrom: URL?
 
     public init(directory: URL) {
         url = directory.appendingPathComponent("layouts.json")
-        layouts = Layout.presets
-        selectedID = Layout.presets[0].id
+        layouts = MonitorLayout.presets
+        selectedID = MonitorLayout.presets[0].id
         guard let data = try? Data(contentsOf: url) else { return }
         if let file = try? JSONDecoder().decode(File.self, from: data), file.version == 1 {
             var ids = Set<UUID>()
@@ -148,7 +148,7 @@ public final class LayoutStore {
         }
     }
 
-    public var selected: Layout {
+    public var selected: MonitorLayout {
         get { layouts.first { $0.id == selectedID } ?? layouts[0] }
         set {
             let value = newValue.sanitized()
@@ -160,8 +160,8 @@ public final class LayoutStore {
     public func select(_ id: UUID) { if layouts.contains(where: { $0.id == id }) { selectedID = id } }
 
     @discardableResult
-    public func duplicateSelected(name: String) -> Layout {
-        let copy = Layout(name: name, placements: selected.placements)
+    public func duplicateSelected(name: String) -> MonitorLayout {
+        let copy = MonitorLayout(name: name, placements: selected.placements)
         selected = copy
         return copy
     }

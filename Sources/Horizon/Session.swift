@@ -39,7 +39,7 @@ final class Session {
     @ObservationIgnored var movesPointer = true
     @ObservationIgnored var onEnded: (() -> Void)?
 
-    init(layout: Layout) throws {
+    init(layout: MonitorLayout) throws {
         compositor = try Compositor()
         scene = SceneState(layout: layout, pose: pose)
         link = GlassesLink(store: pose)
@@ -58,9 +58,9 @@ final class Session {
     // MARK: Start and stop
 
     /// Nothing about the Mac changes until this is called.
-    func start(layout: Layout, mode: TrackingMode, mount: SensorMount, manualGlasses: CGDirectDisplayID? = nil) {
+    func start(layout: MonitorLayout, mode: TrackingMode, mount: SensorMount) {
         guard !model.isActive else { return }
-        refreshGlasses(manual: manualGlasses)
+        refreshGlasses()
         guard ScreenRecording.isAllowed else {
             needsScreenRecording = true
             return
@@ -214,7 +214,7 @@ final class Session {
         guard let pixels = monitors.pixels(slot: slot) else { throw SystemError("Monitor \(slot + 1) has no size.") }
         let compositor = compositor
         let c = MonitorCapture(slot: slot, pixels: pixels, onFrame: { compositor.update(slot: $0, pixelBuffer: $1) },
-                               onStop: { slot, _ in Task { @MainActor [weak self] in self?.captureStopped(slot) } })
+                               onStop: { [weak self] slot, _ in Task { @MainActor in self?.captureStopped(slot) } })
         try await c.start(displayID: id, content: content)
         captures[slot] = c
     }
@@ -327,16 +327,15 @@ final class Session {
         displaysChanged()
     }
 
-    func refreshGlasses(manual: CGDirectDisplayID? = nil) {
+    func refreshGlasses() {
         let facts = Displays.facts()
-        let chosen = manual ?? manualGlasses
-        glasses = GlassesMatcher.find(in: facts) ?? facts.first { $0.id == chosen && !$0.isBuiltIn && !$0.isHorizon }
+        glasses = GlassesMatcher.find(in: facts) ?? facts.first { $0.name == chosenGlasses && !$0.isBuiltIn && !$0.isHorizon }
     }
-    @ObservationIgnored var manualGlasses: CGDirectDisplayID?
+    var chosenGlasses: String?
 
     // MARK: Actions
 
-    func apply(layout: Layout) {
+    func apply(layout: MonitorLayout) {
         let old = scene.layout
         scene.layout = layout
         // Moving a monitor is only a picture. A different resolution is a real display change.
