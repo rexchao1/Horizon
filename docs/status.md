@@ -38,6 +38,28 @@ even when nothing changes; the app does not, so its idle cost should be lower bu
 | Start, four monitors | 3.8 to 4.1 s, of which 1.6 s are fixed waits |
 | Memory, tool with four monitors | about 585 MB |
 
+### Fresh pictures on entering the view (simulated, not yet live)
+
+`horizon-probe freshness` runs scripted head motions through the real tracker, scene and policy, and assumes a stream takes the
+measured 59 or 109 ms to speed up. Time a monitor is in view before its stream is at full rate, worst case at 109 ms:
+
+| | Position only, every 50 ms | Forecast, every 8 ms |
+| --- | --- | --- |
+| Slow pan, calm glance (110°/s) | 171 ms | 0 |
+| Fast glance from rest (294°/s) | 158 ms | 70 ms |
+| Looking around for 20 s, mean | 130 ms | 12 ms |
+
+The fast glance from rest cannot reach zero this way: a direct neighbour is 2.3° to 2.5° outside the view, reached about 60 ms after the
+head starts. `standby: 0.06` in `SpatialScene.visibility` does reach it, by keeping three neighbours at full rate with a still head. Off.
+
+### Slow single monitors: what is known
+
+Not the copy to the GPU: with four 3840 × 2400 pictures at 60 a second the callback takes 0.2 ms and holds a buffer 4 ms, both at the 99th
+percentile (`horizon-probe freshness --feed`, no real capture). Suspected, unproven: a minimum frame interval of exactly 1/60 drops
+frames that come slightly early. It is now zero, the display's own rate. WindowServer's load is unmeasured.
+`MonitorCapture.Statistics` tells them apart: `shownInterval` long means macOS never made or dropped the frame; only `interval` long
+means it came late; `handling` is our own part.
+
 Not measured: head motion to light in the glasses, drift, and long sessions. All need the 1S.
 
 ## Guesses to settle on hardware

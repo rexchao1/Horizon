@@ -42,6 +42,8 @@ public final class PoseStore: @unchecked Sendable {
     public var mount: SensorMount { lock.withLock { tracker.mount } }
     public var isReady: Bool { lock.withLock { tracker.isReady } }
     public var age: CFTimeInterval { lock.withLock { arrival == 0 ? .infinity : CACurrentMediaTime() - arrival } }
+    /// rad/s about the head's own axes. Zero when the motion has stopped coming, so nothing is predicted from it.
+    public var angularVelocity: SIMD3<Double> { lock.withLock { CACurrentMediaTime() - arrival < 0.1 ? tracker.angularVelocity : .zero } }
     public var speed: Double { lock.withLock { tracker.angularSpeed } }
 }
 

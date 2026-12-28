@@ -35,6 +35,39 @@ public enum Visibility: Int, Comparable, Sendable {
     public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 }
 
+/// Where the head will be while a stream is being raised, from its speed and how that is changing.
+/// Speed alone is too late: neighbours are about 2.4° outside the view, reached 60 ms into a fast glance.
+public struct HeadForecast: Sendable {
+    public struct Pose: Sendable {
+        public var head: simd_quatd
+        public var ahead: TimeInterval
+    }
+
+    /// Raising a stream took 59 to 109 ms (docs/status.md); the rest is margin.
+    public var lead: TimeInterval = 0.16
+    private var acceleration = SIMD3<Double>.zero
+    private var last: (velocity: SIMD3<Double>, time: TimeInterval)?
+
+    public init() {}
+
+    /// `velocity` in rad/s about the head's own axes. Call it regularly, about every 8 ms.
+    public mutating func poses(head: simd_quatd, velocity: SIMD3<Double>, at time: TimeInterval) -> [Pose] {
+        if let last, time > last.time, time - last.time < 0.05 {
+            // Smoothed over about two calls, or the sensor's noise alone would reach a neighbour now and then.
+            let dt = time - last.time
+            acceleration += ((velocity - last.velocity) / dt - acceleration) * min(1, dt / 0.016)
+        } else { acceleration = .zero }
+        last = (velocity, time)
+        // Steps small enough that no monitor is jumped over on the way.
+        return (1...4).map { i in
+            let t = lead * Double(i) / 4
+            let turn = velocity * t + acceleration * t * t / 2, angle = simd_length(turn)
+            guard angle > 1e-6 else { return Pose(head: head, ahead: t) }
+            return Pose(head: head * simd_quatd(angle: min(angle, .pi / 2), axis: turn / angle), ahead: t)
+        }
+    }
+}
+
 /// Focus brings one monitor to where the wearer is looking at pixel-exact size.
 /// The layout itself is never modified.
 public struct SpatialScene: Sendable {
@@ -126,8 +159,21 @@ public struct SpatialScene: Sendable {
         return nil
     }
 
+    /// What capture should prepare for: a monitor the head is about to reach already counts as visible.
+    /// `standby` widens the view for a still head too, in tangents: 0.06 keeps the direct neighbours at full rate
+    /// all the time, the only way to have them fresh in a fast glance from rest. See docs/status.md for the price.
+    public func visibility(head: simd_quatd, forecast: [HeadForecast.Pose], at time: TimeInterval, standby: Double = 0) -> [Int: Visibility] {
+        var result = Dictionary(uniqueKeysWithValues: panels(at: time).map { ($0.slot, Self.visibility(of: $0, head: head, optics: optics, margin: standby)) })
+        for pose in forecast {
+            for panel in panels(at: time + pose.ahead) where result[panel.slot] != .visible {
+                if Self.visibility(of: panel, head: pose.head, optics: optics) == .visible { result[panel.slot] = .visible }
+            }
+        }
+        return result
+    }
+
     /// Conservative: it may call a hidden monitor visible, never the reverse.
-    public static func visibility(of panel: PanelState, head: simd_quatd, optics: Optics) -> Visibility {
+    public static func visibility(of panel: PanelState, head: simd_quatd, optics: Optics, margin: Double = 0) -> Visibility {
         let toHead = head.inverse
         let half = optics.halfTangents
         let corners = panel.corners.map { toHead.act($0) }
@@ -145,6 +191,6 @@ public struct SpatialScene: Sendable {
             xs.max()! > -half.x - margin && xs.min()! < half.x + margin &&
                 ys.max()! > -half.y - margin && ys.min()! < half.y + margin
         }
-        return overlaps(0) ? .visible : (overlaps(0.25) ? .near : .hidden)
+        return overlaps(margin) ? .visible : (overlaps(0.25) ? .near : .hidden)
     }
 }

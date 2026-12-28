@@ -18,6 +18,7 @@ final class SceneState: @unchecked Sendable {
     let pose: PoseStore
     private let lock = NSLock()
     private var scene: SpatialScene
+    private var forecast = HeadForecast()
     private var mode = TrackingMode.around
     private var steadySlot = 0
     private var live = false
@@ -103,13 +104,14 @@ final class SceneState: @unchecked Sendable {
         }
     }
 
+    /// For capture: also counts what the head is about to reach. Call it regularly, about every 8 ms.
     func visibility() -> [Int: Visibility] {
-        let now = CACurrentMediaTime(), h = head(at: now)
+        let now = CACurrentMediaTime(), h = head(at: now), velocity = usesGlassesMotion ? pose.angularVelocity : .zero
         return lock.withLock {
             if mode == .steady {
                 return Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, $0.slot == steadySlot ? .visible : .hidden) })
             }
-            return Dictionary(uniqueKeysWithValues: scene.panels(at: now).map { ($0.slot, SpatialScene.visibility(of: $0, head: h, optics: scene.optics)) })
+            return scene.visibility(head: h, forecast: forecast.poses(head: h, velocity: velocity, at: now), at: now)
         }
     }
 }

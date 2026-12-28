@@ -20,6 +20,11 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         /// Display time stamped by macOS to arrival here.
         public var delay = Timings()
         public var interval = Timings()
+        /// Between the times macOS stamped on the frames. Long here means the frame was never made or was
+        /// dropped by macOS; long only in `interval` means it was made in time and reached us late.
+        public var shownInterval = Timings()
+        /// Time spent in this callback, which holds up the next frame.
+        public var handling = Timings()
     }
 
     public let slot: Int
@@ -30,6 +35,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     private let lock = NSLock()
     private var stats = Statistics()
     private var lastArrival: Double = 0
+    private var lastShown: Double = 0
     private var stopping = false
     private var ended = false
     private struct Wanted: Equatable { var wide, high, rate: Int }
@@ -56,7 +62,8 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         c.height = w.high
         c.pixelFormat = kCVPixelFormatType_32BGRA
         c.colorSpaceName = CGColorSpace.sRGB
-        c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(w.rate))
+        // Zero means the display's own rate, which is 60. Asking for exactly 1/60 can drop a frame that comes slightly early.
+        c.minimumFrameInterval = w.rate >= 60 ? .zero : CMTime(value: 1, timescale: CMTimeScale(w.rate))
         c.queueDepth = 4
         c.showsCursor = true
         c.capturesAudio = false
@@ -141,10 +148,16 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         lock.withLock {
             stats.frames += 1
             stats.delay.add((now - shown) * 1000)
-            if lastArrival > 0 { stats.interval.add((now - lastArrival) * 1000) }
+            if lastArrival > 0 {
+                stats.interval.add((now - lastArrival) * 1000)
+                stats.shownInterval.add((shown - lastShown) * 1000)
+            }
             lastArrival = now
+            lastShown = shown
         }
         onFrame(slot, buffer)
+        let done = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        lock.withLock { stats.handling.add((done - now) * 1000) }
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {

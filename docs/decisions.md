@@ -30,7 +30,8 @@ Horizon is therefore GPL-3.0. It may be sold, with source. To close it, every fi
 ## 3. One capture stream per monitor
 
 Four streams, not one wide canvas, because each monitor keeps its own resolution and its own rate: 60 a second in view,
-10 just outside it, 1 behind you. Each stream is limited to one Horizon display, so nothing on the Mac's own screen is captured.
+10 just outside it, 1 behind you. A monitor the head is about to reach counts as in view: the gyroscope's speed and its change
+say where the head will be 160 ms on, longer than a stream takes to speed up. It slows down again after 3 s. Each stream is limited to one Horizon display, so nothing on the Mac's own screen is captured.
 
 ## 4. Displays are changed so that macOS undoes it
 

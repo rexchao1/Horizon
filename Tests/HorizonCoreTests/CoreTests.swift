@@ -104,7 +104,8 @@ final class OpticsAndSceneTests: XCTestCase {
         XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 1), [1: 60])
         XCTAssertEqual(p.update([0: .visible, 1: .visible], at: 1.5), [:])
         XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 2), [:])
-        XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 3.1), [0: 1])
+        XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 4.9), [:])
+        XCTAssertEqual(p.update([0: .hidden, 1: .visible], at: 5.1), [0: 1])
     }
 }
 
