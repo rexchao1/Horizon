@@ -77,9 +77,28 @@ creates them repeatedly to look for it. If it shows, run each session in a helpe
 
 ## 5. Text enhancement is on by default
 
-A monitor in space never lands pixel on pixel, so one sample per glasses pixel blurs small text. Horizon takes four samples from a sharper level and
-sharpens with a clamp that limits bright rims. It costs about 1 ms of GPU time a frame. Off in steady mode, where the picture is
-sent pixel for pixel. The glasses' own enhancement is a separate setting that Horizon does not touch.
+A monitor in space never lands pixel on pixel, so one sample per glasses pixel blurs small text. Horizon uses a bicubic filter (16 samples in one
+pass, 9 from a 1× source) as wide as 0.9 glasses pixels are on the monitor, in linear light, held close to the tones around. Judge changes with
+`horizon-probe text`, which compares with a real monitor in the same place, under real head motion. Tried and not taken:
+
+- **Four samples and a sharpening step** (before): halos, dark text on white 15% too thin, and up to a third more flicker as the head moves.
+- **Lanczos 3**: equal within 1%, with 36 to 49 samples instead of 16. **Filtering in gamma**: light text too thin, dark text too bold; a mix of both gains 5% for twice the samples.
+- **Making the 2× picture smaller first** and reading 9 samples of that: flicker 6 to 15% lower, but nearly twice the error and softer (86 and 80% instead of 93 and 89).
+- **Snapping the size to exactly 1:1** (1.235 m instead of 1.2): no difference (14.55 against 14.54), since it only holds straight ahead.
+- **Slopes from the exact perspective** instead of between neighbouring pixels: not built or measured. The size of a pixel changes by well under 0.1% from one to the next.
+
+Which level and how many samples is decided for the whole monitor, from its size, never per pixel: else a seam wanders over the text as the head turns.
+Off in steady mode, where the picture is sent pixel for pixel. The glasses' own enhancement is a separate setting that Horizon does not touch.
+
+### Warping in the bottom corners
+
+Most likely the glasses light their rows one after another, up to 8 ms from top to bottom, and the picture is right for the top. On the recorded head,
+turning faster than 20°/s, that alone puts the top corners 0.5 pixels off and the bottom ones 12 (28 at worst), which is what was reported.
+`ScanOut` draws each row for its own time and leaves 1. It is **off**: nobody has seen the 1S scan, and if all rows light together, or from the
+bottom, it makes things as bad or twice as bad. Test: `strength` 1, 0 and −1 while turning the head past a monitor's upright edge; it should stay upright.
+
+Not the lens: the factory data does hold a distortion grid (`display_distortion`), but on another 1S it is the same in all four corners (about 25 pixels), and
+its wearer saw straight lines without it and bent ones with it, either way round (kevindurb/xreal-linux, `docs/findings.md`). The glasses seem to correct it themselves.
 
 ## 6. Interface
 

@@ -8,6 +8,7 @@ import simd
 /// How well small text survives being drawn on a monitor in space while a real head moves. Offscreen only.
 ///
 ///     horizon-probe text [--out DIR] [--recording FILE] [--quick]
+///     horizon-probe text --time      only the GPU time
 ///     horizon-probe text --scan [--recording FILE] [--scan-time MS] [--read-to-shown MS]
 ///
 /// Every frame is drawn as the glasses would show it, then seen as an eye sees it that follows the monitor: blurred by the
@@ -18,6 +19,7 @@ func textQuality() throws {
     let out = option("out").map { URL(fileURLWithPath: $0, isDirectory: true) }
     if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
     let judge = try TextJudge()
+    if flag("time") { return judge.time() }
     print("""
     sharp    fine detail against the real monitor, 100% is equal
     strokes  how far thin strokes stand out from the ground, against the real monitor
@@ -36,7 +38,7 @@ func textQuality() throws {
         } } }
     }
     print("\nthe monitor's edge on black: crawl \(f(judge.edge(enhance: 1), 2))% of white")
-    if !flag("quick") || flag("time") { judge.time() }
+    if !flag("quick") { judge.time() }
 }
 
 final class TextJudge {
