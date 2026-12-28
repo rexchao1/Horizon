@@ -11,11 +11,14 @@ let package = Package(
         .target(name: "CVirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
         // Pure logic: no AppKit, no Metal, no I/O. Everything here is unit tested.
         .target(name: "HorizonCore", swiftSettings: swift5),
+        // Things shown around the screens: T3 Code agents and what is playing. No windows, no views.
+        .target(name: "HorizonAmbient", swiftSettings: swift5),
         .target(name: "HorizonRender", dependencies: ["HorizonCore"], swiftSettings: swift5),
         .target(name: "HorizonSystem", dependencies: ["HorizonCore", "CVirtualDisplay"], swiftSettings: swift5),
         .executableTarget(name: "Horizon", dependencies: ["HorizonCore", "HorizonRender", "HorizonSystem"], swiftSettings: swift5),
         .executableTarget(name: "horizon-probe", dependencies: ["HorizonCore", "HorizonRender", "HorizonSystem"], swiftSettings: swift5),
         .testTarget(name: "HorizonCoreTests", dependencies: ["HorizonCore"], resources: [.copy("Fixtures")], swiftSettings: swift5),
+        .testTarget(name: "HorizonAmbientTests", dependencies: ["HorizonAmbient"], resources: [.copy("Payloads")], swiftSettings: swift5),
         .testTarget(name: "HorizonRenderTests", dependencies: ["HorizonRender", "HorizonCore"], swiftSettings: swift5),
     ]
 )
