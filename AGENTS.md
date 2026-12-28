@@ -3,6 +3,7 @@
 - `docs/decisions.md`: read before changing tracking, capture, virtual displays, glasses control or licensing.
 - `docs/status.md`: read before claiming that something works; update it when you prove or disprove something.
 - `docs/hardware-test.md`: read when the glasses are connected.
+- `docs/comfort.md`: read before changing sizes, brightness, colours or default layouts.
 
 - `scripts/eval.sh`: run without arguments to read how the app judges itself, on the real glasses or on simulated ones
   (`horizon-probe simulate-glasses`), with nobody wearing them. Use it before asking someone to look.

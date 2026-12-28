@@ -25,8 +25,10 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
-| 16 | Text enhancement (⌃⌥E) | Measured offscreen, light text on dark only. Not yet judged in the glasses | `horizon-probe text --out DIR` |
+| 16 | Text enhancement (⌃⌥E) | New filter, measured offscreen, light and dark. Not yet judged in the glasses | `horizon-probe text --out DIR` |
 | 17 | Interface: layouts, map, glasses controls, menu bar panel | Every state drawn and viewed; layouts, snapping, making room, old files and undo tested. **Dragging, keyboard and the real menu bar panel not tried by hand** | `--render-ui`; tests |
+| 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen, off by default; whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
+| 19 | Soft white, warmth, opacity per monitor | Drawing **verified** offscreen; not in the app's settings | Render tests |
 
 ## Measured
 
@@ -48,8 +50,17 @@ the app. The tool redraws at up to 120 a second even when nothing changes; the a
 Where the start goes: creating the monitors 1.2 to 1.6 s, arranging them about 0.5 s, checking that it holds 0.1 to 0.25 s; streams and first
 pictures overlap with that. Created in parallel, the four finish roughly 250 ms after one another, so macOS appears to set them up in turn.
 
-Text enhancement, offscreen from a 2× source: 76% of the detail of a pixel-perfect picture instead of 55%, shimmer in motion 6.3% instead
-of 6.2%, drawing 1.28 ms instead of 0.25.
+Text enhancement, offscreen, 11 to 14 pt at the standard size, under the recorded head; 100% is a real monitor in the same place:
+
+| | Sharpness | Weight of the letters | Error | Halo | Flicker in motion |
+| --- | --- | --- | --- | --- | --- |
+| Light on dark, 2×: before, now | 104, 93% | 107, 104% | 3.2, 2.3% | 5.7, 1.4% | 4.05, 2.90% |
+| Dark on light, 2× | 94, 89% | 85, 101% | 2.3, 1.6% | 3.5, 0% | 3.20, 2.55% |
+| Light on dark, 1× | 95, 91% | 115, 105% | 5.1, 3.3% | 2.1, 1.6% | 2.87, 2.82% |
+| Dark on light, 1× | 85, 87% | 84, 97% | 3.6, 2.5% | 2.7, 1.8% | 2.54, 2.37% |
+
+Two monitors in view at 120 pictures a second: 1.13 ms of GPU time, before 1.56. The 99th percentile was 1.2 on a quiet Mac, before 2.6;
+with other work on the Mac it ran from 1.5 to 4.8, and from 2.1 to 4.2 for the plain picture. Under 3 is therefore **not proven** on a busy Mac. A monitor's edge flickers by 0.5% of white, before 1.0.
 
 Memory at 2×, from an offline stand-in for the live run: a second process owns the surfaces, as macOS does, and never
 rewrites one in use. It gave 579 MB for the old code, so it can be trusted to a few megabytes. Now 230 MB:

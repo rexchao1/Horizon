@@ -81,6 +81,38 @@ private final class Spares: @unchecked Sendable {
     }
 }
 
+/// What makes the picture easier on the eyes. Why, and which values: docs/comfort.md.
+public struct Comfort: Equatable, Sendable {
+    /// The lightest white, as a share of the glasses' light. 1 changes nothing; below, only bright pages get darker.
+    public var white = 1.0
+    /// 0 is the monitor's own white, 1 about 5000 K. For those who like it: it does not reduce eye strain.
+    public var warmth = 0.0
+    public init(white: Double = 1, warmth: Double = 0) { self.white = white; self.warmth = warmth }
+
+    fileprivate var tone: SIMD4<Float> {
+        let k = Float(min(max(warmth, 0), 1))
+        return SIMD4(1, 1 - 0.224 * k, 1 - 0.383 * k, Float(min(max(white, 0.1), 1)))
+    }
+}
+
+/// Rows of the glasses light up one after another, so a picture drawn for one head leans while the head turns.
+/// With this each row is drawn for the head at its own time. Whether the 1S needs it, and from which end it lights, is not known yet.
+public struct ScanOut: Equatable, Sendable {
+    /// Where the head will be when the last row lights up. `head` is then the one for the first row, so both are
+    /// predicted half a scan before and after the moment that was right for the whole picture.
+    public var headAtLastRow: simd_quatd
+    /// 0 draws everything for the head halfway, 1 corrects fully, −1 is for a panel that lights from the bottom.
+    public var strength: Double
+    public init(headAtLastRow: simd_quatd, strength: Double) { self.headAtLastRow = headAtLastRow; self.strength = strength }
+
+    /// The heads for the top and the bottom row. The middle row's never depends on the strength.
+    public func ends(from first: simd_quatd) -> (top: simd_quatd, bottom: simd_quatd) {
+        let middle = simd_slerp(first, headAtLastRow, 0.5), k = min(max(strength, -1), 1)
+        let low = simd_slerp(middle, headAtLastRow, abs(k)), high = simd_slerp(middle, first, abs(k))
+        return k < 0 ? (low, high) : (high, low)
+    }
+}
+
 /// Draws up to four monitor pictures for one head pose. Used unchanged by the glasses output,
 /// the on-screen preview, the offscreen benchmark and the tests.
 public final class Compositor: @unchecked Sendable {
@@ -110,10 +142,15 @@ public final class Compositor: @unchecked Sendable {
 
     private struct PanelUniform {
         var clipFromPanel: simd_float4x4
+        var clipFromPanelAtEnd: simd_float4x4
+        var tone: SIMD4<Float>
         var size: SIMD2<Float>
         var brightness: Float
+        var opacity: Float
         var glow: Float
         var enhance: Float
+        var pairs: Int32
+        var level: Int32
     }
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
@@ -247,10 +284,19 @@ public final class Compositor: @unchecked Sendable {
 
     // MARK: Drawing
 
+    /// How the text filter reads a picture: how many pairs of pixels each way, and at which of its levels.
+    /// Chosen for the whole monitor as seen from straight ahead, so that turning the head never switches it.
+    static func reading(pixelsWide: Int, panel: PanelState, optics: Optics) -> (pairs: Int32, level: Int32) {
+        var perPixel = Double(pixelsWide) * panel.distance / (panel.width * optics.focal.x), level: Int32 = 0
+        while perPixel > 3, level < 8 { perPixel /= 2; level += 1 }
+        return (perPixel <= 1.25 ? 3 : perPixel <= 2.3 ? 4 : 5, level)
+    }
+
     /// Encodes one view into `target`. Monitors outside the view cost nothing.
     @discardableResult
     public func encode(into target: MTLTexture, buffer: MTLCommandBuffer, panels: [PanelState], head: simd_quatd,
-                       optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, enhance: Double = 0, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
+                       optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, enhance: Double = 0,
+                       scanOut: ScanOut? = nil, comfort: Comfort = Comfort(), background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -260,22 +306,26 @@ public final class Compositor: @unchecked Sendable {
         encoder.label = "Monitors"
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentSamplerState(sampler, index: 0)
-        let clipFromWorld = optics.projection() * simd_double4x4(head.inverse)
+        let (top, bottom) = scanOut?.ends(from: head) ?? (head, head), head = simd_slerp(top, bottom, 0.5)
+        let atTop = optics.projection() * simd_double4x4(top.inverse), atBottom = optics.projection() * simd_double4x4(bottom.inverse)
         let current = lock.withLock { pictures }
         // Nothing drawn here is handed back for reuse before the GPU is done with it.
         buffer.addCompletedHandler { _ in withExtendedLifetime(current) {} }
         var drawn = 0
         for panel in panels {
-            guard let picture = current[panel.slot],
+            guard panel.opacity > 0, let picture = current[panel.slot],
                   SpatialScene.visibility(of: panel, head: head, optics: optics) == .visible else { continue }
-            var u = PanelUniform(clipFromPanel: Self.float(clipFromWorld * panel.model),
-                                 size: SIMD2(Float(panel.width), Float(panel.height)),
-                                 brightness: Float(panel.brightness), glow: panel.slot == highlighted ? 1 : 0, enhance: Float(enhance))
+            let (pairs, level) = Self.reading(pixelsWide: picture.full.width, panel: panel, optics: optics)
+            var u = PanelUniform(clipFromPanel: Self.float(atTop * panel.model), clipFromPanelAtEnd: Self.float(atBottom * panel.model),
+                                 tone: comfort.tone, size: SIMD2(Float(panel.width), Float(panel.height)),
+                                 brightness: Float(panel.brightness), opacity: Float(min(panel.opacity, 1)), glow: panel.slot == highlighted ? 1 : 0,
+                                 enhance: Float(enhance), pairs: pairs, level: level)
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentTexture(picture.full, index: 0)
             encoder.setFragmentTexture(picture.smaller.texture, index: 1)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            // Two corners for each edge between the shader's 32 bands.
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 66)
             drawn += 1
         }
         if noteOpacity > 0, let note = current[Self.noteSlot]?.full {
