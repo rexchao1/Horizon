@@ -6,9 +6,13 @@ cd "$(dirname "$0")/.."
 swift build --build-tests 2>&1 | grep -E "error:|Build " | sort -u
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 out=build/test; mkdir -p $out; rm -f $out/*
+run() { ( perl -e 'alarm 110; exec @ARGV' xcrun xctest "${@:2}" > "$out/$1.log" 2>&1 || echo "$1" >> $out/failed ) & }
 for b in .build/debug/*.xctest; do
     n=$(basename "$b" .xctest)
-    ( perl -e 'alarm 110; exec @ARGV' xcrun xctest "$b" > "$out/$n.log" 2>&1 || echo "$n" >> $out/failed ) &
+    # These wait for timeouts most of the time, so each class runs by itself.
+    if [ "$n" = HorizonGlassesTests ]; then
+        for c in $(sed -nE 's/^(final )?class ([A-Za-z0-9]+): XCTestCase.*/\2/p' Tests/$n/*.swift); do run "$n.$c" -XCTest "$n.$c" "$b"; done
+    else run "$n" "$b"; fi
 done
 ( perl -e 'alarm 110; exec @ARGV' swift test --skip-build --disable-xctest > $out/swift-testing.log 2>&1 || echo swift-testing >> $out/failed ) &
 wait

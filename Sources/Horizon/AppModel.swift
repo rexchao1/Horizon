@@ -63,7 +63,9 @@ final class AppModel {
     @ObservationIgnored private let hotKeys = HotKeys()
     @ObservationIgnored private var control: GlassesControl?
     @ObservationIgnored private var borrowed: Borrowed!
-    @ObservationIgnored private var givingBack: Task<Void, Never>?
+    /// Tests put a simulator here before `connectGlasses`.
+    @ObservationIgnored var controlEndpoint = ControlEndpoint.glasses
+    @ObservationIgnored private var calibration: GlassesCalibration?
 
     init(directory: URL, defaults: UserDefaults) throws {
         self.defaults = defaults
@@ -98,8 +100,7 @@ final class AppModel {
         borrowed = Borrowed(panel)
         session.onTick = { [weak self] now in
             guard let self else { return }
-            self.borrowed.look(away: self.session.isAway, at: now)
-            self.borrowed.tick(at: now)
+            self.borrowed.tick(away: self.session.isAway, at: now)
         }
         session.onStopping = { [weak self] in self?.borrowed.giveAllBack() }
         session.clearsWhenLookingAway = clearsWhenLookingAway
@@ -191,7 +192,10 @@ final class AppModel {
         session.start(layout: layout, mode: mode)
         guard session.isActive else { return }
         registerHotKeys()
-        if session.glasses != nil { startControl() }
+        connectGlasses()
+        if let calibration { session.use(calibration) }
+        tellWhoHolds()
+        applyButtons()
     }
 
     func stop() { session.stop() }
@@ -199,42 +203,54 @@ final class AppModel {
     private func sessionEnded() {
         hotKeys.unregister()
         isPaused = false
-        let old = control
-        control = nil
-        glassesState = .init()
-        // Waits for the glasses to take their buttons back, so not on the main thread.
-        if let old { givingBack = Task.detached { old.stop() } }
+        // The connection stays, for the glasses' settings.
+        control?.giveBackButtons()
+        control?.giveBackAll()
     }
 
     /// Returns once displays, buttons and streams are all as they were.
     func quit() async {
         if session.isActive { await session.stopAndWait() }
         companion.stopAll()
-        await givingBack?.value
+        // Waits for the glasses to take back what is theirs, so not on the main thread.
+        if let control { await Task.detached { control.stop() }.value }
     }
 
-
-    private func startControl() {
-        let c = GlassesControl(onState: { [weak self] s in Task { @MainActor in self?.controlChanged(s) } },
-                               onButton: { [weak self] p in Task { @MainActor in self?.pressed(p) } })
+    /// From launch to quit: the settings can be changed without a session. Without glasses it only looks for their network link
+    /// every few seconds.
+    func connectGlasses() {
+        guard control == nil else { return }
+        // In the order they happened, which separate tasks would not promise.
+        let c = GlassesControl(endpoint: controlEndpoint,
+                               onState: { [weak self] s in DispatchQueue.main.async { MainActor.assumeIsolated { self?.controlChanged(s) } } },
+                               onButton: { [weak self] p in DispatchQueue.main.async { MainActor.assumeIsolated { self?.pressed(p) } } })
         control = c
+        panel.connect(c)
         c.start()
-        applyButtons()
+    }
+
+    /// Silence says nothing new: they answer again once they are back.
+    private func tellWhoHolds() {
+        let s = glassesState
+        if s.anchorOn != nil || s.isUltrawide != nil { session.glassesHold = s.anchorOn == true || s.isUltrawide == true }
     }
 
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
     private func controlChanged(_ s: GlassesControl.State) {
         let isNew = s.link == .connected && glassesState.link != .connected
-        glassesState = control == nil ? .init() : s
-        if let c = glassesState.calibration { session.use(c) }
-        // Silence says nothing new: they answer again once they are back.
-        if s.anchorOn != nil || s.isUltrawide != nil { session.glassesHold = s.anchorOn == true || s.isUltrawide == true }
-        if isNew, usesButtons { control?.takeOverButtons() }
+        if glassesState != s { glassesState = s }
+        panel.update(s)
+        // Only when it is another one: using it starts the prediction of the head over.
+        if let c = s.calibration, c != calibration { calibration = c; session.use(c) }
+        tellWhoHolds()
+        if isNew { applyButtons() }
     }
 
     // MARK: Inputs
 
     func start(at launch: Bool) {
+        connectGlasses()
+        panel.followSound()
         companion.start(hasMachines: defaults.bool(forKey: "hasMachines"), music: showsMusic)
         applyGestures()
         if usesVoice { Task { if await !companion.enableVoice(true) { usesVoice = false } } }
@@ -258,9 +274,11 @@ final class AppModel {
         defaults.set(buttonActions.mapValues(\.rawValue), forKey: "buttonActions")
     }
 
-    private func applyButtons() { usesButtons ? control?.takeOverButtons() : control?.giveBackButtons() }
+    /// Without a session the buttons do what they always do.
+    private func applyButtons() { usesButtons && session.isActive && session.glasses != nil ? control?.takeOverButtons() : control?.giveBackButtons() }
 
     private func pressed(_ press: ButtonGesture) {
+        guard session.isActive else { return }
         if let id = Self.pressKinds.first(where: { $0.button == press.button && $0.kind == press.kind })?.id { run(buttonActions[id] ?? .none) }
     }
 

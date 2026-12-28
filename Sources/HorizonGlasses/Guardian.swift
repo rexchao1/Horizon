@@ -1,42 +1,97 @@
 import Darwin
 import Foundation
 
-/// The guardian's own work: hand the buttons back to the glasses.
-public enum ButtonRestorer {
-    /// Tries until the glasses say yes or `limit` seconds have passed.
-    public static func restore(_ endpoint: ControlEndpoint, limit: TimeInterval = 20) -> Bool {
-        let end = uptime() + limit
-        var id: UInt32 = 0
-        while uptime() < end {
-            id += 1
-            if (try? attempt(endpoint, id: id, until: min(end, uptime() + 2))) == true { return true }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        return false
+/// What Horizon has changed on the glasses by itself and must put back.
+struct Owed: Equatable {
+    /// A setting Horizon changed: what was there before, and what Horizon may have made of it. Anything else found there is the user's.
+    struct Loan: Equatable {
+        var former: Int
+        var values: Set<Int>
+    }
+    var buttons = false
+    var loans: [ControlWire.Setting: Loan] = [:]
+
+    var isNothing: Bool { self == Owed() }
+
+    /// One line for the guardian: "owe buttons 10023:2:0,1".
+    var line: String {
+        (["owe"] + (buttons ? ["buttons"] : []) + loans.sorted { $0.key.rawValue < $1.key.rawValue }
+            .map { "\($0.key.rawValue):\($0.value.former):\($0.value.values.sorted().map(String.init).joined(separator: ","))" }).joined(separator: " ") + "\n"
     }
 
-    private static func attempt(_ endpoint: ControlEndpoint, id: UInt32, until end: TimeInterval) throws -> Bool {
-        let socket = try ControlSocket(endpoint)
-        let write = ControlWire.Write.sceneMode(.glasses)
-        try socket.send(ControlWire.frame(write, id: id))
-        var framer = ControlWire.Framer()
-        while case let left = end - uptime(), left > 0 {
-            let bytes = waitReadable([socket.fd], timeout: left)[0] ? try socket.receive() : []
-            for case .answer(let a) in framer.append(bytes, at: uptime()) where a.id == id && a.type == write.type { return a.accepted }
+    init() {}
+    init?(line: some StringProtocol) {
+        let words = line.split(separator: " ")
+        guard words.first == "owe" else { return nil }
+        for w in words.dropFirst() {
+            if w == "buttons" { buttons = true; continue }
+            let p = w.split(separator: ":")
+            guard p.count == 3, let s = UInt16(p[0]).flatMap(ControlWire.Setting.init), let former = Int(p[1]), s.range.contains(former) else { return nil }
+            loans[s] = Loan(former: former, values: Set(p[2].split(separator: ",").compactMap { Int($0) }))
         }
-        return false
+    }
+}
+
+/// The guardian's own work: put back what Horizon left behind.
+enum Restorer {
+    /// Tries for `patience` seconds with glasses that are there, and waits up to `absence` for glasses that are not:
+    /// they keep their settings without power, so unplugging them must not make a change of Horizon's permanent.
+    static func restore(_ endpoint: ControlEndpoint, _ owed: Owed, patience: TimeInterval = 20, absence: TimeInterval = 600) -> Bool {
+        var left = owed, tried = 0.0
+        let end = uptime() + absence
+        while !left.isNothing, tried < patience, uptime() < end {
+            let began = uptime()
+            if let socket = try? ControlSocket(endpoint) {
+                try? attempt(Conversation(socket), &left)
+                if left.isNothing { return true }
+                Thread.sleep(forTimeInterval: 0.5)
+                tried += uptime() - began
+            } else { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        return left.isNothing
+    }
+
+    private static func attempt(_ c: Conversation, _ left: inout Owed) throws {
+        if left.buttons, try c.ask(.sceneMode(.glasses))?.accepted == true { left.buttons = false }
+        // Ultrawide last: the glasses are busy for seconds after it.
+        for (s, loan) in left.loans.sorted(by: { !$0.key.changesDisplay && $1.key.changesDisplay }) {
+            guard let now = try c.ask(s.query).flatMap(s.value) else { continue }
+            if now == loan.former || !loan.values.contains(now) { left.loans[s] = nil }
+            else if try c.ask(.setting(s, loan.former))?.accepted == true { left.loans[s] = nil }
+        }
+    }
+
+    /// One question after another.
+    private final class Conversation {
+        private let socket: ControlSocket
+        private var framer = ControlWire.Framer()
+        private var id: UInt32 = 0
+        init(_ socket: ControlSocket) { self.socket = socket }
+
+        func ask(_ q: ControlWire.Query) throws -> ControlWire.Answer? { id += 1; return try answer(ControlWire.frame(q, id: id), q.rawValue) }
+        func ask(_ w: ControlWire.Write) throws -> ControlWire.Answer? { id += 1; return try answer(ControlWire.frame(w, id: id), w.type) }
+
+        private func answer(_ frame: ControlWire.Frame, _ type: UInt16) throws -> ControlWire.Answer? {
+            try socket.send(frame)
+            let end = uptime() + 2
+            while case let left = end - uptime(), left > 0 {
+                let bytes = waitReadable([socket.fd], timeout: left)[0] ? try socket.receive() : []
+                for case .answer(let a) in framer.append(bytes, at: uptime()) where a.id == id && a.type == type { return a }
+            }
+            return nil
+        }
     }
 }
 
 /// The app's end of a running `horizon-guardian`. The guardian reads a pipe that only this process holds
-/// open, so however this process ends, the guardian sees the pipe close.
+/// open, so however this process ends, the guardian sees the pipe close, and puts back what it was last told of.
 final class Guardian {
     static let ready = "ready\n"
-    static let done = "done"
 
     /// The guardian's stdout: "ready" once it is on watch, closed if it dies.
     var output: Int32 { fromGuardian.fileHandleForReading.fileDescriptor }
     private(set) var isReady = false
+    private var told = Owed()
     private let process = Process()
     private let toGuardian = Pipe()
     private let fromGuardian = Pipe()
@@ -65,11 +120,15 @@ final class Guardian {
         return n > 0 || (n < 0 && errno == EINTR)
     }
 
-    /// `restored` false makes the guardian give the buttons back itself.
-    func finish(restored: Bool) {
-        if restored { try? toGuardian.fileHandleForWriting.write(contentsOf: Data(Self.done.utf8)) }
-        try? toGuardian.fileHandleForWriting.close()
+    /// Once this returns the pipe holds it, so it counts even if this process is killed at once.
+    func tell(_ owed: Owed) {
+        guard owed != told else { return }
+        told = owed
+        try? toGuardian.fileHandleForWriting.write(contentsOf: Data(owed.line.utf8))
     }
+
+    /// The guardian puts back what it was last told of, then ends.
+    func finish() { try? toGuardian.fileHandleForWriting.close() }
 }
 
 /// What `horizon-guardian` runs.
@@ -81,16 +140,12 @@ public enum GuardianMain {
         setsid()
         FileHandle.standardOutput.write(Data(Guardian.ready.utf8))
 
-        var heard = Data()
-        var bytes = [UInt8](repeating: 0, count: 64)
-        while true {
-            let n = read(STDIN_FILENO, &bytes, bytes.count)
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { break }
-            if heard.count < 64 { heard.append(contentsOf: bytes[0..<n]) }
+        var owed = Owed()
+        while let line = readLine(strippingNewline: false) {
+            // A line cut off by a kill was never acted on either: Horizon changes something only after telling.
+            if line.hasSuffix("\n"), let o = Owed(line: line.dropLast()) { owed = o }
         }
-        if heard == Data(Guardian.done.utf8) { return EX_OK }
-        return ButtonRestorer.restore(endpoint) ? EX_OK : EX_UNAVAILABLE
+        return Restorer.restore(endpoint, owed) ? EX_OK : EX_UNAVAILABLE
     }
 
     static func endpoint(_ arguments: [String]) -> ControlEndpoint? {

@@ -41,6 +41,7 @@ final class Session {
     @ObservationIgnored private var policy = CapturePolicy()
     @ObservationIgnored private(set) var window: GlassesWindow?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var isSlow = false
     @ObservationIgnored private var nextChecks: CFTimeInterval = 0
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var changedDisplays = false
@@ -685,6 +686,7 @@ final class Session {
 
     private func startTimer(slow: Bool = false) {
         timer?.invalidate()
+        isSlow = slow
         // Often, because a fast glance reaches the next monitor in 60 ms; and also while a menu is open or something is dragged.
         let t = Timer(timeInterval: slow ? 0.1 : 1.0 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         t.tolerance = slow ? 0.05 : 0.001
@@ -715,7 +717,6 @@ final class Session {
         // `tick` slows everything down once the picture is gone.
         scene.setDark(.paused, on, over: 0.3)
         guard !on, timer != nil else { return }
-        window?.surface.isAsleep = false
         startTimer()
     }
 
@@ -761,10 +762,7 @@ final class Session {
         let now = CACurrentMediaTime()
         desk.tick(at: now)
         watchTheHead(at: now)
-        if isPaused, let w = window, !w.surface.isAsleep, scene.isBlack {
-            w.surface.isAsleep = true
-            startTimer(slow: true)
-        }
+        if isPaused, !isSlow, scene.isBlack { startTimer(slow: true) }
         if phase == .running { for (slot, rate) in policy.update(scene.visibility(), at: now) { captures[slot]?.setRate(rate) } }
         // The rest is slower business.
         guard now >= nextChecks else { return }

@@ -20,6 +20,8 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 10 | Held by the X1's own anchor: one monitor, or two in Ultrawide | Drawing tested; **not tested on the glasses** | Tests; hardware test 5 |
 | 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
+| 12a | The glasses' settings: read, set, borrow, put back after stop, lost connection and `kill -9`; without a session too | Tested against a simulated 1S. On the 1S only reading, and writing the switch-off time. **Screen size and distance never seen on a 1S** | `scripts/test.sh`; `horizon-probe settings` |
+| 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |
 | 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
@@ -92,6 +94,7 @@ Not measured: head motion to light in the glasses, drift, and long sessions. All
 - Motion on 169.254.2.1:52998, about 1017 samples a second. Axes: right +X, up −Y, back −Z. Drivers for the One give inverted pitch.
 - Factory calibration of this pair: view 42.2 × 27.3°, 49.05° diagonal; sensor turned 0.6° down against the picture; gyro scale within 0.5%.
 - Buttons arrive as message 10030 even without taking them: 1 bottom, 2 rocker front, 3 rocker back, 4 top; state 1 down, 2 up.
+- Chip temperature (10121) is a 32-bit float, 46 °C. A value of 0 comes as an empty answer.
 - Firmware (10013), 3D (10273), ultrawide (10277) and anchor (10404) answer. Follow (10421) answers `1a 00`, which we cannot read, so
   Horizon cannot tell whether the glasses are in Follow.
 

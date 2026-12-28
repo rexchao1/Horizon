@@ -2,9 +2,9 @@ import Foundation
 import HorizonCore
 
 /// The glasses' control channel. Reads their settings and changes nothing until asked: the only writes are
-/// `takeOverButtons`, `giveBackButtons`, `follow`, `recentreCanvas` and `set`.
+/// `takeOverButtons`, `giveBackButtons`, `follow`, `recentreCanvas`, `set`, `borrow` and `giveBack`.
 ///
-/// Callbacks arrive on the control thread. Call `stop` when finished: it gives the buttons back.
+/// Callbacks arrive on the control thread. Call `stop` when finished: it gives back the buttons and what was borrowed.
 public final class GlassesControl: @unchecked Sendable {
     public enum Link: Equatable, Sendable {
         case off, noNetwork, connecting, connected
@@ -31,6 +31,14 @@ public final class GlassesControl: @unchecked Sendable {
         public var anchorOn: Bool?
         public var follow: Bool?
         public var settings: [ControlWire.Setting: Int] = [:]
+        /// How far the glasses let one go, where they say so. Differs between 2D, 3D and Ultrawide.
+        public var ranges: [ControlWire.Setting: ClosedRange<Int>] = [:]
+        /// Settings changed with `borrow`, and what will be put back.
+        public var borrowed: [ControlWire.Setting: Int] = [:]
+        /// The newest `set` of each setting that is over and read back. Until then `settings` may still hold an older value.
+        public var settled: [ControlWire.Setting: Int] = [:]
+        /// Percent, of the glasses' own speakers.
+        public var speakerVolume: Int?
         /// °C, of the X1.
         public var chipTemperature: Int?
         public var buttons = Buttons.glasses
@@ -62,6 +70,11 @@ public final class GlassesControl: @unchecked Sendable {
         var guardianStart = 5.0
         /// Asking the glasses again to take the buttons back.
         var giveBackAgain = 1.0
+        /// The glasses refuse changes for 3 to 5 s after one of their display.
+        var busy = 0.5
+        var busyLimit = 12.0
+        /// They take half a second to resize or move their screen.
+        var moving = 0.7
     }
 
     var timing = Timing()
@@ -75,6 +88,7 @@ public final class GlassesControl: @unchecked Sendable {
     private var session: ControlSession?
     private var current = State()
     private var doubles: Set<GlassesButton> = []
+    private var ticket = 0
 
     public init(endpoint: ControlEndpoint = .glasses, guardian: URL? = GlassesControl.bundledGuardian,
                 onState: @escaping @Sendable (State) -> Void = { _ in }, onButton: @escaping @Sendable (ButtonGesture) -> Void = { _ in }) {
@@ -131,8 +145,25 @@ public final class GlassesControl: @unchecked Sendable {
     /// Brings the glasses' own canvas in front of the head. Dropped if they are not connected.
     public func recentreCanvas() { post(.write(.recentreCanvas)) }
 
-    /// Read back afterwards, so `State.settings` says what the glasses made of it. Dropped if they are not connected.
-    public func set(_ s: ControlWire.Setting, to value: Int) { post(.write(.setting(s, value))) }
+    /// What the user wants. It stays when Horizon ends. Read back afterwards, so `State.settings` says what the glasses made of it,
+    /// once `State.settled` has reached the number returned here. Of several in a row only the last is sent.
+    /// Dropped if the glasses are not connected or do not have the setting.
+    @discardableResult
+    public func set(_ s: ControlWire.Setting, to value: Int) -> Int {
+        lock.withLock {
+            ticket += 1
+            session?.post(.set(s, value, ticket: ticket))
+            return ticket
+        }
+    }
+
+    /// What Horizon wants for now. What was there before is put back by `giveBack`, `stop`, the next connection if this one is
+    /// lost, and the guardian if Horizon is killed. If the user changes the setting meanwhile, here or on the glasses, theirs stays.
+    /// Waits until the glasses have answered. After a lost connection it must be asked again; see `State.borrowed`.
+    /// Not for screen size and distance.
+    public func borrow(_ s: ControlWire.Setting, to value: Int) { post(.borrow(s, value)) }
+    public func giveBack(_ s: ControlWire.Setting) { post(.giveBack(s)) }
+    public func giveBackAll() { post(.giveBack(nil)) }
 
     private func post(_ c: ControlSession.Command) { lock.withLock { session?.post(c) } }
 
