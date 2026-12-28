@@ -31,6 +31,7 @@ case "calibration": calibration()
 case "freshness": try Freshness.main()
 case "steadiness": try Steadiness.main(arguments.count > 1 ? arguments[1] : "")
 case "settings": try glassesSettings()
+case "sound": sound()
 case "simulate-glasses": try SimulatedGlasses.main()
 case "displays":
     guard flag("changes-my-displays") else {
@@ -60,6 +61,12 @@ default:
     horizon-probe control --seconds N [--take-buttons]
                                                Reads the glasses' settings and button presses. Only with
                                                --take-buttons does it change anything: Horizon gets the buttons, then gives them back.
+    horizon-probe settings [--set NAME=VALUE,...] [--save FILE] [--restore FILE]
+                                               The glasses' own settings. Reads only, unless told otherwise.
+    horizon-probe sound [--seconds N] [--try]  The Mac's sound outputs. --try changes volume and output for under a second.
+    horizon-probe simulate-glasses [--link-only]
+                                           Stands in for the glasses; run the others with HORIZON_GLASSES=simulated.
+                                           Adds a display unless --link-only.
     horizon-probe calibration                  What the factory measured on these glasses. Reads only; leaves out the serial number.
     horizon-probe displays --count N [--hidpi] [--cycles N] [--seconds N] [--hang] --changes-my-displays
                                                Creates real virtual monitors, measures them, removes them.
