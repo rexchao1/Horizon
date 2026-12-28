@@ -39,13 +39,14 @@ final class GlassesWindow: NSWindow {
     func appear(over seconds: Double) async {
         guard alphaValue < 1 else { return }
         let end = CACurrentMediaTime() + 0.3
-        while !isOnScreen, CACurrentMediaTime() < end { try? await Task.sleep(for: .milliseconds(5)) }
+        // Stopped on the way, it stays as it is: whoever stopped it fades it out from there.
+        while !isOnScreen, CACurrentMediaTime() < end { do { try await Task.sleep(for: .milliseconds(5)) } catch { return } }
         // By hand, because AppKit's own animation was seen to do it in one step.
         let began = CACurrentMediaTime()
         while seconds > 0, CACurrentMediaTime() < began + seconds {
             let x = (CACurrentMediaTime() - began) / seconds
             alphaValue = x * x * (3 - 2 * x)
-            try? await Task.sleep(for: .milliseconds(8))
+            do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
         }
         alphaValue = 1
     }

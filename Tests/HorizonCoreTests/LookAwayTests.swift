@@ -25,8 +25,8 @@ final class LookAwayTests: XCTestCase {
             let m = held ? nil : monitors(MonitorLayout.presets[1])
             let down = away(&d, m, seconds: 3) { (0, self.nod(0, -32, $0)) }
             let first = down.first { $0.1 }?.0 ?? 99
-            XCTAssertGreaterThan(first, 1.2)
-            XCTAssertLessThan(first, 1.6, "held \(held)")
+            XCTAssertGreaterThan(first, 1.6)
+            XCTAssertLessThan(first, 2.1, "held \(held)")
             XCTAssertTrue(down.last!.1)
             // Back before the head has arrived.
             let up = away(&d, m, seconds: 3, from: 3) { (0, self.nod(-32, 0, $0)) }
@@ -72,5 +72,28 @@ final class LookAwayTests: XCTestCase {
         _ = away(&d, m, usesMac: true, seconds: 4, from: 2) { _ in (0, -23) }
         XCTAssertEqual(try XCTUnwrap(d.macPitch), -23, accuracy: 0.1)
         XCTAssertTrue(away(&d, m, seconds: 2, from: 6) { _ in (0, -21) }.last!.1)
+    }
+
+    func testAGlanceDownChangesNothing() {
+        for held in [false, true] { for layout in MonitorLayout.presets {
+            var d = LookAway()
+            // Down in 0.4 s, 0.3 s there, and up again.
+            let r = away(&d, held ? nil : monitors(layout), seconds: 4) { t in (0, t < 1.7 ? self.nod(0, -32, t) : self.nod(-32, 0, t - 0.7)) }
+            XCTAssertFalse(r.contains { $0.1 }, "\(layout.name) held \(held)")
+        } }
+        // With the pointer on the Mac it is no glance.
+        var d = LookAway()
+        XCTAssertLessThan(away(&d, monitors(MonitorLayout.presets[1]), usesMac: true, seconds: 3) { (0, self.nod(0, -32, $0)) }.first { $0.1 }?.0 ?? 99, 1.5)
+    }
+
+    func testAMonitorBroughtUpBelowIsNotTheMac() {
+        var s = SpatialScene(layout: MonitorLayout.presets[1], optics: .xreal1S), d = LookAway()
+        s.place(yaw: 0, pitch: 0)
+        s.setFocus(0, head: Angles.orientation(yawDegrees: 0, pitchDegrees: -28), at: 0)
+        XCTAssertFalse(away(&d, s.directions, seconds: 5) { _ in (0, -28) }.contains { $0.1 })
+        XCTAssertTrue(away(&d, s.directions, seconds: 5, from: 5) { _ in (0, -58) }.last!.1)
+        s.clearFocus(at: 1)
+        d = LookAway()
+        XCTAssertTrue(away(&d, s.directions, seconds: 5) { _ in (0, -40) }.last!.1)
     }
 }

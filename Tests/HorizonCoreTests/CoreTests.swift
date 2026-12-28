@@ -98,10 +98,17 @@ final class OpticsAndSceneTests: XCTestCase {
     }
 
     /// Everything a frame shows, sampled 120 times a second: nothing may appear, vanish or move from one frame to the next.
+    /// A monitor dissolving to the front is there twice, and counts as one with what both let through.
+    func seen(_ scene: SpatialScene, at time: Double) -> [PanelState] {
+        scene.panels(at: time).reduce(into: []) { all, p in
+            guard let i = all.firstIndex(where: { $0.slot == p.slot && $0.picture == p.picture && $0.orientation == p.orientation }) else { return all.append(p) }
+            all[i].opacity = 1 - (1 - all[i].opacity) * (1 - p.opacity)
+        }
+    }
     func assertCalm(_ scene: SpatialScene, from: Double, _ what: String) {
-        var last = scene.panels(at: from)
+        var last = seen(scene, at: from)
         for i in 1...100 {
-            let now = scene.panels(at: from + Double(i) / 120)
+            let now = seen(scene, at: from + Double(i) / 120)
             for (some, others) in [(last, now), (now, last)] {
                 for a in some {
                     let b = others.first { $0.picture == a.picture && Angles.between($0.orientation, a.orientation) < 4 }
@@ -274,6 +281,18 @@ final class BlinkFinderTests: XCTestCase {
         for frame in [20, 48, 110] { XCTAssertGreaterThan(cuts { i, c in if i == frame { c = c.map { _ in 0 } } }, 0, "black at \(frame)") }
         // A quarter of the picture is enough.
         XCTAssertGreaterThan(cuts { i, c in if i == 48 { for k in 0..<80 where k % 16 < 8 { c[k] = 0 } } }, 0)
+        // As recorded on 28 December, brightness as a whole: the film was late now and then, and only two of these were faults.
+        func recorded(_ text: String) -> Int {
+            var f = BlinkFinder(moving: true)
+            let shown = text.split(separator: " ").map { $0.split(separator: ":").map { Double($0)! } }
+            for i in 0..<12 { f.add([Float](repeating: Float(shown[0][1]), count: 160), at: (shown[0][0] - Double(12 - i) * 8) / 1000) }
+            for p in shown { f.add([Float](repeating: Float(p[1]), count: 160), at: p[0] / 1000) }
+            return f.events.count
+        }
+        XCTAssertEqual(recorded("38:0.000 55:0.004 88:0.021 97:0.073 105:0.097 113:0.123 122:0.151 130:0.218 147:0.250 155:0.281 163:0.338 172:0.362 188:0.382 197:0.400 205:0.417 222:0.446 230:0.471 238:0.482 247:0.491"), 0, "look up again")
+        XCTAssertEqual(recorded("79:0.503 96:0.503 112:0.464 129:0.418 137:0.365 154:0.304 171:0.271 187:0.197 204:0.112 212:0.065 221:0.016 229:0.000"), 0, "not cool")
+        XCTAssertGreaterThan(recorded("1062:0.000 1078:0.000 1095:0.114 1112:0.175 1128:0.226 1145:0.272 1162:0.317 1178:0.357 1195:0.392 1212:0.423"), 0, "cool: the fade began before the window was there")
+        XCTAssertGreaterThan(recorded("213:0.598 221:0.598 229:0.598 238:0.000 246:0.000 254:0.000"), 0, "start: black at once")
         // A fade to black passes too.
         XCTAssertEqual(cuts { i, c in let k = Float(min(1, max(0, Double(i - 40) / 15))); c = c.map { $0 * (1 - k * k * (3 - 2 * k)) } }, 0)
     }

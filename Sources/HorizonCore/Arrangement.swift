@@ -11,6 +11,12 @@ public enum Arrangement {
         public var glasses: CGPoint?
     }
 
+    /// How far everything moves so that the Mac's own screen is the main display again. The glasses may have become it when they were
+    /// plugged in, or a monitor while the lid was closed. Another real screen the user chose stays the main one.
+    public static func shift(anchor: CGRect?, main: UInt32, glassesAndMonitors: Set<UInt32>) -> CGPoint {
+        anchor.map { glassesAndMonitors.contains(main) ? $0.origin : .zero } ?? .zero
+    }
+
     /// Without `main` the Mac's lid is closed, and the monitor nearest to straight ahead becomes the main display.
     public static func plan(placements: [Placement], main: CGRect?, others: [CGRect] = [], glasses: CGSize? = nil) -> Plan {
         guard !placements.isEmpty else { return Plan(origins: [:], glasses: nil) }

@@ -9,11 +9,13 @@ public struct BlinkFinder: Sendable {
     private var found: [Event] = []
     private var past: [(time: Double, cells: [Float])] = []
     private let isMoving: Bool
-    /// How fast each quarter of the picture changed at each time, in brightness per second, and in how many cells.
-    private var pace: [(time: Double, speed: [Double], leeway: Double, cells: Int)] = []
+    /// How much each quarter of the picture changed from one picture to the next, and in how many cells.
+    private var steps: [(time: Double, gap: Double, change: [Double], cells: Int)] = []
+    /// A picture of the film can show what was there this long before its time, so the next may show that much more change than its own.
+    static let lateness = 0.025
 
     /// `moving`: the picture as a whole slides, turns or fades to black, so each cell may come and go as things pass through it.
-    /// Then only the pace tells, give or take the 25 ms by which a picture of the film may be late: a cut, or one wrong picture, changes several times as much as the pictures around it.
+    /// Then only the pace tells: a cut, or one wrong picture, is more change at once than the movement around it makes in that time.
     public init(moving: Bool = false) { isMoving = moving }
 
     public var events: [Event] { isMoving ? cuts : found }
@@ -29,9 +31,9 @@ public struct BlinkFinder: Sendable {
         let changes = zip(last.cells, cells).map { abs($0 - $1) }
         if isMoving {
             // The grid is 16 wide.
-            var speed = [0.0, 0, 0, 0]
-            for (i, c) in changes.enumerated() { speed[(i < cells.count / 2 ? 0 : 2) + (i % 16 < 8 ? 0 : 1)] += Double(c) * 4 / Double(cells.count) / dt }
-            pace.append((time, speed, max(3, 1 + 0.025 / dt), changes.filter { $0 > 0.05 }.count))
+            var change = [0.0, 0, 0, 0]
+            for (i, c) in changes.enumerated() { change[(i < cells.count / 2 ? 0 : 2) + (i % 16 < 8 ? 0 : 1)] += Double(c) * 4 / Double(cells.count) }
+            steps.append((time, dt, change, changes.filter { $0 > 0.05 }.count))
             return
         }
         // A fade may use two or three refreshes when a picture of the film itself is missing; a jump shows more than that.
@@ -47,14 +49,26 @@ public struct BlinkFinder: Sendable {
     }
 
     private var cuts: [Event] {
-        pace.enumerated().compactMap { i, p in
-            // Pictures long before or after say nothing about the pace now: then nothing moved.
-            let near = (max(0, i - 4)...min(pace.count - 1, i + 4)).filter { $0 != i }
-            let isCut = p.speed.indices.contains { q in
-                let around = near.map { abs(pace[$0].time - p.time) < 0.15 ? pace[$0].speed[q] : 0 }.sorted()
-                return p.speed[q] > 1.5 + p.leeway * (around.isEmpty ? 0 : around[around.count / 2])
-            }
-            return isCut ? Event(time: p.time, blink: false, cells: p.cells) : nil
+        steps.indices.compactMap { i in
+            (0..<4).contains { isCut(i, $0) } ? Event(time: steps[i].time, blink: false, cells: steps[i].cells) : nil
         }
+    }
+
+    private func isCut(_ i: Int, _ q: Int) -> Bool {
+        let s = steps[i], change = s.change[q]
+        guard change > 0.0125 else { return false }
+        /// How fast it changes on one side of this step. Without the largest one, which may be the way back from a wrong picture.
+        func pace(_ near: some Collection<Int>) -> Double {
+            // Near only: something may pass through a quarter in less than a tenth of a second, and rest before and after that.
+            let some = near.filter { abs(steps[$0].time - s.time) < 0.06 }
+            guard let largest = some.max(by: { steps[$0].change[q] < steps[$1].change[q] }), some.count > 1 else { return 0 }
+            return some.filter { $0 != largest }.reduce(0) { $0 + steps[$1].change[q] } / some.reduce(0) { $0 + ($1 == largest ? 0 : steps[$1].gap) }
+        }
+        if change > 0.0125 + 1.8 * max(pace(0..<i), pace((i + 1)..<steps.count)) * (s.gap + Self.lateness) { return true }
+        // A movement begins slowly. One whose first pictures were never seen begins in its middle, at its own pace.
+        guard change > 0.03, !steps[..<i].contains(where: { s.time - $0.time < 0.08 && $0.change[q] > 0.004 }) else { return false }
+        var whole = 0.0, last = s.time
+        for t in steps[i...] where t.change[q] > 0.004 { if t.time - last > 0.08 { break }; whole += t.change[q]; last = t.time }
+        return change > 0.16 * whole
     }
 }

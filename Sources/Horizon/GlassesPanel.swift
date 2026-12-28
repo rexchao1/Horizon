@@ -22,6 +22,8 @@ final class GlassesPanel {
     /// 0 to 1, of the chosen output. Nil when it has no volume of its own.
     private(set) var volume: Double?
     var isConnected: Bool { !values.isEmpty }
+    /// How often the connection was lost. What was borrowed before is then the user's again and has to be asked for anew.
+    @ObservationIgnored private(set) var losses = 0
 
     @ObservationIgnored private weak var control: GlassesControl?
     @ObservationIgnored private var sound: SoundOutput?
@@ -64,7 +66,10 @@ final class GlassesPanel {
         // Borrowed settings outlive a connection, so only those the glasses have reported count.
         var new = s.settings
         for (setting, theirs) in s.borrowed where new[setting] != nil { new[setting] = theirs }
-        if new.isEmpty { waiting = [:] }
+        if new.isEmpty {
+            waiting = [:]
+            if isConnected { losses += 1 }
+        }
         for (setting, ticket) in waiting {
             if s.settled[setting, default: 0] >= ticket { waiting[setting] = nil } else { new[setting] = values[setting] }
         }

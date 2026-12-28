@@ -40,6 +40,8 @@ final class SceneState: @unchecked Sendable {
     private var note: (from: CFTimeInterval, until: CFTimeInterval)?
     private var dark: Set<Dark> = []
     private var veil = Glide(1), noteVeil = Glide(1)
+    /// The edge light of each monitor that has or had one.
+    private var glows: [Int: Glide] = [:]
     /// Takes the head's lean out when the monitors are let go in front of it, and gives it back slowly.
     private var lean = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), leaning = Glide(1)
     /// What the glasses' own chip held before, while the next is dissolving over it.
@@ -249,8 +251,11 @@ final class SceneState: @unchecked Sendable {
                 return input
             }
             let h = lockedHead(at: time), panels = scene.panels(at: time)
-            let highlighted = scene.focusedSlot == nil ? scene.gazedSlot(head: h, at: time) : nil
-            var input = FrameInput(panels: finish(panels), head: h, optics: scene.optics, highlighted: panels.last { $0.slot == highlighted }?.picture,
+            let gazed = scene.focusedSlot == nil ? scene.gazedSlot(head: h, at: time) : nil
+            if let gazed, glows[gazed] == nil { glows[gazed] = Glide(glows.isEmpty ? 1 : 0) }
+            for slot in glows.keys { glows[slot]!.go(to: slot == gazed ? 1 : 0, at: time, over: 0.2) }
+            let lit = panels.map { var p = $0; p.glow = glows[p.slot]?.value(at: time) ?? 0; return p }
+            var input = FrameInput(panels: finish(lit), head: h, optics: scene.optics, highlighted: nil,
                               animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
             input.comfort = ease
             if live, rows != 0 {

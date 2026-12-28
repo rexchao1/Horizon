@@ -12,7 +12,8 @@ public struct LookAway: Sendable {
     /// Without knowing the Mac's place: this far below the lowest edge, where little of the monitor is left in view.
     static let usual = 9.0
     static let nearest = 5.0, furthest = 12.0
-    static let dwell = 0.12
+    /// Longer than a glance at the keyboard or the clock, which is to change nothing. With the pointer moving there it is no glance.
+    static let dwell = 0.6, dwellWithPointer = 0.12
     private var since: TimeInterval?
     private var pointing: TimeInterval?
     /// While the glasses hold the picture nobody says where it is: where the head has rested, which rises quickly and sinks slowly.
@@ -57,7 +58,7 @@ public struct LookAway: Sendable {
             let ahead = max(0, pitchSpeed) * 0.08
             if min(nearest, below) - ahead < needed - 3 { isAway = false; since = nil }
         } else if below > needed, nearest > needed, abs(pitchSpeed) < 60 {
-            if let since { isAway = time - since >= Self.dwell } else { since = time }
+            if let since { isAway = time - since >= (usesMac ? Self.dwellWithPointer : Self.dwell) } else { since = time }
         } else { since = nil }
 
         // Someone who moves the pointer there with a still head, looking below the monitors, looks at it.
