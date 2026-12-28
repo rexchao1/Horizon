@@ -114,10 +114,12 @@ final class ArrangementTests: XCTestCase {
     func testEveryPresetIsConnectedAndDoesNotOverlap() {
         let external = CGRect(x: 1728, y: -200, width: 2560, height: 1440)
         for others in [[], [external]] {
-            for layout in Layout.presets {
+            var mixed = Layout.presets
+            for i in mixed.indices { for j in mixed[i].placements.indices { mixed[i].placements[j].resolution = Resolution.allCases[(i + j) % 4] } }
+            for layout in Layout.presets + mixed {
                 let plan = Arrangement.plan(placements: layout.placements, main: mac, others: others, glasses: CGSize(width: 1920, height: 1200))
                 XCTAssertEqual(plan.origins.count, layout.placements.count)
-                let rects = [mac] + others + plan.origins.values.map { CGRect(origin: $0, size: CGSize(width: 1920, height: 1200)) }
+                let rects = [mac] + others + layout.placements.map { CGRect(origin: plan.origins[$0.slot]!, size: CGSize(width: $0.resolution.pointsWide, height: $0.resolution.pointsHigh)) }
                 for (i, a) in rects.enumerated() { for b in rects[(i + 1)...] { XCTAssertTrue(a.intersection(b).isEmpty, layout.name) } }
                 // Reachable: grow each rectangle by one point and flood fill.
                 var reached: Set<Int> = [0], frontier = [0]
@@ -167,6 +169,11 @@ final class LayoutStoreTests: XCTestCase {
         let s = LayoutStore(directory: dir)
         XCTAssertEqual(s.layouts, Layout.presets)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(s.recoveredFrom)), Data("{oops".utf8))
+    }
+
+    func testLayoutsWithoutAKnownResolutionStillLoad() throws {
+        let old = #"{"slot":1,"yaw":5,"pitch":0,"distance":1.6,"width":1.3,"resolution":"holographic"}"#
+        XCTAssertEqual(try JSONDecoder().decode(Placement.self, from: Data(old.utf8)).resolution, .standard)
     }
 
     func testImpossibleValuesAreRepaired() {
@@ -231,6 +238,13 @@ final class GlassesMatcherTests: XCTestCase {
     func testOnlyNamedGlassesMatch() {
         XCTAssertNil(GlassesMatcher.find(in: [display("Color LCD", 3456, 2234, builtIn: true), display("Horizon 1", 1920, 1200, horizon: true), display("DELL U2415", 1920, 1200)]))
         XCTAssertNotNil(GlassesMatcher.find(in: [display("XREAL 1S", 1920, 1200)]))
+    }
+
+    func testGlassesModeIsNativeAtTheHighestOfferedRate() {
+        let o = [ModeOffer(width: 1920, height: 1080, pixelWidth: 1920, refreshRate: 120), ModeOffer(width: 1920, height: 1200, pixelWidth: 1920, refreshRate: 60),
+                 ModeOffer(width: 1920, height: 1200, pixelWidth: 1920, refreshRate: 120), ModeOffer(width: 960, height: 600, pixelWidth: 1920, refreshRate: 120)]
+        XCTAssertEqual(ModeChoice.glasses(o), 2)
+        XCTAssertNil(ModeChoice.glasses([o[0]]))
     }
 
     func testSignals() {

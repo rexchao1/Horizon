@@ -92,6 +92,15 @@ final class HeadTrackerTests: XCTestCase {
         XCTAssertLessThan(Angles.between(t.orientation(), Angles.orientation(yawDegrees: 0, pitchDegrees: 0)), 0.1)
     }
 
+    func testSlowUnevenTurnIsNotLearnedAsBias() {
+        var t = HeadTracker()
+        simulate(&t, from: 0, seconds: 3, pose: still())
+        // Speeds up gently from rest: quiet within each half second, different between them.
+        simulate(&t, from: 3, seconds: 4) { Angles.orientation(yawDegrees: 0.35 * $0 * $0, pitchDegrees: 0) }
+        XCTAssertEqual(Angles.yawPitch(of: t.orientation()).yaw, 5.6, accuracy: 0.3)
+        XCTAssertLessThan(simd_length(t.bias), 0.002)
+    }
+
     func testRecenterKeepsPitchTrue() {
         var t = HeadTracker()
         simulate(&t, from: 0, seconds: 1, pose: still(0, 15))

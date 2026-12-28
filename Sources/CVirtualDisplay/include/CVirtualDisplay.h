@@ -12,12 +12,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) CGDirectDisplayID displayID;
 
-/// `width` and `height` are in points. With `hiDPI`, the backing store is twice that.
+/// `sizes` are the resolutions macOS will offer, in points (NSSize values), the largest anywhere
+/// in the list. With `hiDPI`, each is also offered with twice the pixels.
 /// `terminated` runs on the main queue if WindowServer takes the display away.
 - (nullable instancetype)initWithName:(NSString *)name
                                serial:(uint32_t)serial
-                                width:(uint32_t)width
-                               height:(uint32_t)height
+                                sizes:(NSArray<NSValue *> *)sizes
                                 hiDPI:(BOOL)hiDPI
                           refreshRate:(double)refreshRate
                            terminated:(void (^)(void))terminated

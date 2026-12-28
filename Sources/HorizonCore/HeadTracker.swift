@@ -9,7 +9,7 @@ public struct SensorMount: Codable, Equatable, Sendable {
 
     /// One series: right = −X, up = −Y, back = +Z. Two independent drivers agree and the recorded
     /// stream is consistent with it. Unverified on the 1S.
-    var toHead: simd_quatd {
+    public var toHead: simd_quatd {
         simd_quatd(angle: pitchDegrees * .pi / 180, axis: SIMD3(1, 0, 0)) * simd_quatd(angle: .pi, axis: SIMD3(0, 0, 1))
     }
 }
@@ -35,11 +35,13 @@ public struct HeadTracker: Sendable {
     private var accelSum = SIMD3<Double>.zero
     private var windowStart = 0.0
     private var hasBias = false
+    private var previousMean: SIMD3<Double>?
 
     static let gravity = 9.81
     static let stillWindow = 0.5
     /// rad/s of spread within a window; the recorded stream shows about 0.01 when held still.
     static let stillSpread = 0.02
+    static let restAgreement = 0.003
     /// A still head cannot be told from a very slow turn, so only accept plausible bias.
     static let plausibleBias = 0.05
 
@@ -89,6 +91,9 @@ public struct HeadTracker: Sendable {
             if sine > 1e-9 {
                 // Slow while moving, when the accelerometer also feels the motion itself.
                 let gain = isStill ? 1.0 : 0.25
+                // Lasting disagreement with gravity is gyro bias. This covers pitch and roll only:
+                // the error never has a component about the vertical.
+                if simd_length(rate) < 1 { bias -= world.inverse.act(axis) * 0.03 * dt }
                 world = simd_quatd(angle: asin(min(1, sine)) * min(1, gain * dt), axis: axis / sine) * world
             }
         }
@@ -143,10 +148,13 @@ public struct HeadTracker: Sendable {
         let spread = max(0, variance.max()).squareRoot()
         isStill = n > 20 && spread < Self.stillSpread && simd_length(mean) < Self.plausibleBias
             && abs(simd_length(accelSum / n) - Self.gravity) < 0.6
-        if isStill {
-            bias += (mean - bias) * (hasBias ? 0.2 : 1)
+        // One quiet window can be a slow, smooth turn, and learning that as bias makes the view
+        // drift. A resting sensor repeats the same reading; two windows must agree.
+        if isStill, let previous = previousMean, simd_length(mean - previous) < Self.restAgreement {
+            bias += ((mean + previous) / 2 - bias) * (hasBias ? 0.2 : 1)
             hasBias = true
         }
+        previousMean = isStill ? mean : nil
         resetWindow(at: time)
     }
 }

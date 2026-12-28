@@ -92,7 +92,7 @@ public struct SpatialScene: Sendable {
                                    distance: p.distance, width: p.width, brightness: 1)
             if let focus, k > 0 {
                 if p.slot == focus.slot {
-                    let exact = optics.pixelExactWidth(distance: p.distance, pointsWide: Slots.pointsWide)
+                    let exact = optics.fillingWidth(distance: p.distance)
                     state.orientation = simd_slerp(state.orientation, focus.orientation, k)
                     state.width += (exact - state.width) * k
                 } else {
@@ -106,6 +106,12 @@ public struct SpatialScene: Sendable {
             if b.slot == focus?.slot { return true }
             return a.distance > b.distance
         }
+    }
+
+    /// One monitor filling the view, fixed to the head: for when the glasses' own chip holds the picture.
+    public func steadyPanel(_ slot: Int) -> [PanelState] {
+        guard layout.placements.contains(where: { $0.slot == slot }) else { return [] }
+        return [PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1)]
     }
 
     /// The monitor under the centre of view.

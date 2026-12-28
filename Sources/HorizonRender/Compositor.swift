@@ -14,6 +14,12 @@ public enum CompositorError: LocalizedError {
     }
 }
 
+/// Keeps a captured frame alive until the GPU has read it.
+private struct Held: @unchecked Sendable {
+    let texture: CVMetalTexture
+    let buffer: CVPixelBuffer
+}
+
 /// Draws up to four monitor pictures for one head pose. Used unchanged by the glasses output,
 /// the on-screen preview, the offscreen benchmark and the tests.
 public final class Compositor: @unchecked Sendable {
@@ -83,7 +89,8 @@ public final class Compositor: @unchecked Sendable {
         CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixelBuffer, nil, Self.pixelFormat,
                                                   CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer), 0, &ref)
         guard let ref, let source = CVMetalTextureGetTexture(ref) else { return }
-        copy(source, to: slot) { _ in withExtendedLifetime((ref, pixelBuffer)) {} }
+        let held = Held(texture: ref, buffer: pixelBuffer)
+        copy(source, to: slot) { _ in withExtendedLifetime(held) {} }
     }
 
     /// Takes a picture drawn by the app itself, for rehearsal and tests.

@@ -46,3 +46,29 @@ public enum GlassesMatcher {
         return .other("\(d.pixelsWide) × \(d.pixelsHigh)")
     }
 }
+
+public struct ModeOffer: Equatable, Sendable {
+    public var width: Int
+    public var height: Int
+    public var pixelWidth: Int
+    public var refreshRate: Double
+    public init(width: Int, height: Int, pixelWidth: Int, refreshRate: Double) {
+        self.width = width
+        self.height = height
+        self.pixelWidth = pixelWidth
+        self.refreshRate = refreshRate
+    }
+}
+
+public enum ModeChoice {
+    /// Native 1920 × 1200 at the highest rate offered. Nil leaves the glasses as they are:
+    /// Horizon never asks for a mode the glasses did not offer.
+    public static func glasses(_ offers: [ModeOffer]) -> Int? {
+        offers.indices.filter { offers[$0].width == 1920 && offers[$0].height == 1200 && offers[$0].pixelWidth == 1920 }
+            .max { offers[$0].refreshRate < offers[$1].refreshRate }
+    }
+
+    public static func monitor(_ offers: [ModeOffer], _ r: Resolution, sharp: Bool) -> Int? {
+        offers.indices.first { offers[$0].width == r.pointsWide && offers[$0].height == r.pointsHigh && offers[$0].pixelWidth == r.pointsWide * (sharp ? 2 : 1) }
+    }
+}

@@ -59,20 +59,48 @@ public enum Displays {
         })
     }
 
-    /// Moves only the given displays, for this app's lifetime only: `.forAppOnly` is undone
-    /// by WindowServer when the process ends, including after a crash.
-    public static func arrange(_ origins: [CGDirectDisplayID: CGPoint]) throws {
+    static func offers(_ id: CGDirectDisplayID) -> ([CGDisplayMode], [ModeOffer]) {
+        // Without this option macOS leaves out the 2x modes.
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []).filter { $0.isUsableForDesktopGUI() }
+        return (modes, modes.map { ModeOffer(width: $0.width, height: $0.height, pixelWidth: $0.pixelWidth, refreshRate: $0.refreshRate) })
+    }
+
+    /// One change to several displays at once, so the screens blink once. `.forAppOnly` means
+    /// WindowServer undoes it when the process ends, including after a crash.
+    public struct Change {
+        public var origins: [CGDirectDisplayID: CGPoint] = [:]
+        public var modes: [CGDirectDisplayID: CGDisplayMode] = [:]
+        public var unmirror: [CGDirectDisplayID] = []
+        public init() {}
+        public var isEmpty: Bool { origins.isEmpty && modes.isEmpty && unmirror.isEmpty }
+    }
+
+    public static func apply(_ change: Change) throws {
+        guard !change.isEmpty else { return }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { throw SystemError("macOS would not start arranging displays.") }
-        for (id, origin) in origins {
-            let result = CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
-            guard result == .success else {
-                CGCancelDisplayConfiguration(config)
-                throw SystemError("macOS refused to place display \(id) (error \(result.rawValue)).")
-            }
+        var result = CGError.success
+        for id in change.unmirror where result == .success { result = CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay) }
+        for (id, mode) in change.modes where result == .success { result = CGConfigureDisplayWithDisplayMode(config, id, mode, nil) }
+        for (id, p) in change.origins where result == .success { result = CGConfigureDisplayOrigin(config, id, Int32(p.x), Int32(p.y)) }
+        guard result == .success else {
+            CGCancelDisplayConfiguration(config)
+            throw SystemError("macOS refused the display arrangement (error \(result.rawValue)).")
         }
-        let result = CGCompleteDisplayConfiguration(config, .forAppOnly)
+        result = CGCompleteDisplayConfiguration(config, .forAppOnly)
         guard result == .success else { throw SystemError("macOS refused the display arrangement (error \(result.rawValue)).") }
+    }
+
+    /// Returns displays to the arrangement the user saved. Changes nothing the user set.
+    public static func restoreSaved() { CGRestorePermanentDisplayConfiguration() }
+
+    /// The mode the glasses should run in, or nil if they are already in it or do not offer it.
+    public static func glassesMode(_ id: CGDirectDisplayID) -> CGDisplayMode? {
+        let (modes, offers) = offers(id)
+        guard let i = ModeChoice.glasses(offers) else { return nil }
+        let now = CGDisplayCopyDisplayMode(id)
+        return now?.width == modes[i].width && now?.height == modes[i].height && now?.refreshRate == modes[i].refreshRate ? nil : modes[i]
     }
 }
 
@@ -93,10 +121,11 @@ public final class VirtualMonitors {
     public init() {}
     public nonisolated static var isSupported: Bool { HZVirtualDisplay.isSupported() }
 
-    public func create(slot: Int, hiDPI: Bool) async throws {
+    public func create(slot: Int, resolution: Resolution, sharp: Bool) async throws {
         guard displays[slot] == nil else { return }
-        let display = try HZVirtualDisplay(name: "Horizon \(slot + 1)", serial: UInt32(slot + 1), width: UInt32(Slots.pointsWide),
-                                           height: UInt32(Slots.pointsHigh), hiDPI: hiDPI, refreshRate: 60) { [weak self] in
+        // The wanted size goes first: macOS opens a new monitor in the first mode it is given.
+        let sizes = ([resolution] + Resolution.allCases.filter { $0 != resolution }).map { NSValue(size: NSSize(width: $0.pointsWide, height: $0.pointsHigh)) }
+        let display = try HZVirtualDisplay(name: "Horizon \(slot + 1)", serial: UInt32(slot + 1), sizes: sizes, hiDPI: sharp, refreshRate: 60) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.displays[slot] != nil else { return }
                 self.displays[slot] = nil
@@ -105,9 +134,9 @@ public final class VirtualMonitors {
             }
         }
         displays[slot] = display
-        // The display is usable once WindowServer lists it with its real size.
-        for _ in 0..<100 {
-            if Displays.online().contains(display.displayID), Int(CGDisplayBounds(display.displayID).width) == Slots.pointsWide {
+        // Usable once WindowServer lists it with a real mode; straight away that reads 1 x 1.
+        for _ in 0..<150 {
+            if Displays.online().contains(display.displayID), let m = CGDisplayCopyDisplayMode(display.displayID), m.width >= 16 {
                 ids[slot] = display.displayID
                 return
             }
@@ -115,8 +144,23 @@ public final class VirtualMonitors {
         }
         displays[slot] = nil
         display.invalidate()
-        throw SystemError("Monitor \(slot + 1) never appeared at 1920 × 1200.")
+        throw SystemError("Monitor \(slot + 1) never appeared.")
     }
+
+    /// The mode change a monitor needs, or nil when it already has it.
+    public func modeChange(slot: Int, resolution: Resolution, sharp: Bool) throws -> CGDisplayMode? {
+        guard let id = ids[slot] else { return nil }
+        let (modes, offers) = Displays.offers(id)
+        // A Mac that refuses the 2x size still gets the monitor, only less sharp.
+        guard let i = ModeChoice.monitor(offers, resolution, sharp: sharp) ?? ModeChoice.monitor(offers, resolution, sharp: false) else {
+            throw SystemError("Monitor \(slot + 1) does not offer \(resolution.pointsWide) × \(resolution.pointsHigh).")
+        }
+        let now = CGDisplayCopyDisplayMode(id)
+        return now?.width == modes[i].width && now?.pixelWidth == modes[i].pixelWidth ? nil : modes[i]
+    }
+
+    /// What macOS really made, in pixels.
+    public func pixels(slot: Int) -> (Int, Int)? { ids[slot].flatMap(CGDisplayCopyDisplayMode).map { ($0.pixelWidth, $0.pixelHeight) } }
 
     public func removeAll() async {
         let gone = Array(ids.values)

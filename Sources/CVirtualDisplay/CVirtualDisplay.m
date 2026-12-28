@@ -55,8 +55,7 @@ static NSError *HZError(NSString *message) {
 
 - (instancetype)initWithName:(NSString *)name
                       serial:(uint32_t)serial
-                       width:(uint32_t)width
-                      height:(uint32_t)height
+                       sizes:(NSArray<NSValue *> *)sizes
                        hiDPI:(BOOL)hiDPI
                  refreshRate:(double)refreshRate
                   terminated:(void (^)(void))terminated
@@ -68,7 +67,16 @@ static NSError *HZError(NSString *message) {
         return nil;
     }
     @try {
-        uint32_t scale = hiDPI ? 2 : 1;
+        uint32_t scale = hiDPI ? 2 : 1, width = 0, height = 0;
+        NSMutableArray *modes = [NSMutableArray array];
+        for (NSValue *value in sizes) {
+            NSSize s = value.sizeValue;
+            width = MAX(width, (uint32_t)s.width);
+            height = MAX(height, (uint32_t)s.height);
+            [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:(uint32_t)s.width
+                                                                                       height:(uint32_t)s.height
+                                                                                  refreshRate:refreshRate]];
+        }
         CGVirtualDisplayDescriptor *descriptor = [[NSClassFromString(@"CGVirtualDisplayDescriptor") alloc] init];
         descriptor.name = name;
         descriptor.vendorID = HZVirtualDisplayVendor;
@@ -77,8 +85,8 @@ static NSError *HZError(NSString *message) {
         descriptor.serialNum = serial;
         descriptor.maxPixelsWide = width * scale;
         descriptor.maxPixelsHigh = height * scale;
-        // About 110 points per inch, like a desk monitor.
-        descriptor.sizeInMillimeters = CGSizeMake(width / 110.0 * 25.4, height / 110.0 * 25.4);
+        // A 27-inch 16:10 desk monitor, whatever its resolution.
+        descriptor.sizeInMillimeters = CGSizeMake(582, 364);
         // sRGB primaries: capture and compositing stay in one colour space.
         descriptor.redPrimary = CGPointMake(0.640, 0.330);
         descriptor.greenPrimary = CGPointMake(0.300, 0.600);
@@ -94,9 +102,7 @@ static NSError *HZError(NSString *message) {
         }
         CGVirtualDisplaySettings *settings = [[NSClassFromString(@"CGVirtualDisplaySettings") alloc] init];
         settings.hiDPI = hiDPI ? 1 : 0;
-        settings.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:width
-                                                                                      height:height
-                                                                                 refreshRate:refreshRate] ];
+        settings.modes = modes;
         if (![_display applySettings:settings]) {
             _display = nil;
             if (error) *error = HZError(@"macOS refused the virtual display's resolution.");

@@ -11,6 +11,8 @@ public enum ScreenRecording {
     @discardableResult public static func request() -> Bool { CGRequestScreenCaptureAccess() }
 }
 
+/// Control methods are called from one task at a time; frames arrive on the capture's own queue.
+///
 /// One stream per virtual monitor, because a ScreenCaptureKit display filter covers exactly
 /// one display. Streams deliver only changed frames, and slow down when out of view.
 public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -31,21 +33,21 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var stats = Statistics()
     private var lastArrival: Double = 0
     private var stopping = false
-    private let pixels: (Int, Int)
+    private var pixels: (Int, Int)
+    private var rate = 60
 
-    public init(slot: Int, hiDPI: Bool, onFrame: @escaping @Sendable (Int, CVPixelBuffer) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void) {
+    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void) {
         self.slot = slot
         self.onFrame = onFrame
         self.onStop = onStop
-        let s = hiDPI ? 2 : 1
-        pixels = (Slots.pointsWide * s, Slots.pointsHigh * s)
+        self.pixels = pixels
         queue = DispatchQueue(label: "Horizon capture \(slot + 1)", qos: .userInteractive)
     }
 
     public var statistics: Statistics { lock.withLock { stats } }
     public func resetStatistics() { lock.withLock { stats = Statistics(); lastArrival = 0 } }
 
-    private func configuration(rate: Int) -> SCStreamConfiguration {
+    private func configuration() -> SCStreamConfiguration {
         let c = SCStreamConfiguration()
         c.width = pixels.0
         c.height = pixels.1
@@ -62,13 +64,22 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw SystemError("Screen recording cannot see monitor \(slot + 1).")
         }
-        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration(rate: 60), delegate: self)
+        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration(), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
     }
 
-    public func setRate(_ rate: Int) async throws { try await stream?.updateConfiguration(configuration(rate: rate)) }
+    public func setRate(_ rate: Int) async throws {
+        self.rate = rate
+        try await stream?.updateConfiguration(configuration())
+    }
+
+    /// After the monitor's resolution changed.
+    public func setPixels(_ pixels: (Int, Int)) async throws {
+        self.pixels = pixels
+        try await stream?.updateConfiguration(configuration())
+    }
 
     public func stop() async {
         lock.withLock { stopping = true }
@@ -97,5 +108,11 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
         if !lock.withLock({ stopping }) { onStop(slot, error) }
+    }
+}
+
+public enum SCShareable {
+    public static func content() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     }
 }

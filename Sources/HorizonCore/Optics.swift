@@ -32,6 +32,9 @@ public struct Optics: Equatable, Sendable {
         2 * distance * halfTangents.x * Double(pointsWide) / Double(pixelsWide)
     }
 
+    /// Width that exactly fills the view, which is pixel-exact for a 1920-point monitor.
+    public func fillingWidth(distance: Double) -> Double { 2 * distance * halfTangents.x }
+
     /// Reverse-free, zero-to-one depth projection for Metal.
     public func projection(near: Double = 0.05, far: Double = 100) -> simd_double4x4 {
         let t = halfTangents

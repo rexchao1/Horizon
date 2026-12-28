@@ -7,7 +7,7 @@ import HorizonCore
 /// virtual display exists.
 public enum RehearsalPicture {
     public static func make(slot: Int, scale: Int = 1) -> CGImage {
-        let w = Slots.pointsWide, h = Slots.pointsHigh
+        let w = Resolution.standard.pointsWide, h = Resolution.standard.pointsHigh
         let c = CGContext(data: nil, width: w * scale, height: h * scale, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
         c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))

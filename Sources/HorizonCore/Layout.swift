@@ -2,9 +2,21 @@ import Foundation
 
 public enum Slots {
     public static let maximum = 4
-    public static let pointsWide = 1920
-    public static let pointsHigh = 1200
-    public static var aspect: Double { Double(pointsWide) / Double(pointsHigh) }
+    public static let aspect = 1.6
+}
+
+/// How much fits on a monitor. All 16:10, like the glasses, so only text size changes.
+public enum Resolution: String, Codable, CaseIterable, Sendable {
+    case large, comfortable, standard, spacious
+    public var pointsWide: Int {
+        switch self {
+        case .large: 1440
+        case .comfortable: 1680
+        case .standard: 1920
+        case .spacious: 2560
+        }
+    }
+    public var pointsHigh: Int { pointsWide * 5 / 8 }
 }
 
 /// Where one monitor stands around the wearer.
@@ -16,21 +28,34 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     /// Metres. The picture is mono, so distance and width together only set apparent size.
     public var distance: Double
     public var width: Double
+    public var resolution: Resolution
     public var id: Int { slot }
 
-    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.3) {
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double = 1.3, resolution: Resolution = .standard) {
         self.slot = slot
         self.yaw = yaw
         self.pitch = pitch
         self.distance = distance
         self.width = width
+        self.resolution = resolution
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slot = try c.decode(Int.self, forKey: .slot)
+        yaw = try c.decode(Double.self, forKey: .yaw)
+        pitch = try c.decode(Double.self, forKey: .pitch)
+        distance = try c.decode(Double.self, forKey: .distance)
+        width = try c.decode(Double.self, forKey: .width)
+        // An unknown value from a later version must not lose the whole layout.
+        resolution = (try? c.decode(Resolution.self, forKey: .resolution)) ?? .standard
     }
 
     public var apparentWidthDegrees: Double { atan(width / 2 / distance) * 360 / .pi }
 
     /// Glasses pixels per monitor point. Below 1, small text loses detail.
     public func pixelsPerPoint(_ optics: Optics) -> Double {
-        width / optics.pixelExactWidth(distance: distance, pointsWide: Slots.pointsWide)
+        width / optics.pixelExactWidth(distance: distance, pointsWide: resolution.pointsWide)
     }
 
     public func clamped() -> Placement {
