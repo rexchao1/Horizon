@@ -1,14 +1,34 @@
 #!/bin/bash
-# Judges the real app on the real glasses with nobody wearing them: it plays back recorded head motion and compares every
-# picture with where the head then was. Takes over the displays, so only one run at a time; the others wait.
-# Usage: scripts/eval.sh --uses-my-displays [monitors=1] [seconds=30] [busy=1]   (build with scripts/build-app.sh first)
-# HORIZON_OUTPUT=queued compares with macOS's own frame queue. Another recording: HORIZON_REPLAY_MOTION=file.f64
+# Judges the real app with nobody wearing the glasses. Build with scripts/build-app.sh first.
+#   scripts/eval.sh --uses-my-displays real [monitors=1] [seconds=30] [busy=1]
+#       On the real glasses: plays back recorded head motion and compares every picture with where the head then was.
+#       HORIZON_OUTPUT=queued compares with macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
+#   scripts/eval.sh --uses-my-displays simulated look=1
+#       On simulated glasses: adds, removes, pauses... while filming, and finds blinks and jumps. Stills in build/look.
+#   scripts/eval.sh --uses-my-displays simulated [monitors=...]   the first one without glasses; its times mean little.
+# Takes over the displays, so runs queue up, and each waits until nobody has touched the Mac for two minutes (NOW=1 does not).
 set -uo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" != "--uses-my-displays" ]; then sed -n 2,5p "$0"; exit 2; fi
-shift
-export HORIZON_REPLAY_MOTION="${HORIZON_REPLAY_MOTION:-$HOME/Library/Application Support/Horizon/recordings/worn-2026-12-28.f64}"
+if [ "${1:-}" != "--uses-my-displays" ]; then sed -n 2,10p "$0"; exit 2; fi
+kind="${2:-}"; shift 2
+if [ "${HORIZON_LOCKED:-}" != 1 ]; then
+    # The lock ends with this process, however it ends.
+    HORIZON_LOCKED=1 exec perl -MFcntl=:flock -e 'open(my $l, ">", "/tmp/horizon-displays.lock") or die; flock($l, LOCK_EX) or die; my $p = fork; if (!$p) { exec @ARGV or die } waitpid($p, 0); exit($? >> 8)' "$0" --uses-my-displays "$kind" "$@"
+fi
+idle() { ioreg -c IOHIDSystem -r -d 1 | awk '/"HIDIdleTime"/ {print int($3 / 1000000000)}'; }
+if [ "${NOW:-}" != 1 ]; then while [ "$(idle)" -lt 120 ]; do sleep 5; done; fi
+app="${HORIZON_APP:-build/Horizon.app}/Contents/MacOS"
 export HORIZON_DATA_DIR="$(mktemp -d)"
-bin="${HORIZON_APP:-build/Horizon.app}/Contents/MacOS/Horizon"
-# The lock ends with this process, however it ends.
-exec perl -MFcntl=:flock -e 'open(my $l, ">", "/tmp/horizon-displays.lock") or die; flock($l, LOCK_EX) or die; my $p = fork; if (!$p) { exec @ARGV or die } $SIG{ALRM} = sub { print "FAIL took too long\n"; kill TERM => $p; sleep 10; kill KILL => $p }; alarm 240; waitpid($p, 0); exit($? >> 8)' "$bin" --eval "$@"
+motion="$HOME/Library/Application Support/Horizon/recordings/worn-2026-12-28.f64"
+case " $* " in *" look="*) motion=still;; esac
+export HORIZON_REPLAY_MOTION="${HORIZON_REPLAY_MOTION:-$motion}"
+if [ "$kind" = simulated ]; then
+    export HORIZON_GLASSES=simulated
+    log="$(mktemp)"
+    "$app/horizon-probe" simulate-glasses < /dev/null > "$log" 2>&1 & sim=$!
+    trap 'kill -TERM $sim 2>/dev/null; wait $sim 2>/dev/null' EXIT
+    for _ in $(seq 40); do grep -q READY "$log" && break; sleep 0.25; done
+    grep -q READY "$log" || { echo "FAIL no simulated glasses"; cat "$log"; exit 1; }
+    sleep 1
+elif [ "$kind" != real ]; then echo "real or simulated?"; exit 2; fi
+perl -e '$p = fork; if (!$p) { exec @ARGV or die } $SIG{ALRM} = sub { print "FAIL took too long\n"; kill TERM => $p; sleep 10; kill KILL => $p }; alarm 150; waitpid($p, 0); exit($? >> 8)' "$app/Horizon" --eval "$@"

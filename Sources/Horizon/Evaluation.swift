@@ -3,6 +3,7 @@ import HorizonCore
 import HorizonRender
 import HorizonSystem
 import QuartzCore
+import ScreenCaptureKit
 
 /// The real app on the real glasses, judged with nobody wearing them. See scripts/eval.sh.
 @MainActor
@@ -21,12 +22,13 @@ struct Evaluation {
         var layout = MonitorLayout(name: "Eval", placements: [Placement(slot: 0, yaw: 0, pitch: 0)])
         while layout.placements.count < count, let next = layout.next { layout.placements.append(next) }
         model.selectLayout(model.layouts[0].id)
-        session.start(layout: layout, mode: .around)
+        if options["look"] != nil { model.start() } else { session.start(layout: layout, mode: .around) }
         guard await until(20, { session.phase == .running }), await until(15, { session.scene.drawsWithHead }) else {
             print("FAIL did not start: \(session.phase) \(session.advice ?? "") \(session.motionAdvice ?? "")")
             await session.stopAndWait()
             exit(1)
         }
+        if options["look"] != nil { await look(before); return }
         if let advice = session.advice { print("advice: \(advice)") }
         print("start: \(session.startTimes)")
         if options["busy"] != nil { for id in session.monitorIDs.values { Busy.open(on: id) } }
@@ -50,10 +52,81 @@ struct Evaluation {
         exit(0)
     }
 
+    /// Does what a user would do while filming the glasses' picture, and says where it blinked or jumped.
+    /// Stills go to build/look. Needs the simulated glasses: filming real ones changes how macOS drives them.
+    private func look(_ before: Displays.Snapshot) async {
+        guard let id = session.glasses?.id, let content = try? await SCShareableContent.current else { print("FAIL cannot film"); exit(1) }
+        let folder = URL(fileURLWithPath: "build/look", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let film = Film(), camera = MonitorCapture(slot: 0, pixels: (960, 600), onFrame: { film.add($1) })
+        do { try await camera.start(displayID: id, content: content) } catch { print("FAIL cannot film: \(error)"); exit(1) }
+        // The note about where to look has gone by then.
+        try? await Task.sleep(for: .seconds(5))
+        func step(_ name: String, _ seconds: Double = 4, _ act: () -> Void) async {
+            film.startOver()
+            act()
+            try? await Task.sleep(for: .seconds(seconds))
+            let (events, frames) = film.result
+            let blinks = events.filter(\.blink), jumps = events.filter { !$0.blink }
+            print("\(events.isEmpty ? "PASS" : "FAIL") \(name): \(blinks.count) blinks, \(jumps.count) jumps"
+                + (events.first.map { " (first after \(Int(($0.time - film.began) * 1000)) ms, \($0.cells) of 160 places)" } ?? "") + ", \(frames) new pictures")
+            film.save(folder.appendingPathComponent(name.replacingOccurrences(of: " ", with: "-") + ".png"))
+        }
+        await step("nothing", 2) {}
+        await step("add a monitor", 6) { model.addMonitor() }
+        await step("add another", 6) { model.addMonitor() }
+        await step("remove one") { model.removeMonitor(model.layout.placements.last!.slot) }
+        await step("bigger") { var p = model.layout.placements[0]; p.width *= 1.2; model.update(p) }
+        await step("other resolution") { var p = model.layout.placements[0]; p.resolution = .comfortable; model.update(p) }
+        await step("other layout", 7) { model.selectLayout(model.layouts[1].id) }
+        await step("pause") { model.isPaused = true }
+        await step("go on") { model.isPaused = false }
+        await camera.stop()
+        await session.stopAndWait()
+        _ = await until(5) { Displays.snapshot() == before }
+        print(Displays.snapshot() == before ? "PASS displays exactly as before" : "FAIL displays differ")
+        exit(0)
+    }
+
     private func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
         let end = CACurrentMediaTime() + seconds
         while CACurrentMediaTime() < end { if done() { return true }; try? await Task.sleep(for: .milliseconds(20)) }
         return done()
+    }
+}
+
+/// Keeps the last picture and what `BlinkFinder` sees in all of them.
+private final class Film: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finder = BlinkFinder(), frames = 0, last: CVPixelBuffer?
+    private(set) var began = 0.0
+    var result: ([BlinkFinder.Event], Int) { lock.withLock { (finder.events, frames) } }
+    func startOver() { lock.withLock { finder = BlinkFinder(); frames = 0; began = CACurrentMediaTime() } }
+
+    func add(_ b: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(b, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+        let p = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self)
+        var cells = [Float](repeating: 0, count: 160)
+        for cy in 0..<10 {
+            for cx in 0..<16 {
+                var sum = 0, n = 0
+                for y in stride(from: cy * h / 10, to: (cy + 1) * h / 10, by: 4) {
+                    for x in stride(from: cx * w / 16, to: (cx + 1) * w / 16, by: 4) { sum += Int(p[y * row + x * 4 + 1]); n += 1 }
+                }
+                cells[cy * 16 + cx] = Float(sum) / Float(n) / 255
+            }
+        }
+        lock.withLock { finder.add(cells, at: CACurrentMediaTime()); frames += 1; last = b }
+    }
+
+    func save(_ url: URL) {
+        guard let b = lock.withLock({ last }) else { return }
+        let i = CIImage(cvPixelBuffer: b)
+        guard let c = CIContext().createCGImage(i, from: i.extent) else { return }
+        try? NSBitmapImageRep(cgImage: c).representation(using: .png, properties: [:])?.write(to: url)
     }
 }
 

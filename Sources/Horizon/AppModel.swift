@@ -30,6 +30,13 @@ enum HorizonAction: String, CaseIterable, Identifiable {
 final class AppModel {
     let session: Session
     let companion: Companion
+    let panel = GlassesPanel()
+    /// The glasses show nothing while true; monitors and windows stay as they are.
+    var isPaused = false
+    /// Looking down at the Mac's own screen fades the monitors out and clears the tint.
+    var clearsWhenLookingAway: Bool { didSet { defaults.set(clearsWhenLookingAway, forKey: "lookAway") } }
+    /// Less work for the glasses: lower refresh rate and brightness.
+    var runsCool: Bool { didSet { defaults.set(runsCool, forKey: "cool") } }
     private(set) var layouts: [MonitorLayout]
     private(set) var layout: MonitorLayout
     var selected = 0
@@ -62,6 +69,8 @@ final class AppModel {
         layout = store.selected
         session = try Session(layout: store.selected)
         companion = Companion(session: session)
+        clearsWhenLookingAway = defaults.object(forKey: "lookAway") as? Bool ?? true
+        runsCool = defaults.bool(forKey: "cool")
         mode = TrackingMode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .around
         sharp = defaults.object(forKey: "sharp") as? Bool ?? true
         enhancesText = defaults.object(forKey: "enhancesText") as? Bool ?? true

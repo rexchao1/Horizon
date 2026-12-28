@@ -4,6 +4,9 @@
 - `docs/status.md`: read before claiming that something works; update it when you prove or disprove something.
 - `docs/hardware-test.md`: read when the glasses are connected.
 
+- `scripts/eval.sh`: run without arguments to read how the app judges itself, on the real glasses or on simulated ones
+  (`horizon-probe simulate-glasses`), with nobody wearing them. Use it before asking someone to look.
+
 Rules that are easy to break:
 
 - This Mac is in use. Ask before running anything that adds displays (`scripts/check-displays.sh`, `horizon-probe displays`,
