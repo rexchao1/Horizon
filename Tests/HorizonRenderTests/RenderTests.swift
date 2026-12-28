@@ -1,5 +1,8 @@
 import CoreGraphics
+import CoreVideo
 import HorizonCore
+import IOSurface
+import Metal
 import simd
 import XCTest
 @testable import HorizonRender
@@ -48,16 +51,61 @@ final class RenderTests: XCTestCase {
     }
 
     func testFocusedMonitorIsPixelExact() throws {
+        for scale in [1, 2] { try checkPixelExact(scale: scale) }
+    }
+
+    func checkPixelExact(scale: Int) throws {
         let c = try Compositor()
-        let picture = RehearsalPicture.make(slot: 0)
-        c.update(slot: 0, image: picture)
+        c.update(slot: 0, image: RehearsalPicture.make(slot: 0, scale: scale))
         var scene = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S)
         scene.setFocus(0, head: Angles.orientation(yawDegrees: 0, pitchDegrees: 0), at: 0)
         let (_, pixel) = try render(c, scene.panels(at: 1), Angles.orientation(yawDegrees: 0, pitchDegrees: 0))
         // One-point line pairs survive only if monitor pixels land on glasses pixels, upright.
         let row = (1084..<1184).map { Int(pixel($0, 1200 - 730)[1]) }
         let contrast = zip(row, row.dropFirst()).map { abs($0 - $1) }.min()!
-        XCTAssertGreaterThan(contrast, 180)
+        XCTAssertGreaterThan(contrast, 180, "at \(scale)x")
+    }
+
+    /// Captured surfaces are drawn from directly, so macOS must see each one as in use until the last draw is done.
+    func testCapturedSurfaceIsHeldUntilNothingDrawsIt() throws {
+        let c = try Compositor()
+        func surface(_ grey: Int32) throws -> IOSurface {
+            let s = try XCTUnwrap(IOSurface(properties: [.width: 1920, .height: 1200, .bytesPerElement: 4, .bytesPerRow: 7680,
+                                                         .pixelFormat: kCVPixelFormatType_32BGRA]))
+            s.lock(options: [], seed: nil)
+            memset(s.baseAddress, grey, s.allocationSize)
+            s.unlock(options: [], seed: nil)
+            return s
+        }
+        func show(_ s: IOSurface, slot: Int) {
+            var b: Unmanaged<CVPixelBuffer>?
+            CVPixelBufferCreateWithIOSurface(nil, s, nil, &b)
+            c.update(slot: slot, pixelBuffer: b!.takeRetainedValue())
+        }
+        func isReleased(_ s: IOSurface) -> Bool {
+            for _ in 0..<200 where s.isInUse { usleep(5000) }
+            return !s.isInUse
+        }
+        let first = try surface(200), second = try surface(100)
+        let target = try XCTUnwrap(c.makeOffscreenTarget(optics: .xreal1S)), buffer = try XCTUnwrap(c.queue.makeCommandBuffer())
+        autoreleasepool {
+            show(first, slot: 0)
+            // Encoded with the first picture; other pictures arrive on every monitor before it is drawn.
+            c.encode(into: target, buffer: buffer, panels: SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0),
+                     head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: .xreal1S)
+            for _ in 0..<3 { for slot in 0..<4 { show(second, slot: slot) } }
+        }
+        usleep(100_000)
+        XCTAssertTrue(first.isInUse)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        var pixel = [UInt8](repeating: 0, count: 4)
+        target.getBytes(&pixel, bytesPerRow: 7680, from: MTLRegionMake2D(960, 600, 1, 1), mipmapLevel: 0)
+        XCTAssertEqual(Int(pixel[1]), 200, accuracy: 1)
+        XCTAssertTrue(isReleased(first))
+        XCTAssertTrue(second.isInUse)
+        c.removeAllPictures()
+        XCTAssertTrue(isReleased(second))
     }
 
     func testUploadsChangeVersionOnly() throws {

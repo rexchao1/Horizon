@@ -83,13 +83,13 @@ func bench() throws {
     print("GPU \(compositor.device.name), \(Optics.xreal1S.pixelsWide)x\(Optics.xreal1S.pixelsHigh) target, \(frames) frames each, offscreen")
     for scale in [1, 2] {
         compositor.removeAllPictures()
-        for slot in 0..<4 { compositor.update(slot: slot, image: RehearsalPicture.make(slot: slot, scale: scale)) }
+        for slot in 0..<4 { autoreleasepool { compositor.update(slot: slot, image: RehearsalPicture.make(slot: slot, scale: scale)) } }
         let target = compositor.makeOffscreenTarget(optics: .xreal1S)!
         for preset in [MonitorLayout.presets[1], MonitorLayout.presets[2]] {
             var cpu = Timings(capacity: frames), gpu = Timings(capacity: frames)
             var drawn = 0, load = ProcessLoad()
             let scene = SpatialScene(layout: preset, optics: .xreal1S)
-            for i in 0..<frames {
+            for i in 0..<frames { autoreleasepool {
                 let t = Double(i) / 120, began = CACurrentMediaTime()
                 let buffer = compositor.queue.makeCommandBuffer()!
                 drawn += compositor.encode(into: target, buffer: buffer, panels: scene.panels(at: t), head: glance(t), optics: .xreal1S, highlighted: 0)
@@ -97,7 +97,7 @@ func bench() throws {
                 cpu.add((CACurrentMediaTime() - began) * 1000)
                 buffer.waitUntilCompleted()
                 gpu.add((buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
-            }
+            } }
             print("\(preset.name), sources at \(scale)x, \(f(Double(drawn) / Double(frames), 1)) monitors drawn per frame, CPU \(f(load.percentSinceLast(), 0))% unpaced, \(f(ProcessLoad.residentMegabytes(), 0)) MB")
             line("CPU encode", cpu)
             line("GPU", gpu)

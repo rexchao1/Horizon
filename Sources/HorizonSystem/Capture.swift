@@ -57,6 +57,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         c.pixelFormat = kCVPixelFormatType_32BGRA
         c.colorSpaceName = CGColorSpace.sRGB
         c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(w.rate))
+        // The compositor holds the picture on show instead of copying it, which leaves macOS three to work with.
         c.queueDepth = 4
         c.showsCursor = true
         c.capturesAudio = false
