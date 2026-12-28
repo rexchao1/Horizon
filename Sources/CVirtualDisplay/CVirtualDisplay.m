@@ -54,6 +54,25 @@ static NSError *HZError(NSString *message) {
            [mode instancesRespondToSelector:@selector(initWithWidth:height:refreshRate:)];
 }
 
++ (NSString *)refusalForSizes:(NSArray<NSValue *> *)sizes hiDPI:(BOOL)hiDPI {
+    if (sizes.count == 0) return @"No size.";
+    NSSize first = sizes[0].sizeValue;
+    for (NSValue *value in sizes) {
+        NSSize s = value.sizeValue;
+        if (s.width < 1 || s.height < 1 || fabs(s.width * first.height - s.height * first.width) > 0.5) return @"Sizes of different shapes crash macOS.";
+    }
+    // Seen working as a monitor's size on a real Mac. Add one only after a live run in which macOS switched to it
+    // from a first size that is already here.
+    static const struct { int width, height; BOOL hiDPI, alone; } proven[] = {
+        {1920, 1200, YES, NO}, {1680, 1050, YES, NO}, {3840, 1200, YES, NO}, {3360, 1050, YES, NO},
+        {1920, 1200, NO, NO}, {1920, 1080, NO, YES},
+    };
+    for (size_t i = 0; i < sizeof proven / sizeof *proven; i++) {
+        if (proven[i].width == first.width && proven[i].height == first.height && proven[i].hiDPI == hiDPI && (!proven[i].alone || sizes.count == 1)) return nil;
+    }
+    return [NSString stringWithFormat:@"%.0f x %.0f%@ has not been proven safe as the first size.", first.width, first.height, hiDPI ? @" at 2x" : @""];
+}
+
 - (instancetype)initWithName:(NSString *)name
                       serial:(uint32_t)serial
                        sizes:(NSArray<NSValue *> *)sizes
@@ -63,6 +82,11 @@ static NSError *HZError(NSString *message) {
                        error:(NSError **)error {
     self = [super init];
     if (!self) return nil;
+    NSString *refusal = [HZVirtualDisplay refusalForSizes:sizes hiDPI:hiDPI];
+    if (refusal) {
+        if (error) *error = HZError([@"Horizon did not ask macOS for this monitor: " stringByAppendingString:refusal]);
+        return nil;
+    }
     if (![HZVirtualDisplay isSupported]) {
         if (error) *error = HZError(@"This version of macOS does not offer virtual displays to Horizon.");
         return nil;

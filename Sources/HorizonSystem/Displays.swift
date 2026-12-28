@@ -282,14 +282,24 @@ public final class VirtualMonitors {
         if let failure { throw failure }
     }
 
+    /// What macOS is asked for. The wanted size goes first, because a new monitor opens in it, unless macOS might crash
+    /// on that: then the standard one does, and `modeChange` switches. Ultrawide ones are only proven at 2x.
+    public nonisolated static func offer(_ r: Request) -> (sizes: [NSValue], hiDPI: Bool) {
+        let hiDPI = r.sharp || r.shape == .ultrawide
+        func sizes(_ first: Resolution) -> [NSValue] {
+            ([first] + Resolution.allCases.filter { $0 != first }).map { NSValue(size: NSSize(width: $0.pointsWide * (r.shape == .ultrawide ? 2 : 1), height: $0.pointsHigh)) }
+        }
+        let wanted = sizes(r.resolution)
+        return (HZVirtualDisplay.refusal(forSizes: wanted, hiDPI: hiDPI) == nil ? wanted : sizes(.standard), hiDPI)
+    }
+
     private nonisolated static func make(_ r: Request, _ token: Int, for owner: VirtualMonitors?) throws -> Made {
-        // The wanted size goes first: macOS opens a new monitor in the first mode it is given.
-        let sizes = ([r.resolution] + Resolution.allCases.filter { $0 != r.resolution }).map { NSValue(size: NSSize(width: $0.pointsWide * (r.shape == .ultrawide ? 2 : 1), height: $0.pointsHigh)) }
+        let (sizes, hiDPI) = offer(r)
         // An ultrawide one is another monitor to macOS, or it would remember the wrong size for the slot.
         let serial = UInt32(r.slot + 1 + (r.shape == .ultrawide ? 100 : 0))
         // The pool, because a reference left in one would keep the monitor on after it was removed.
         return try autoreleasepool {
-            let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: serial, sizes: sizes, hiDPI: r.sharp, refreshRates: [60]) { [weak owner] in
+            let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: serial, sizes: sizes, hiDPI: hiDPI, refreshRates: [60]) { [weak owner] in
                 MainActor.assumeIsolated { owner?.lost(r.slot, token) }
             }
             return Made(slot: r.slot, shape: r.shape, token: token, display: display)

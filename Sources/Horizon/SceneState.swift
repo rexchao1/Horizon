@@ -30,6 +30,10 @@ final class SceneState: @unchecked Sendable {
     private var pair: [Int] = []
     private var steadySlot = 0
     private var enhances = true
+    private var ease = Comfort()
+    private var rows = 0.0
+    /// How long the glasses take from the first row to the last: a refresh at 120 Hz without its pause. Not measured.
+    private static let scanTime = 0.008
     private var live = false
     private var placing = false
     private var rehearsalHead = (yaw: 0.0, pitch: 0.0)
@@ -119,6 +123,15 @@ final class SceneState: @unchecked Sendable {
     }
 
     /// Not used for one steady monitor, which is already shown pixel for pixel.
+    var comfort: Comfort {
+        get { lock.withLock { ease } }
+        set { lock.withLock { ease = newValue } }
+    }
+    /// See `ScanOut.strength`.
+    var rowCorrection: Double {
+        get { lock.withLock { rows } }
+        set { lock.withLock { rows = newValue } }
+    }
     var enhancesText: Bool {
         get { lock.withLock { enhances } }
         set { lock.withLock { enhances = newValue } }
@@ -231,12 +244,19 @@ final class SceneState: @unchecked Sendable {
                     panels = stage + panels.map { var p = $0; p.opacity *= k; return p }
                     fading = true
                 }
-                return FrameInput(panels: finish(panels), head: still, optics: wide ?? scene.optics, highlighted: nil, animating: fading, noteOpacity: opacity, enhance: wide != nil && enhances ? 1 : 0)
+                var input = FrameInput(panels: finish(panels), head: still, optics: wide ?? scene.optics, highlighted: nil, animating: fading, noteOpacity: opacity, enhance: wide != nil && enhances ? 1 : 0)
+                input.comfort = ease
+                return input
             }
             let h = lockedHead(at: time), panels = scene.panels(at: time)
             let highlighted = scene.focusedSlot == nil ? scene.gazedSlot(head: h, at: time) : nil
-            return FrameInput(panels: finish(panels), head: h, optics: scene.optics, highlighted: panels.last { $0.slot == highlighted }?.picture,
+            var input = FrameInput(panels: finish(panels), head: h, optics: scene.optics, highlighted: panels.last { $0.slot == highlighted }?.picture,
                               animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
+            input.comfort = ease
+            if live, rows != 0 {
+                input.rows = (lockedHead(at: time - Self.scanTime / 2), ScanOut(headAtLastRow: lockedHead(at: time + Self.scanTime / 2), strength: rows))
+            }
+            return input
         }
     }
 

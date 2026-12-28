@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import HorizonCore
 import HorizonGlasses
 import HorizonInputs
+import HorizonRender
 import HorizonSystem
 import Observation
 import SwiftUI
@@ -56,6 +57,9 @@ final class AppModel {
     private(set) var refusedShortcuts = 0
     var sharp: Bool { didSet { defaults.set(sharp, forKey: "sharp"); session.sharp = sharp } }
     var enhancesText: Bool { didSet { defaults.set(enhancesText, forKey: "enhancesText"); session.scene.enhancesText = enhancesText } }
+    var softensWhite: Bool { didSet { defaults.set(softensWhite, forKey: "softWhite"); applyComfort() } }
+    /// 1, 0 or -1. See `ScanOut.strength`.
+    var rowCorrection: Int { didSet { defaults.set(rowCorrection, forKey: "rowCorrection"); session.scene.rowCorrection = Double(rowCorrection) } }
     /// Milliseconds. See `PoseStore.displayLead`.
     var displayLead: Double { didSet { defaults.set(displayLead, forKey: "displayLead"); session.pose.displayLead = displayLead / 1000 } }
     var movesPointer: Bool { didSet { defaults.set(movesPointer, forKey: "movesPointer"); session.movesPointer = movesPointer } }
@@ -86,6 +90,8 @@ final class AppModel {
         runsCool = defaults.bool(forKey: "cool")
         sharp = defaults.object(forKey: "sharp") as? Bool ?? true
         enhancesText = defaults.object(forKey: "enhancesText") as? Bool ?? true
+        softensWhite = defaults.bool(forKey: "softWhite")
+        rowCorrection = defaults.object(forKey: "rowCorrection") as? Int ?? 1
         displayLead = defaults.object(forKey: "displayLead") as? Double ?? 12
         movesPointer = defaults.object(forKey: "movesPointer") as? Bool ?? true
         showsMusic = defaults.bool(forKey: "music")
@@ -96,6 +102,8 @@ final class AppModel {
         buttonActions = (defaults.dictionary(forKey: "buttonActions") as? [String: String] ?? [:]).compactMapValues(HorizonAction.init)
         session.sharp = sharp
         session.scene.enhancesText = enhancesText
+        session.scene.rowCorrection = Double(rowCorrection)
+        applyComfort()
         session.movesPointer = movesPointer
         session.pose.displayLead = displayLead / 1000
         // Who holds the picture still is no longer a choice.
@@ -116,6 +124,8 @@ final class AppModel {
         session.clearsWhenLookingAway = clearsWhenLookingAway
         applyCool()
     }
+
+    private func applyComfort() { session.scene.comfort = Comfort(white: softensWhite ? 0.6 : 1) }
 
     private func applyCool() {
         session.runsCool = runsCool

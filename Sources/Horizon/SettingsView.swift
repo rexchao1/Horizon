@@ -106,6 +106,13 @@ private struct PictureSettings: View {
                 }
             } footer: { Footnote("Turn your head from side to side. If the monitors trail behind, choose more. If they run ahead, choose less.") }
             Section {
+                Picker("Keep edges upright while turning", selection: $model.rowCorrection) {
+                    Text("Standard").tag(1)
+                    Text("Reversed").tag(-1)
+                    Text("Off").tag(0)
+                }
+            } footer: { Footnote("If the sides of a monitor lean while you turn your head, try another choice.") }
+            Section {
                 Toggle("Move the pointer to a monitor you focus", isOn: $model.movesPointer)
             } footer: { Footnote("Focusing brings one monitor in front of you, at the size that fits your view.") }
         }.formStyle(.grouped)

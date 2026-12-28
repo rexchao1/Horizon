@@ -11,6 +11,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// False when this macOS no longer has the private classes or selectors Horizon needs.
 + (BOOL)isSupported;
 
+/// Why these sizes must not be given to macOS, or nil when they are known to be safe. The initialiser refuses the same ones.
+/// WindowServer removes sizes it finds too small beside the others, and when the first one, which it opens in, is among them
+/// it crashes and takes the whole login session with it. That happened with 3840 x 1080 before 1920 x 1200 (macOS 27.0.1).
++ (nullable NSString *)refusalForSizes:(NSArray<NSValue *> *)sizes hiDPI:(BOOL)hiDPI;
+
 @property(nonatomic, readonly) CGDirectDisplayID displayID;
 /// How long WindowServer took to answer, for measuring.
 @property(nonatomic, readonly) double createSeconds, applySeconds;

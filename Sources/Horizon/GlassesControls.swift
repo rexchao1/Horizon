@@ -80,7 +80,8 @@ struct GlassesControls: View {
     @ViewBuilder private func comfort(_ look: Look) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle(isOn: $model.runsCool) { words("Low heat", look.heat ?? "Dimmer and calmer, so the glasses stay cool") }
-            if !isShort { Toggle(isOn: $model.clearsWhenLookingAway) { words("Fade when I look down", "So that you can see your Mac") } }
+            if !isShort { Toggle(isOn: $model.clearsWhenLookingAway) { words("Fade when I look down", "So that you can see your Mac") }
+                Toggle(isOn: $model.softensWhite) { words("Softer white pages", "Dims bright pages, leaves the rest alone") } }
         }
         .toggleStyle(DuskSwitch())
     }

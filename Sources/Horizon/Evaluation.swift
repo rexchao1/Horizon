@@ -83,7 +83,7 @@ struct Evaluation {
     /// Does what a user would do while filming the glasses' picture, and says where it blinked or jumped.
     /// Stills go to build/look. Needs the simulated glasses: filming real ones changes how macOS drives them.
     /// Steps where the picture as a whole moves or fades are judged by its pace, the others place by place.
-    /// 1: everything the user does. 2: what happens to the glasses: other refresh rate, unplugged, a screen beside them, Ultrawide.
+    /// 1: everything the user does. 2: what happens to the glasses: other refresh rate, unplugged, a screen beside them, Anchor.
     private func look(_ before: Displays.Snapshot, _ kind: String) async {
         let folder = URL(fileURLWithPath: "build/look", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -191,15 +191,6 @@ struct Evaluation {
             say(session.monitorIDs == kept, "the monitors stayed meanwhile")
             say(await point(), "filming the new display")
             await step("after that", 1.5) {}
-            Simulator.say("set 10278 1")
-            say(await until(25) { session.scene.canvas != nil && session.isShowing }, "ultrawide in the glasses: two monitors, held by them")
-            _ = await point()
-            await step("held by the glasses", 1.5) {}
-            await step("the other monitor", 1, moving: true) { session.focus(3) }
-            Simulator.say("set 10278 0")
-            say(await until(25) { session.scene.canvas == nil && session.scene.trackingMode == .around && session.isShowing }, "ultrawide off: drawn around the wearer again")
-            _ = await point()
-            await step("after ultrawide", 1.5) {}
             await step("anchor on in the glasses", 1.5) { Simulator.say("set 10404 1") } _: { session.scene.trackingMode == .steady && session.isSettled }
             await step("next monitor held", 1) { session.focus(1) }
             await step("anchor off", 1.5) { Simulator.say("set 10404 0") } _: { session.scene.trackingMode == .around && session.isSettled }

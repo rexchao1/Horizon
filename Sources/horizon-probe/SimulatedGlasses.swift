@@ -11,11 +11,11 @@ enum SimulatedGlasses {
     nonisolated(unsafe) static var display: HZVirtualDisplay?
     nonisolated(unsafe) static var screen: HZVirtualDisplay?
 
-    static func plugIn(ultrawide: Bool) throws {
-        // As the real ones: the wide mode is offered only while Ultrawide is on.
-        let sizes = ultrawide ? [NSSize(width: 3840, height: 1080), NSSize(width: 1920, height: 1200)] : [NSSize(width: 1920, height: 1200)]
-        display = try HZVirtualDisplay(name: "XREAL 1S (simulated)", serial: ultrawide ? 9002 : 9001, sizes: sizes.map { NSValue(size: $0) },
-                                       hiDPI: false, refreshRates: ultrawide ? [60] : [120, 90, 60], terminated: { print("macOS took the display away") })
+    /// Never the glasses' wide 3840 × 1080: as a virtual display it crashed WindowServer. With Ultrawide on they only
+    /// disconnect and come back as they were, so what Horizon does with the wide picture needs the real ones.
+    static func plugIn() throws {
+        display = try HZVirtualDisplay(name: "XREAL 1S (simulated)", serial: 9001, sizes: [NSValue(size: NSSize(width: 1920, height: 1200))],
+                                       hiDPI: false, refreshRates: [120, 90, 60], terminated: { print("macOS took the display away") })
     }
     static func unplug() { display?.invalidate(); display = nil }
 
@@ -33,11 +33,11 @@ enum SimulatedGlasses {
             queue.async {
                 unplug()
                 Thread.sleep(forTimeInterval: 2)
-                try? plugIn(ultrawide: value == 1)
+                try? plugIn()
             }
         }
         if linkOnly { print("READY without a display") } else {
-            try plugIn(ultrawide: false)
+            try plugIn()
             print("READY \(display!.displayID)")
         }
         signal(SIGTERM, SIG_IGN)
@@ -48,7 +48,7 @@ enum SimulatedGlasses {
             while let line = readLine() {
                 let w = line.split(separator: " ").map(String.init), n = w.count > 1 ? Double(w[1]) ?? 0 : 0
                 switch w.first {
-                case "unplug": queue.async { unplug(); glasses.drop(); Thread.sleep(forTimeInterval: n); if !linkOnly { try? plugIn(ultrawide: false) } }
+                case "unplug": queue.async { unplug(); glasses.drop(); Thread.sleep(forTimeInterval: n); if !linkOnly { try? plugIn() } }
                 // Anchor cannot be written, only read.
                 case "set" where w.count > 2 && w[1] == "10404": glasses.on(10404, .value(w[2] == "0" ? [] : [0x10, 1]))
                 case "set": if w.count > 2, let id = Int(w[1]), let v = Int(w[2]) { glasses.turn(id, to: Float(v)); glasses.onWrite?(id, v) }
