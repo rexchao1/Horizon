@@ -27,15 +27,40 @@ vertex Varying panel_vertex(uint id [[vertex_id]], constant Panel &p [[buffer(0)
     return out;
 }
 
+// The monitor's picture as if both textures were one with all its levels: `full` is the captured surface, level 0,
+// and `smaller` holds level 1 and below.
+static float3 picture_at(float2 uv, texture2d<float> full, texture2d<float> smaller, sampler s) {
+    float level = full.calculate_unclamped_lod(s, uv);
+    gradient2d g(dfdx(uv), dfdy(uv));
+    if (level <= 0.0) return full.sample(s, uv, g).rgb;
+    float3 low = smaller.sample(s, uv, g).rgb;
+    return level >= 1.0 ? low : mix(full.sample(s, uv, g).rgb, low, level);
+}
+
+// Level 1 from level 0: the mean of four pixels, in linear light.
+vertex Varying halve_vertex(uint id [[vertex_id]]) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    Varying out;
+    out.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+fragment float4 halve_fragment(Varying in [[stage_in]], texture2d<float> full [[texture(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    return full.sample(s, in.uv, level(0.0));
+}
+
 fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buffer(0)]],
-                               texture2d<float> screen [[texture(0)]], sampler s [[sampler(0)]]) {
+                               texture2d<float> full [[texture(0)]], texture2d<float> smaller [[texture(1)]],
+                               sampler s [[sampler(0)]]) {
     float2 q = (in.uv - 0.5) * p.size;
     float radius = 0.008;
     float2 d = abs(q) - p.size * 0.5 + radius;
     float distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radius;
     float pixel = max(fwidth(distance), 1e-6);
     float inside = saturate(0.5 - distance / pixel);
-    float3 colour = screen.sample(s, saturate(in.uv)).rgb * p.brightness;
+    float3 colour = picture_at(saturate(in.uv), full, smaller, s) * p.brightness;
     float light = p.glow * 0.55 * exp(-max(distance, 0.0) * 260.0) * (1.0 - inside);
     // Black is transparent in the glasses: premultiplied alpha keeps the surround clear.
     float3 rim = float3(1.0, 0.80, 0.58) * light;

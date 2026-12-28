@@ -64,6 +64,8 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         c.colorSpaceName = CGColorSpace.sRGB
         // Zero means the display's own rate, which is 60. Asking for exactly 1/60 can drop a frame that comes slightly early.
         c.minimumFrameInterval = w.rate >= 60 ? .zero : CMTime(value: 1, timescale: CMTimeScale(w.rate))
+        c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(w.rate))
+        // The compositor holds the picture on show instead of copying it, which leaves macOS three to work with.
         c.queueDepth = 4
         c.showsCursor = true
         c.capturesAudio = false

@@ -14,10 +14,71 @@ public enum CompositorError: LocalizedError {
     }
 }
 
-/// Keeps a captured frame alive until the GPU has read it.
-private struct Held: @unchecked Sendable {
-    let texture: CVMetalTexture
-    let buffer: CVPixelBuffer
+/// A picture at half size and below, with a view of each level so that the next can be made from it.
+private final class Smaller: @unchecked Sendable {
+    let texture: MTLTexture
+    let levels: [MTLTexture]
+
+    init?(device: MTLDevice, width: Int, height: Int) {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Compositor.pixelFormat, width: width, height: height, mipmapped: true)
+        // Down to about 15 pixels wide: smaller than any layout can make a monitor.
+        d.mipmapLevelCount = min(8, d.mipmapLevelCount)
+        d.storageMode = .private
+        d.usage = [.shaderRead, .renderTarget]
+        guard let texture = device.makeTexture(descriptor: d) else { return nil }
+        self.texture = texture
+        levels = (0..<d.mipmapLevelCount).compactMap {
+            texture.makeTextureView(pixelFormat: Compositor.pixelFormat, textureType: .type2D, levels: $0..<$0 + 1, slices: 0..<1)
+        }
+        guard levels.count == d.mipmapLevelCount else { return nil }
+    }
+}
+
+/// One monitor's picture: the captured surface itself for full detail, and our own smaller levels, which a surface
+/// cannot hold. Whoever still draws it keeps it; macOS reuses the surface, and we the levels, only after the last one is done.
+private final class Picture: @unchecked Sendable {
+    let full: MTLTexture
+    let smaller: Smaller
+    private let wrapper: CVMetalTexture
+    private let surface: CVPixelBuffer
+    private let spares: Spares
+
+    init(full: MTLTexture, wrapper: CVMetalTexture, surface: CVPixelBuffer, smaller: Smaller, spares: Spares) {
+        self.full = full
+        self.wrapper = wrapper
+        self.surface = surface
+        self.smaller = smaller
+        self.spares = spares
+    }
+
+    deinit { spares.put(smaller) }
+}
+
+/// What pictures leave behind for the next ones, shared by all monitors: smaller levels, and the surfaces' GPU mappings,
+/// which cost far more to make than to keep. Freed with its last picture once the compositor lets go.
+private final class Spares: @unchecked Sendable {
+    private let lock = NSLock()
+    private var textures: [Smaller] = []
+    let mappings: CVMetalTextureCache?
+
+    init(device: MTLDevice) {
+        var cache: CVMetalTextureCache?
+        CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
+        mappings = cache
+    }
+
+    func take(width: Int, height: Int) -> Smaller? {
+        lock.withLock {
+            textures.lastIndex { $0.texture.width == width && $0.texture.height == height }.map { textures.remove(at: $0) }
+        }
+    }
+
+    func put(_ texture: Smaller) {
+        lock.withLock {
+            textures.append(texture)
+            if textures.count > Slots.maximum { textures.removeFirst() }
+        }
+    }
 }
 
 /// Draws up to four monitor pictures for one head pose. Used unchanged by the glasses output,
@@ -29,12 +90,12 @@ public final class Compositor: @unchecked Sendable {
     public let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     private let notePipeline: MTLRenderPipelineState
+    private let halvePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
-    private var cache: CVMetalTextureCache?
 
     private let lock = NSLock()
-    private var textures: [Int: MTLTexture] = [:]
-    private var spare: [Int: MTLTexture] = [:]
+    private var pictures: [Int: Picture] = [:]
+    private var spares: Spares
     private var contentVersion = 0
     private var uploads = 0
 
@@ -59,6 +120,7 @@ public final class Compositor: @unchecked Sendable {
         guard let queue = device.makeCommandQueue() else { throw CompositorError.unavailable("no command queue") }
         self.device = device
         self.queue = queue
+        spares = Spares(device: device)
         let library = try device.makeLibrary(source: shaderSource, options: nil)
         let d = MTLRenderPipelineDescriptor()
         d.label = "Monitors"
@@ -76,6 +138,11 @@ public final class Compositor: @unchecked Sendable {
         d.vertexFunction = library.makeFunction(name: "note_vertex")
         d.fragmentFunction = library.makeFunction(name: "note_fragment")
         notePipeline = try device.makeRenderPipelineState(descriptor: d)
+        d.label = "Halve"
+        d.vertexFunction = library.makeFunction(name: "halve_vertex")
+        d.fragmentFunction = library.makeFunction(name: "halve_fragment")
+        c.isBlendingEnabled = false
+        halvePipeline = try device.makeRenderPipelineState(descriptor: d)
 
         let s = MTLSamplerDescriptor()
         s.minFilter = .linear
@@ -86,7 +153,6 @@ public final class Compositor: @unchecked Sendable {
         s.tAddressMode = .clampToEdge
         guard let sampler = device.makeSamplerState(descriptor: s) else { throw CompositorError.unavailable("no sampler") }
         self.sampler = sampler
-        CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
     }
 
     // MARK: Pictures
@@ -95,62 +161,63 @@ public final class Compositor: @unchecked Sendable {
     public var version: Int { lock.withLock { contentVersion } }
     public var uploadCount: Int { lock.withLock { uploads } }
 
-    /// Takes a captured frame. The captured surface is only read by the GPU, never by the CPU.
-    /// Pictures alternate between two textures, so a frame being drawn is never overwritten.
+    /// Takes a captured frame. Its surface is not copied: it is drawn from directly and held until a newer picture has
+    /// replaced it and the GPU is done, so each stream needs one buffer more than it would otherwise.
     public func update(slot: Int, pixelBuffer: CVPixelBuffer) {
-        guard let cache else { return }
+        let width = CVPixelBufferGetWidth(pixelBuffer), height = CVPixelBufferGetHeight(pixelBuffer)
+        let spares = lock.withLock { self.spares }
+        guard let mappings = spares.mappings else { return }
         var ref: CVMetalTexture?
-        CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixelBuffer, nil, Self.pixelFormat,
-                                                  CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer), 0, &ref)
-        guard let ref, let source = CVMetalTextureGetTexture(ref) else { return }
-        let held = Held(texture: ref, buffer: pixelBuffer)
-        copy(source, to: slot) { _ in withExtendedLifetime(held) {} }
+        CVMetalTextureCacheCreateTextureFromImage(nil, mappings, pixelBuffer, nil, Self.pixelFormat, width, height, 0, &ref)
+        guard let ref, let full = CVMetalTextureGetTexture(ref),
+              let smaller = spares.take(width: max(1, width / 2), height: max(1, height / 2))
+                ?? Smaller(device: device, width: max(1, width / 2), height: max(1, height / 2)) else { return }
+        let picture = Picture(full: full, wrapper: ref, surface: pixelBuffer, smaller: smaller, spares: spares)
+        guard let buffer = queue.makeCommandBuffer() else { return }
+        buffer.label = "Monitor picture"
+        // Render passes only: the driver keeps some 64 MB for each kind of GPU work a process does, so
+        // `generateMipmaps` would cost more than all the levels it fills.
+        var source = full
+        for level in smaller.levels {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = level
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+            encoder.setRenderPipelineState(halvePipeline)
+            encoder.setFragmentTexture(source, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+            source = level
+        }
+        buffer.addCompletedHandler { _ in withExtendedLifetime(picture) {} }
+        // Committed before it becomes visible to `draw`, so queue order guarantees it is ready.
+        buffer.commit()
+        // The old picture is let go outside the lock.
+        let old = lock.withLock { () -> Picture? in
+            contentVersion += 1
+            uploads += 1
+            return pictures.updateValue(picture, forKey: slot)
+        }
+        withExtendedLifetime(old) {}
     }
 
     /// Takes a picture drawn by the app itself, for rehearsal and tests.
     public func update(slot: Int, image: CGImage) {
         let w = image.width, h = image.height
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: w, height: h, mipmapped: false)
-        d.storageMode = .shared
-        guard let source = device.makeTexture(descriptor: d),
-              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        source.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: context.data!, bytesPerRow: w * 4)
-        copy(source, to: slot) { _ in }
-    }
-
-    private func copy(_ source: MTLTexture, to slot: Int, done: @escaping @Sendable (MTLCommandBuffer) -> Void) {
-        guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return }
-        buffer.label = "Monitor picture"
-        let target = lock.withLock { () -> MTLTexture? in
-            if let t = spare.removeValue(forKey: slot), t.width == source.width, t.height == source.height { return t }
-            return nil
-        } ?? makeTexture(width: source.width, height: source.height)
-        guard let target else { blit.endEncoding(); return }
-        blit.copy(from: source, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: source.width, height: source.height, depth: 1),
-                  to: target, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
-        blit.generateMipmaps(for: target)
-        blit.endEncoding()
-        buffer.addCompletedHandler(done)
-        // Committed before it becomes visible to `draw`, so queue order guarantees it is ready.
-        buffer.commit()
-        lock.withLock {
-            if let old = textures[slot] { spare[slot] = old }
-            textures[slot] = target
-            contentVersion += 1
-            uploads += 1
-        }
-    }
-
-    private func makeTexture(width: Int, height: Int) -> MTLTexture? {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: width, height: height, mipmapped: true)
-        d.storageMode = .private
-        d.usage = .shaderRead
-        return device.makeTexture(descriptor: d)
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &made)
+        guard let made else { return }
+        CVPixelBufferLockBaseAddress(made, [])
+        let context = CGContext(data: CVPixelBufferGetBaseAddress(made), width: w, height: h, bitsPerComponent: 8,
+                                bytesPerRow: CVPixelBufferGetBytesPerRow(made), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        // The memory may be used again, and a note has clear corners.
+        context?.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        CVPixelBufferUnlockBaseAddress(made, [])
+        if context != nil { update(slot: slot, pixelBuffer: made) }
     }
 
     /// Shows a small picture low in the view, one of its pixels to one glasses pixel.
@@ -159,20 +226,22 @@ public final class Compositor: @unchecked Sendable {
     }
 
     public func removePicture(slot: Int) {
-        lock.withLock {
-            textures[slot] = nil
-            spare[slot] = nil
+        let old = lock.withLock { () -> Picture? in
             contentVersion += 1
+            return pictures.removeValue(forKey: slot)
         }
+        withExtendedLifetime(old) {}
     }
 
     public func removeAllPictures() {
-        lock.withLock {
-            textures.removeAll()
-            spare.removeAll()
+        var old = lock.withLock { () -> [Int: Picture] in
             contentVersion += 1
+            // A new store, so pictures still being drawn do not leave their textures behind here.
+            spares = Spares(device: device)
+            defer { pictures = [:] }
+            return pictures
         }
-        if let cache { CVMetalTextureCacheFlush(cache, 0) }
+        old.removeAll()
     }
 
     // MARK: Drawing
@@ -191,21 +260,24 @@ public final class Compositor: @unchecked Sendable {
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentSamplerState(sampler, index: 0)
         let clipFromWorld = optics.projection() * simd_double4x4(head.inverse)
-        let current = lock.withLock { textures }
+        let current = lock.withLock { pictures }
+        // Nothing drawn here is handed back for reuse before the GPU is done with it.
+        buffer.addCompletedHandler { _ in withExtendedLifetime(current) {} }
         var drawn = 0
         for panel in panels {
-            guard let texture = current[panel.slot],
+            guard let picture = current[panel.slot],
                   SpatialScene.visibility(of: panel, head: head, optics: optics) == .visible else { continue }
             var u = PanelUniform(clipFromPanel: Self.float(clipFromWorld * panel.model),
                                  size: SIMD2(Float(panel.width), Float(panel.height)),
                                  brightness: Float(panel.brightness), glow: panel.slot == highlighted ? 1 : 0)
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
-            encoder.setFragmentTexture(texture, index: 0)
+            encoder.setFragmentTexture(picture.full, index: 0)
+            encoder.setFragmentTexture(picture.smaller.texture, index: 1)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             drawn += 1
         }
-        if noteOpacity > 0, let note = current[Self.noteSlot] {
+        if noteOpacity > 0, let note = current[Self.noteSlot]?.full {
             // Snapped to whole pixels, so its text stays sharp.
             let w = Float(optics.pixelsWide), h = Float(optics.pixelsHigh)
             let left = ((w - Float(note.width)) / 2).rounded(), top = (h * 0.86 - Float(note.height) / 2).rounded()

@@ -37,6 +37,19 @@ even when nothing changes; the app does not, so its idle cost should be lower bu
 | Fresh picture on a monitor that was out of view | 59 to 109 ms |
 | Start, four monitors | 3.8 to 4.1 s before the start was made parallel; the new start is **not measured yet**. Goal: under 1.0 s |
 | Memory, tool with four monitors | about 585 MB |
+| Start, four monitors | 3.8 to 4.1 s, of which 1.6 s are fixed waits |
+| Memory, tool with four monitors | about 585 MB before captured pictures were drawn without a copy; not measured live since |
+
+Memory at 2×, from an offline stand-in for the live run: a second process owns the surfaces, as macOS does, and never
+rewrites one in use. It gave 579 MB for the old code, so it can be trusted to a few megabytes. Now 230 MB:
+
+| | Before | Now |
+| --- | --- | --- |
+| Our pictures, eight | 390 MB, full size with smaller levels | 101 MB, half size and below |
+| Driver's own working memory | 160 MB; 64 MB more once a process mixes render and copy work | 88 MB, render work only |
+| Offscreen target | 9 MB | 9 MB |
+| Everything else | 20 MB | 32 MB |
+| Captured surfaces, charged to macOS and not to Horizon | 16 × 35 MB | the same |
 
 Both live checks print when each part of the start was done. To compare ways of starting without building again, set
 `HORIZON_START`, for example `creation=single` or `arrangedQuiet=300`; the names are in `StartReadiness.swift`.
