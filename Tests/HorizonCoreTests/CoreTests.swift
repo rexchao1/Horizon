@@ -268,7 +268,36 @@ final class GlassesMatcherTests: XCTestCase {
 
     func testSignals() {
         XCTAssertEqual(GlassesMatcher.signal(of: display("X", 1920, 1200)), .native1610)
-        XCTAssertEqual(GlassesMatcher.signal(of: display("X", 3840, 1080)), .onboardSpatialMode)
+        XCTAssertEqual(GlassesMatcher.signal(of: display("X", 3840, 1080)), .ultrawide)
         XCTAssertEqual(GlassesMatcher.signal(of: display("X", 1920, 1080)), .other("1920 × 1080"))
+    }
+}
+
+final class UltrawideTests: XCTestCase {
+    func testUltrawideWinsWhenOffered() {
+        let o = [ModeOffer(width: 1920, height: 1200, pixelWidth: 1920, refreshRate: 120), ModeOffer(width: 3840, height: 1080, pixelWidth: 3840, refreshRate: 60)]
+        XCTAssertEqual(ModeChoice.glasses(o), 1)
+    }
+
+    func testNeighboursPairAndStay() {
+        for layout in MonitorLayout.presets where layout.placements.count == 4 {
+            let s = SpatialScene(layout: layout, optics: .xreal1S)
+            for p in layout.placements {
+                let pair = s.pair(with: p.slot)
+                XCTAssertEqual(Set(pair).count, 2)
+                XCTAssertTrue(pair.contains(p.slot))
+                for slot in pair { XCTAssertEqual(s.pair(with: slot, shown: pair), pair) }
+            }
+        }
+        XCTAssertEqual(SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).pair(with: 0), [0])
+    }
+
+    func testPairFillsTheUltrawidePicture() {
+        let c = Optics.canvas(wide: 3840, high: 1080), k = c.focal.x
+        let panels = SpatialScene.widePanels([1, 0], canvas: c)
+        XCTAssertEqual(panels[0].height * k, 1080, accuracy: 0.01)
+        XCTAssertEqual(panels[0].corners.map(\.x).min()! * k, -1740, accuracy: 0.01)
+        XCTAssertEqual(panels[1].corners.map(\.x).max()! * k, 1740, accuracy: 0.01)
+        XCTAssertEqual((panels[1].corners.map(\.x).min()! - panels[0].corners.map(\.x).max()!) * k, 24, accuracy: 0.01)
     }
 }

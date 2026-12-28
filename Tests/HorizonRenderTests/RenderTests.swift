@@ -16,17 +16,29 @@ final class RenderTests: XCTestCase {
         return c.makeImage()!
     }
 
-    func render(_ c: Compositor, _ panels: [PanelState], _ head: simd_quatd) throws -> (Int, (Int, Int) -> [UInt8]) {
-        let target = try XCTUnwrap(c.makeOffscreenTarget(optics: .xreal1S))
+    func render(_ c: Compositor, _ panels: [PanelState], _ head: simd_quatd, _ optics: Optics = .xreal1S) throws -> (Int, (Int, Int) -> [UInt8]) {
+        let target = try XCTUnwrap(c.makeOffscreenTarget(optics: optics))
         let b = try XCTUnwrap(c.queue.makeCommandBuffer())
-        let n = c.encode(into: target, buffer: b, panels: panels, head: head, optics: .xreal1S)
+        let n = c.encode(into: target, buffer: b, panels: panels, head: head, optics: optics)
         b.commit()
         b.waitUntilCompleted()
         return (n, { x, y in
             var p = [UInt8](repeating: 0, count: 4)
-            target.getBytes(&p, bytesPerRow: 1920 * 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+            target.getBytes(&p, bytesPerRow: optics.pixelsWide * 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
             return p  // BGRA
         })
+    }
+
+    func testUltrawideShowsTwoSideBySide() throws {
+        let c = try Compositor()
+        c.update(slot: 0, image: solid(1, 0, 0))
+        c.update(slot: 1, image: solid(0, 0, 1))
+        let canvas = Optics.canvas(wide: 3840, high: 1080)
+        let (n, pixel) = try render(c, SpatialScene.widePanels([0, 1], canvas: canvas), Angles.orientation(yawDegrees: 0, pitchDegrees: 0), canvas)
+        XCTAssertEqual(n, 2)
+        for (x, y) in [(200, 540), (1880, 540), (1000, 3), (1000, 1076)] { XCTAssertGreaterThan(pixel(x, y)[2], 200) }
+        for (x, y) in [(1960, 540), (3640, 540)] { XCTAssertGreaterThan(pixel(x, y)[0], 200) }
+        for x in [90, 1920, 3750] { XCTAssertLessThan(pixel(x, 540).prefix(3).max()!, 40) }
     }
 
     func testMonitorsAppearWhereTheLayoutSays() throws {

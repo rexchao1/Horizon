@@ -29,11 +29,11 @@ private struct PictureSettings: View {
             Section {
                 Picker("Head tracking", selection: $model.mode) {
                     Text("Monitors around you").tag(TrackingMode.around)
-                    Text("One steady monitor").tag(TrackingMode.steady)
+                    Text("Held by the glasses").tag(TrackingMode.steady)
                 }
                 Text(model.mode == .around
                     ? "Horizon keeps every monitor in place as you turn. Set the glasses to Follow, with the stabilizer off, so only one of them moves the picture."
-                    : "The glasses' own chip holds one full-size monitor still. Set the glasses to Anchor. Switch monitors with a shortcut or by moving the pointer onto one.")
+                    : "The glasses' own chip holds the picture still. Set the glasses to Anchor: one full-size monitor, or two side by side with Ultrawide on. Switch monitors with a shortcut or by moving the pointer onto one.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section {
@@ -71,7 +71,7 @@ private struct ControlSettings: View {
     @State private var windowsAllowed = Windows.isAllowed
     private let shortcuts = [
         ("1 to 4", "Focus a monitor, again to leave"), ("F", "Focus the monitor you look at"), ("Tab", "Next monitor"),
-        ("R", "Recenter"), ("Shift R", "Recenter, level with the horizon"), ("S", "One steady monitor, on or off"),
+        ("R", "Recenter"), ("Shift R", "Recenter, level with the horizon"), ("S", "Held by the glasses, on or off"),
         ("E", "Text enhancement, on or off"), ("− and =", "Less or more look-ahead"), ("P", "Bring the pointer to where you look"), ("G", "Glance: time, agents, music"), ("Escape", "Stop Horizon"),
     ]
     var body: some View {

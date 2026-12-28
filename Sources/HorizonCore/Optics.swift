@@ -22,6 +22,9 @@ public struct Optics: Equatable, Sendable {
         self.init(pixelsWide: 1920, pixelsHigh: 1200, focal: c.focal * (1920 / Double(c.pixels.x)))
     }
 
+    /// The glasses' ultrawide picture, which their chip holds still. Drawn flat, so the focal length only sets the scale.
+    public static func canvas(wide: Int, high: Int) -> Optics { Optics(pixelsWide: wide, pixelsHigh: high, focal: SIMD2(1554, 1554)) }
+
     /// Tangents of half the horizontal and vertical field of view.
     public var halfTangents: SIMD2<Double> { SIMD2(Double(pixelsWide), Double(pixelsHigh)) / 2 / focal }
 

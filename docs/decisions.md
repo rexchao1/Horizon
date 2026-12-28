@@ -11,7 +11,10 @@ panel. The plan was to use it wherever possible. Two facts limit it:
 Four separately placed 1920 × 1200 monitors do not fit in one picture. So there are two modes, switched with ⌃⌥S:
 
 - **Monitors around you** (default). Horizon fuses the motion readings and draws all four. Glasses in Follow, stabilizer off, or both would move the picture.
-- **One steady monitor.** Glasses in Anchor. Horizon sends one full-size monitor untouched and the X1 holds it. Also the fallback when the glasses send no motion.
+- **Held by the glasses.** Glasses in Anchor. Horizon sends one full-size monitor untouched and the X1 holds it. Also the fallback when the glasses send no motion.
+  With **Ultrawide** on in the glasses' menu Horizon sends two monitors side by side in the 3840 × 1080 picture, each at 90%, and the X1 holds both.
+  Horizon follows the glasses into it by itself, because the 3840 mode is offered only then. A shortcut or the pointer brings in the other two.
+  Drawing more than what fits by moving that picture with the head would bring back Horizon's own delay, so it is not done.
 
 The custom tracking still has to earn its place against the X1: step 5 of the hardware test. If "around you" is visibly
 worse, make "steady" the default. The tracking knows rotation only: leaning does not move the monitors.

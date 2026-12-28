@@ -9,7 +9,7 @@ import simd
 enum TrackingMode: String, CaseIterable {
     /// Horizon places all four monitors around you. Glasses in Follow mode.
     case around
-    /// The glasses' own chip holds one full-size monitor. Glasses in Anchor mode.
+    /// The glasses' own chip holds the picture: one full-size monitor, or two in Ultrawide. Glasses in Anchor mode.
     case steady
 }
 
@@ -19,7 +19,11 @@ final class SceneState: @unchecked Sendable {
     private let lock = NSLock()
     private var scene: SpatialScene
     private var forecast = HeadForecast()
-    private var mode = TrackingMode.around
+    private var chosenMode = TrackingMode.around
+    /// In Ultrawide the chip always tracks, so Horizon must not.
+    private var mode: TrackingMode { wide == nil ? chosenMode : .steady }
+    private var wide: Optics?
+    private var pair: [Int] = []
     private var steadySlot = 0
     private var enhances = true
     private var live = false
@@ -38,14 +42,20 @@ final class SceneState: @unchecked Sendable {
             lock.withLock {
                 scene.layout = newValue
                 if !newValue.placements.contains(where: { $0.slot == steadySlot }) { steadySlot = newValue.placements.first?.slot ?? 0 }
+                pair = scene.pair(with: steadySlot, shown: pair)
             }
         }
     }
     var trackingMode: TrackingMode {
         get { lock.withLock { mode } }
-        set { lock.withLock { mode = newValue; scene.clearFocus(at: CACurrentMediaTime()) } }
+        set { lock.withLock { chosenMode = newValue; scene.clearFocus(at: CACurrentMediaTime()) } }
     }
-    /// Not used in steady mode, which already shows the monitor pixel for pixel.
+    /// The glasses' ultrawide picture while they have one.
+    var canvas: Optics? {
+        get { lock.withLock { wide } }
+        set { lock.withLock { wide = newValue; if newValue != nil { placing = false }; pair = scene.pair(with: steadySlot) } }
+    }
+    /// Not used for one steady monitor, which is already shown pixel for pixel.
     var enhancesText: Bool {
         get { lock.withLock { enhances } }
         set { lock.withLock { enhances = newValue } }
@@ -99,7 +109,7 @@ final class SceneState: @unchecked Sendable {
         let now = CACurrentMediaTime(), h = head(at: now)
         lock.withLock {
             guard scene.layout.placements.contains(where: { $0.slot == slot }) else { return }
-            if mode == .steady { steadySlot = slot } else { scene.setFocus(slot, head: h, at: now) }
+            if mode == .steady { steadySlot = slot; pair = scene.pair(with: slot, shown: pair) } else { scene.setFocus(slot, head: h, at: now) }
         }
     }
 
@@ -126,6 +136,10 @@ final class SceneState: @unchecked Sendable {
                     opacity = min(1, max(0, (time - n.from) / 0.25), (n.until - time) / 0.25)
                     fading = opacity < 1
                 }
+            }
+            if let wide {
+                return FrameInput(panels: SpatialScene.widePanels(pair, canvas: wide), head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: wide,
+                                  highlighted: nil, animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
             }
             if mode == .steady {
                 return FrameInput(panels: scene.steadyPanel(steadySlot), head: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), optics: scene.optics,
@@ -154,7 +168,8 @@ final class SceneState: @unchecked Sendable {
         let now = CACurrentMediaTime(), h = head(at: now), velocity = usesGlassesMotion ? pose.angularVelocity : .zero
         return lock.withLock {
             if mode == .steady {
-                return Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, $0.slot == steadySlot ? .visible : .hidden) })
+                let shown = wide == nil ? [steadySlot] : pair
+                return Dictionary(uniqueKeysWithValues: scene.layout.placements.map { ($0.slot, shown.contains($0.slot) ? .visible : .hidden) })
             }
             return scene.visibility(head: h, forecast: forecast.poses(head: h, velocity: velocity, at: now), at: now)
         }

@@ -18,7 +18,8 @@ probe=build/Horizon.app/Contents/MacOS/horizon-probe
    Turn your head slowly, then quickly. The monitor should stay put, without swimming, tilting or shaking. If it trails the head, ⌃⌥=; if it runs ahead, ⌃⌥−. Read 12-point text, dark on white
    and light on dark, with text enhancement on and off (⌃⌥E).
 5. **Which holds better?** Set the glasses to Anchor and press ⌃⌥S. Compare with step 4. This decides the default mode.
-   Set them back to Follow and press ⌃⌥S again.
+   Then turn on Ultrawide in their menu: two monitors appear side by side within a few seconds. Check that both stand still and that text is
+   readable at 90%. Expect 60 pictures a second there. Set them back to Follow without Ultrawide, and press ⌃⌥S again.
 6. **Four monitors.** Stop, choose Desk, Start. Put a window on each, work for 15 minutes, use ⌃⌥1 to 4 and R.
    Note drift (how often you need R), stutter, and whether the Mac gets warm.
 7. **Unplugging.** Pull the cable: "Glasses unplugged" appears, windows stay. Plug in within 30 seconds: the picture returns.

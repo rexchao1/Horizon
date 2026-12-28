@@ -101,6 +101,7 @@ final class Session {
         wantedMode = mode
         scene.layout = layout
         scene.trackingMode = glasses == nil ? .around : mode
+        scene.canvas = nil
         pose.reset()
         placingSince = nil
         isGlassesSession = glasses != nil
@@ -193,10 +194,6 @@ final class Session {
                 // AppKit hears of a changed display later than everyone else.
                 let end = CACurrentMediaTime() + 2
                 while let g = glasses, Displays.screen(for: g.id) == nil, CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(20)) }
-                // Their signal has just been changed. If they are gone, `displaysChanged` must still find that out.
-                let had = glasses
-                refreshGlasses()
-                if glasses == nil { glasses = had }
                 try openWindow()
             }
             startTimer()
@@ -387,10 +384,15 @@ final class Session {
     }
 
     private func openWindow() throws {
+        // Their mode may just have been changed.
+        let had = glasses
+        refreshGlasses()
+        if glasses == nil { glasses = had }
         guard let g = glasses, let screen = Displays.screen(for: g.id) else { throw SystemError("The glasses' display is not ready.") }
+        scene.canvas = GlassesMatcher.signal(of: g) == .ultrawide ? .canvas(wide: g.pixelsWide, high: g.pixelsHigh) : nil
         let scene = scene
         let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond))) { scene.frame(at: $0) }
-        surface.fixedDrawableSize = CGSize(width: 1920, height: 1200)
+        surface.fixedDrawableSize = scene.canvas.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? CGSize(width: 1920, height: 1200)
         clearGlasses(g.id, screen)
         let w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
         w.orderFrontRegardless()
@@ -445,8 +447,7 @@ final class Session {
 
     private func note(for g: DisplayFacts) {
         switch GlassesMatcher.signal(of: g) {
-        case .native1610: break
-        case .onboardSpatialMode: advice = "The glasses are in Wide or 3D mode. Turn that off in their menu, or they and Horizon will both move the picture."
+        case .native1610, .ultrawide: break
         case .other(let size): advice = "The glasses are running at \(size) instead of 1920 × 1200, so the picture is slightly soft."
         }
     }
@@ -578,7 +579,7 @@ final class Session {
             if had != nil, self.glasses == nil { self.run(self.model.handle(.glassesLost(at: CACurrentMediaTime()))) }
             if let g = self.glasses {
                 if case .waitingForGlasses = self.phase { self.run(self.model.handle(.glassesReturned)) } else if self.phase == .running, let w = self.window {
-                    if w.displayID != g.id { self.closeWindow(); self.resume() } else if let s = Displays.screen(for: g.id), w.frame != s.frame { w.setFrame(s.frame, display: false) }
+                    if w.displayID != g.id || (GlassesMatcher.signal(of: g) == .ultrawide) != (self.scene.canvas != nil) { self.closeWindow(); self.resume() } else if let s = Displays.screen(for: g.id), w.frame != s.frame { w.setFrame(s.frame, display: false) }
                     if g != had { self.note(for: g) }
                 }
             }

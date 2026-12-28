@@ -26,8 +26,8 @@ public enum GlassesMatcher {
     public enum Signal: Equatable, Sendable {
         case native1610
         case other(String)
-        /// 3840 wide means the glasses are in their own Wide or 3D mode and will track too.
-        case onboardSpatialMode
+        /// The glasses' own Ultrawide, held still by their chip. Their 3D mode looks the same from here.
+        case ultrawide
     }
 
     /// Only a name match counts. The 1S's exact name is not yet confirmed on hardware, so the
@@ -41,7 +41,7 @@ public enum GlassesMatcher {
     }
 
     public static func signal(of d: DisplayFacts) -> Signal {
-        if d.pixelsWide >= 3840, d.pixelsHigh <= 1200 { return .onboardSpatialMode }
+        if d.pixelsWide >= 3840, d.pixelsHigh <= 1200 { return .ultrawide }
         if d.pixelsWide == 1920, d.pixelsHigh == 1200 { return .native1610 }
         return .other("\(d.pixelsWide) × \(d.pixelsHigh)")
     }
@@ -61,11 +61,15 @@ public struct ModeOffer: Equatable, Sendable {
 }
 
 public enum ModeChoice {
-    /// Native 1920 × 1200 at the highest rate offered. Nil leaves the glasses as they are:
+    /// Ultrawide if offered, which the glasses do only once that is chosen in their menu; else native 1920 × 1200.
+    /// Either at the highest rate offered. Nil leaves the glasses as they are:
     /// Horizon never asks for a mode the glasses did not offer.
     public static func glasses(_ offers: [ModeOffer]) -> Int? {
-        offers.indices.filter { offers[$0].width == 1920 && offers[$0].height == 1200 && offers[$0].pixelWidth == 1920 }
-            .max { offers[$0].refreshRate < offers[$1].refreshRate }
+        func best(_ wide: Int, _ high: ClosedRange<Int>) -> Int? {
+            offers.indices.filter { offers[$0].width == wide && high.contains(offers[$0].height) && offers[$0].pixelWidth == wide }
+                .max { (offers[$0].refreshRate, offers[$0].height) < (offers[$1].refreshRate, offers[$1].height) }
+        }
+        return best(3840, 1080...1200) ?? best(1920, 1200...1200)
     }
 
     public static func monitor(_ offers: [ModeOffer], _ r: Resolution, sharp: Bool) -> Int? {

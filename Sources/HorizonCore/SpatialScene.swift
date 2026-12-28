@@ -8,13 +8,15 @@ public struct PanelState: Equatable, Sendable {
     public var distance: Double
     public var width: Double
     public var brightness: Double
+    /// Metres to the right within the monitor's own plane.
+    public var aside = 0.0
     public var height: Double { width / Slots.aspect }
 
     /// Panel space (unit square centred on zero) to world.
     public var model: simd_double4x4 {
         let scale = simd_double4x4(diagonal: SIMD4(width, height, 1, 1))
         var translate = matrix_identity_double4x4
-        translate.columns.3 = SIMD4(0, 0, -distance, 1)
+        translate.columns.3 = SIMD4(aside, 0, -distance, 1)
         return simd_double4x4(orientation) * translate * scale
     }
 
@@ -154,6 +156,29 @@ public struct SpatialScene: Sendable {
     public func steadyPanel(_ slot: Int) -> [PanelState] {
         guard layout.placements.contains(where: { $0.slot == slot }) else { return [] }
         return [PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1)]
+    }
+
+    /// The two monitors to show on the glasses' ultrawide picture: `slot` and its closest neighbour, left one first.
+    /// Those already shown stay when `slot` is one of them, so that work between two monitors moves nothing.
+    public func pair(with slot: Int, shown: [Int] = []) -> [Int] {
+        let all = layout.placements
+        guard let p = all.first(where: { $0.slot == slot }) else { return [] }
+        if shown.count == min(2, all.count), shown.contains(slot), shown.allSatisfy({ s in all.contains { $0.slot == s } }) { return shown }
+        // Beside before above, and of two equally close the one nearer the middle.
+        func cost(_ q: Placement) -> Double { abs(q.yaw - p.yaw) + 3 * abs(q.pitch - p.pitch) + abs(q.yaw) / 1000 }
+        let other = all.filter { $0.slot != slot }.min { cost($0) < cost($1) }
+        return ([p] + (other.map { [$0] } ?? [])).sorted { ($0.yaw, $0.slot) < ($1.yaw, $1.slot) }.map(\.slot)
+    }
+
+    /// Those monitors side by side, as large as the picture allows: 90% on 3840 × 1080. For when the chip holds it.
+    public static func widePanels(_ slots: [Int], canvas: Optics) -> [PanelState] {
+        let perPixel = 1 / canvas.focal.x, gap = 24.0
+        let wide = min(Double(canvas.pixelsHigh) * Slots.aspect, (Double(canvas.pixelsWide) - gap) / 2)
+        return slots.enumerated().map { i, slot in
+            var p = PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: wide * perPixel, brightness: 1)
+            p.aside = (Double(i) - Double(slots.count - 1) / 2) * (wide + gap) * perPixel
+            return p
+        }
     }
 
     /// The monitor under the centre of view.
