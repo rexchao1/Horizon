@@ -74,6 +74,9 @@ public final class SurfaceView: NSView {
     public var statistics: FrameStatistics { driver.statistics }
     public func resetStatistics() { driver.resetStatistics() }
 
+    /// While true nothing is drawn and the output thread sleeps: for a picture that is black and stays so.
+    public var rests: Bool { get { driver.rests } set { driver.rests = newValue } }
+
     /// Fixes the pixel size regardless of the window's scale. Used by the glasses output.
     public var fixedDrawableSize: CGSize? { didSet { fitDrawable() } }
 
@@ -152,6 +155,10 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var runLoop: CFRunLoop?
     private var running = false
     private var forceDraw = true
+    /// A window's first pictures can get lost. One that then never changes, such as black, would never be seen.
+    private var wasSeen = false
+    private var isResting = false
+    private let wake = DispatchSemaphore(value: 0)
     private var lastPresented: CFTimeInterval = 0
     /// Direct output only: how long before a refresh its picture is begun.
     private var margin = 0.0
@@ -195,6 +202,14 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }
     func resetStatistics() { lock.withLock { stats = FrameStatistics(); lastPresented = 0 } }
 
+    var rests: Bool {
+        get { lock.withLock { isResting } }
+        set {
+            lock.withLock { isResting = newValue }
+            if !newValue { wake.signal() }
+        }
+    }
+
     func resize(_ size: CGSize) {
         layer.drawableSize = size
         lock.withLock { forceDraw = true }
@@ -234,6 +249,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
             link = nil
             return runLoop
         }
+        wake.signal()
         if let loop { CFRunLoopStop(loop) }
     }
 
@@ -251,6 +267,10 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         lock.withLock { margin = fixed ?? 0.005; adapts = fixed == nil }
         var last = 0.0, drawable: CAMetalDrawable?
         while lock.withLock({ running }) {
+            if rests {
+                _ = wake.wait(timeout: .now() + 0.5)
+                continue
+            }
             autoreleasepool {
                 let (at, period) = refresh.now, now = CACurrentMediaTime()
                 // The screen is gone, asleep or changing.
@@ -311,8 +331,12 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         drawable.addPresentedHandler { [weak self] d in
             guard let self else { return }
             let t = d.presentedTime
-            guard t > 0 else { return }
+            guard t > 0 else {
+                if self.onShown != nil { self.lock.withLock { if !self.wasSeen { self.forceDraw = true } } }
+                return
+            }
             self.lock.withLock {
+                self.wasSeen = true
                 if t - expected > period / 2 { self.stats.missed += 1 }
                 if let refreshAt {
                     // Creeps to the middle of what happens: pictures appearing at the refresh, half of them just after.

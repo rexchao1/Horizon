@@ -123,6 +123,17 @@ final class AppModel {
         session.onStopping = { [weak self] in self?.borrowed.giveAllBack() }
         session.clearsWhenLookingAway = clearsWhenLookingAway
         applyCool()
+        // It could not be said when it happened: the interface no longer answered.
+        if let why = defaults.string(forKey: "endedBecause") {
+            defaults.removeObject(forKey: "endedBecause")
+            session.say(why)
+        }
+        session.onStuck = {
+            defaults.set("macOS's display service stopped answering, so Horizon ended itself. Your displays are back as they were.", forKey: "endedBecause")
+            defaults.synchronize()
+            // Not `exit`, which would wait for the main thread. macOS and `horizon-guardian` put back what is theirs.
+            _exit(1)
+        }
     }
 
     private func applyComfort() { session.scene.comfort = Comfort(white: softensWhite ? 0.6 : 1) }
@@ -256,6 +267,7 @@ final class AppModel {
 
     private func sessionEnded() {
         hotKeys.unregister()
+        borrowed.giveAllBack()
         isPaused = false
         // The connection stays, for the glasses' settings.
         control?.giveBackButtons()
