@@ -37,9 +37,12 @@ func glassesSettings() throws {
         let now = Dictionary(uniqueKeysWithValues: glasses.state.settings.map { ("\($0.key)", $0.value) })
         try JSONEncoder().encode(now).write(to: URL(fileURLWithPath: file))
     }
-    for (s, v) in wanted where glasses.state.settings[s] != v {
-        glasses.set(s, to: v)
-        let ok = wait { glasses.state.settings[s] == v }
+    // Each picture mode has its own distance and size, and in 2D the distance changes the size. So in this order.
+    let order: [Setting] = [.sideBySide, .ultrawide, .screenDistance, .screenSize]
+    wanted.sort { (order.firstIndex(of: $0.0) ?? -1) < (order.firstIndex(of: $1.0) ?? -1) }
+    for (s, v) in wanted where s == .screenSize || glasses.state.settings[s] != v {
+        let ticket = glasses.set(s, to: v)
+        let ok = wait { glasses.state.settled[s, default: 0] >= ticket && glasses.state.settings[s] == v }
         print("\(ok ? "PASS" : "FAIL") \(s) = \(v)")
         if !ok { show(); exit(1) }
     }
