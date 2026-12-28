@@ -207,10 +207,10 @@ final class ArrangementTests: XCTestCase {
     func testPointerFollowsWhatIsSeen() {
         let o = Arrangement.plan(placements: MonitorLayout.presets[1].placements, main: mac).origins
         // Straight up from the Mac is the monitor ahead, then the one above it; left and right are beside it.
-        XCTAssertEqual(o[0]!, CGPoint(x: mac.midX - 960, y: -1200))
-        XCTAssertEqual(o[3]!, CGPoint(x: o[0]!.x, y: -2400))
-        XCTAssertEqual(o[1]!, CGPoint(x: o[0]!.x - 1920, y: -1200))
-        XCTAssertEqual(o[2]!, CGPoint(x: o[0]!.x + 1920, y: -1200))
+        XCTAssertEqual(o[0]!, CGPoint(x: mac.midX - 720, y: -900))
+        XCTAssertEqual(o[3]!, CGPoint(x: o[0]!.x, y: -1800))
+        XCTAssertEqual(o[1]!, CGPoint(x: o[0]!.x - 1440, y: -900))
+        XCTAssertEqual(o[2]!, CGPoint(x: o[0]!.x + 1440, y: -900))
         // One above two sits over the seam between them.
         let p = Arrangement.plan(placements: [Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: 0, pitch: 29)], main: mac).origins
         XCTAssertEqual(p[2]!.x, p[1]!.x - 960, accuracy: 60)
@@ -504,7 +504,7 @@ final class LayoutGeometryTests: XCTestCase {
         for l in MonitorLayout.gallery {
             XCTAssertFalse(coverEachOther(l), l.name)
             for p in l.placements {
-                XCTAssertEqual(p.pixelsPerPoint(.xreal1S), 1, accuracy: 0.04, l.name)
+                XCTAssertGreaterThan(p.pixelsPerPoint(.xreal1S), 0.96, l.name)
                 if p.shape == .normal { XCTAssertLessThan(p.apparentWidthDegrees, Optics.xreal1S.horizontalFOVDegrees) }
             }
         }

@@ -17,7 +17,7 @@ like these for a working day, so a wearer's word outweighs this page. 1 glasses 
 | **Breaks** | E: reminders every 20 minutes lessened strain in 29 people while they lasted [12]; 20-second breaks did nothing for 30 others [13]. | J: offer a quiet reminder, off by default. Minutes away help more than seconds. |
 | **Flicker** | E: in eye movements, flicker is seen far above 1000 Hz [14]. Whether the 1S dims by flicker is not known. | Film the lens at 1/8000 s at low and full brightness: bands mean it does; then dim with `Comfort.white` instead. |
 
-**In the drawing code**, each a parameter of `Compositor.encode`, all off unless asked: `Comfort.white`, `Comfort.warmth`. Always on: the
+**In the drawing code**, each a parameter of `Compositor.encode`, all off unless asked: `Comfort.white` ("Softer white pages", 0.6), `Comfort.warmth` (not offered: the glasses' own Colour does that). Always on: the
 steadier text filter, soft monitor edges, a faint instead of a bright edge light.
 
 Sources: 1 Legge and Bigelow 2011, [J Vis 11(5):8](https://pmc.ncbi.nlm.nih.gov/articles/PMC3428264). 2 [arXiv 2601.02829](https://arxiv.org/abs/2601.02829).

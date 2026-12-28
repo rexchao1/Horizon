@@ -208,7 +208,7 @@ private struct TextSizeMenu: View {
         model.update(p)
         model.commit("Change text size")
     }
-    static let names: [(Resolution, String)] = [(.large, "Largest text"), (.comfortable, "Larger text"), (.standard, "Standard text"), (.spacious, "More space")]
+    static let names: [(Resolution, String)] = [(.large, "Large text"), (.comfortable, "Medium text"), (.standard, "Small text"), (.spacious, "Tiny text")]
 
     var body: some View {
         let isSmall = placement.pixelsPerPoint(optics) < 0.8

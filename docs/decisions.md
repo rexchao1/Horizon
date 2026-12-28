@@ -28,10 +28,18 @@ What keeps monitors still, each found missing on the glasses once:
   also holds the serial number, so it is never printed or stored.
 - **Prediction to the light, not to the frame** (`HeadPredictor`, from Pocket XR), with sample times from the glasses' own clock. The last part, the
   look-ahead after macOS calls a frame shown, cannot be measured without a camera. 12 ms is an estimate; ⌃⌥− and ⌃⌥= change it live.
-- **The head read as late as possible.** macOS asks for a frame one refresh before its deadline; `SurfaceView` waits until 3 ms before it. A worn head
-  trembles at about 5 to 12 Hz, and predicting that over 37 ms makes a 10 Hz tremor 2.3 times larger instead of smaller; over 31 ms 1.8, over 20 ms 0.8.
-  **On the glasses this made it worse** (two monitors: 33 ms from head to frame, was 25 with one; 55 to 74% of frames shown 8 ms after the time macOS
-  promised, so aimed at the wrong moment; cause not yet found). It gained 5 to 8 ms only in a small window on the Mac's own screen. Undo or repair it first.
+- **The picture handed to the screen directly, just before it is due.** `SurfaceView.runDirect` draws on its own thread with display sync off, timed by a
+  `CADisplayLink`, and learns both how early it must start (3 ms at least) and when pictures really appear. Measured on the 1S with nobody wearing it, by
+  replaying the motion of Rex's head (`scripts/eval.sh --uses-my-displays real`):
+
+  | | Head to picture | Shake, still head | In turns | Off from the right place |
+  | --- | --- | --- | --- | --- |
+  | Queued by macOS, as before | 33 ms | 0.8 pixels | 3.0 to 5.5 | 8 to 10 |
+  | Direct | 5 to 6 ms | 0.2 to 0.3 (once 0.5) | 1.1 to 3.7 | 0.5 to 1.9 |
+
+  4 to 10% of pictures still come one refresh late; that time is lost in macOS's hand-over, not on the GPU. Tried and worse or no better: display sync on
+  (queue grows to 25 to 40 ms), a queue held back to 0 or 1 (12.5 to 13.7 ms, alternating, shake 0.6 to 1.2), a private GPU priority (no difference), fixed margins of
+  4 to 7 ms (as good as the learned one). A picture may tear near the top or bottom edge; nobody has looked yet. `HORIZON_OUTPUT=queued` is the old way.
   The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
   (`HORIZON_RECORD_MOTION`) should decide any further filter.
@@ -99,6 +107,11 @@ straight ahead is made before the session runs. The others fade in as they come,
 macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
 creates them repeatedly to look for it. If it shows, run each session in a helper process.
 
+**A wrong size crashes the whole Mac session.** WindowServer drops modes it finds too small beside the others; if the first one, in which a display opens,
+is among them, it dies, every app loses its windows' server and only a restart helps. It happened on 28 December 2026 with 3840 × 1080 before 1920 × 1200 at 1×.
+So `HZVirtualDisplay` refuses sizes of mixed shapes and any first size not seen working. To add one: let a monitor open in a known size and switch to the
+new one live, with the user's permission and their work saved. The simulated glasses never offer their wide signal, so that needs the real ones.
+
 ## 4a. The glasses' settings: the user's stay, Horizon's own are put back
 
 The glasses keep settings without power, so a change Horizon makes for a moment would become permanent if it were not undone.
@@ -134,8 +147,8 @@ Off in steady mode, where the picture is sent pixel for pixel. The glasses' own 
 
 Most likely the glasses light their rows one after another, up to 8 ms from top to bottom, and the picture is right for the top. On the recorded head,
 turning faster than 20°/s, that alone puts the top corners 0.5 pixels off and the bottom ones 12 (28 at worst), which is what was reported.
-`ScanOut` draws each row for its own time and leaves 1. It is **off**: nobody has seen the 1S scan, and if all rows light together, or from the
-bottom, it makes things as bad or twice as bad. Test: `strength` 1, 0 and −1 while turning the head past a monitor's upright edge; it should stay upright.
+`ScanOut` draws each row for its own time and leaves 1. It is **on, from the top**, because that fits the report; nobody has seen the 1S scan, and if all rows
+light together, or from the bottom, it makes things as bad or twice as bad. Settings, Picture has Standard, Reversed and Off: turn the head past a monitor's upright edge, which should stay upright.
 
 Not the lens: the factory data does hold a distortion grid (`display_distortion`), but on another 1S it is the same in all four corners (about 25 pixels), and
 its wearer saw straight lines without it and bent ones with it, either way round (kevindurb/xreal-linux, `docs/findings.md`). The glasses seem to correct it themselves.

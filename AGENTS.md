@@ -15,6 +15,7 @@ Rules that are easy to break:
 
 - This Mac is in use. Ask before running anything that adds displays (`scripts/check-displays.sh`, `horizon-probe displays`,
   Start in the app). To see the interface without opening it: `HORIZON_DATA_DIR=$(mktemp -d) .build/debug/Horizon --render-ui DIR`.
+- Never give macOS a virtual display size outside `refusalForSizes` in `CVirtualDisplay.m`: one crashed WindowServer and the whole login session. How to add one: `docs/decisions.md` 4.
 - Never copy from AR Workspace Manager: its licence cannot be combined with ours.
 - Glasses commands go through the allow-list in `ControlWire.swift`. Never add 10079 or 10325 to 10328 (EDID, firmware).
 - Builds need `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.

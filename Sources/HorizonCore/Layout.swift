@@ -131,8 +131,10 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         return copy
     }
 
-    private static func builtIn(_ n: Int, _ name: String, _ placements: [Placement]) -> MonitorLayout {
-        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000\(n)")!, name: name, placements: placements)
+    /// Text at the size that tires eyes least (docs/comfort.md), whatever the placements say.
+    private static func builtIn(_ n: Int, _ name: String, _ placements: [Placement], _ resolution: Resolution = .large) -> MonitorLayout {
+        MonitorLayout(id: UUID(uuidString: "00000000-0000-4000-8000-00000000000\(n)")!, name: name,
+                      placements: placements.map { var p = $0; p.resolution = resolution; return p })
     }
 
     public static let one = builtIn(1, "One", [Placement(slot: 0, yaw: 0, pitch: 0)])
@@ -147,17 +149,17 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
         Placement(slot: 0, yaw: -23.5, pitch: -14.5), Placement(slot: 1, yaw: 23.5, pitch: -14.5),
         Placement(slot: 2, yaw: -23.5, pitch: 14.5), Placement(slot: 3, yaw: 23.5, pitch: 14.5),
     ])
-    /// The side monitors are smaller but hold less, so their text is as sharp as on the main one.
+    /// The side monitors are smaller, to glance at.
     public static let mainAndSides = builtIn(8, "Main + two", [
         Placement(slot: 0, yaw: 0, pitch: 0),
-        Placement(slot: 1, yaw: -39, pitch: 0, width: 0.9, resolution: .large), Placement(slot: 2, yaw: 39, pitch: 0, width: 0.9, resolution: .large),
+        Placement(slot: 1, yaw: -39, pitch: 0, width: 0.9), Placement(slot: 2, yaw: 39, pitch: 0, width: 0.9),
     ])
     /// Wider than the view, so one turns to its ends.
     public static let ultrawide = builtIn(9, "Ultrawide", [Placement(slot: 0, yaw: 0, pitch: 0, shape: .ultrawide)])
     /// Offered by earlier versions. The furthest two are too far to turn to.
     static let fourInARow = builtIn(4, "Four in a row", [
         Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: -66, pitch: 0), Placement(slot: 3, yaw: 66, pitch: 0),
-    ])
+    ], .standard)
 
     /// What the app offers, in this order.
     public static let gallery: [MonitorLayout] = [one, two, oneAbove, three, threeAndTop, four, mainAndSides, ultrawide]
@@ -168,9 +170,9 @@ public struct MonitorLayout: Codable, Equatable, Identifiable, Sendable {
 
     /// The built-in layouts before there was a gallery, by the same ids.
     static let former: [MonitorLayout] = [
-        builtIn(1, "Single", one.placements), builtIn(2, "Desk", threeAndTop.placements),
-        builtIn(3, "Quad", [Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: -22, pitch: 29), Placement(slot: 3, yaw: 22, pitch: 29)]),
-        builtIn(4, "Arc", fourInARow.placements),
+        builtIn(1, "Single", one.placements, .standard), builtIn(2, "Desk", threeAndTop.placements, .standard),
+        builtIn(3, "Quad", [Placement(slot: 0, yaw: -22, pitch: 0), Placement(slot: 1, yaw: 22, pitch: 0), Placement(slot: 2, yaw: -22, pitch: 29), Placement(slot: 3, yaw: 22, pitch: 29)], .standard),
+        builtIn(4, "Arc", fourInARow.placements, .standard),
     ]
 }
 

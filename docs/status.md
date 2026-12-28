@@ -15,8 +15,9 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 6 | Drawing: sharp focus, right places, one-point lines intact | **Verified** offscreen | Render tests, stills viewed |
 | 7 | Head tracking maths | **Verified** on about half a minute of recorded motion from another One-series unit, and simulation | Tests |
 | 8 | Glasses found, 1920 × 1200 signal, output window | **Verified** | Worn |
-| 9 | Motion from the 1S; monitors stay put | **Close to Anchor, not equal** when worn (one monitor, 120 Hz): no more arcs, but small fast shakes, and a slight warp in the bottom corners, cause unknown. The head was read 25 ms before the picture appeared; reading it later made it worse on the glasses (33 ms, most frames 8 ms after the promised time) | Worn; log; tests |
-| 9a | Adding and removing monitors while running | Builds, layout tested; **not run live** | Tests; `check-displays.sh` covers it |
+| 9 | Motion from the 1S; monitors stay put | Shake with a still head 0.2 to 0.3 pixels, was 0.8; head to picture 5 to 6 ms, was 33. **Measured on the 1S with a replayed head; not yet worn since.** Worn before that: no arcs, but small fast shakes | `scripts/eval.sh`; decisions.md 1 |
+| 9a | Adding, removing, resizing, other text size, ultrawide monitor, other layout while running | **Live on simulated glasses** without blinks or jumps; the layout change and focus still had jumps | `scripts/eval.sh` with `look=1` |
+| 9b | Fades, pause, looking away, low heat, starting with the lid closed | Ran live on simulated glasses shortly before the crash of 28 December; changing the refresh rate and coming back after unplugging failed the film judge. **Not run since** | `look=1`, `look=2` |
 | 10 | Held by the X1's own anchor: one monitor, or two in Ultrawide | Drawing tested; **not tested on the glasses** | Tests; hardware test 5 |
 | 11 | Unplugging and plugging in, sleep and wake | Logic tested, never live | Hardware test 7 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
@@ -27,8 +28,8 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
 | 16 | Text enhancement (⌃⌥E) | New filter, measured offscreen, light and dark. Not yet judged in the glasses | `horizon-probe text --out DIR` |
 | 17 | Interface: layouts, map, glasses controls, menu bar panel | Every state drawn and viewed; layouts, snapping, making room, old files and undo tested. With real mouse and key events, glasses idle: layout tiles, adding, removing, dragging, snapping, corners, Size, text size and undo **verified**. **Not run yet**: anything while a session runs, glasses controls, sound, the menu bar panel, Settings, the smallest window, Tab | `--render-ui`; tests; `scripts/check-ui.sh` (parts `tiles` to `size` have run, the others never) |
-| 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen, off by default; whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
-| 19 | Soft white, warmth, opacity per monitor | Drawing **verified** offscreen; not in the app's settings | Render tests |
+| 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen. On by default, a guess: whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
+| 19 | Softer white pages, large text as the default | Drawing **verified** offscreen. **Monitors opening at 1920 and switching to 1440 points never run live** | Render tests |
 
 ## Measured
 
