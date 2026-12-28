@@ -107,7 +107,7 @@ enum Freshness {
                 nextTick += setup.every
                 // The tracker calls its first direction zero; the layout does not.
                 var turned = scene
-                for k in turned.layout.placements.indices { turned.layout.placements[k].yaw -= yaw }
+                turned.place(yaw: -yaw, pitch: 0)
                 for (slot, rate) in decide(tracker, turned, t) { streams[slot]!.wanted = rate; if t > warm { r.changes += 1 } }
             }
             for p in panels {

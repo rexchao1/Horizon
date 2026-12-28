@@ -2,6 +2,7 @@
 // Changed for Horizon, December 2026.
 import AppKit
 import HorizonRender
+import QuartzCore
 
 /// Covers the glasses' display. Window level and behaviour follow Pocket XR for Mac (GPL-3.0),
 /// where they were proven on real glasses.
@@ -23,6 +24,40 @@ final class GlassesWindow: NSWindow {
         isReleasedWhenClosed = false
         contentView = surface
         setFrame(screen.frame, display: false)
+    }
+
+    /// The Mac's desktop is under it, which would otherwise come and go at once.
+    func fade(to alpha: CGFloat, over seconds: Double) {
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = seconds
+            c.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().alphaValue = alpha
+        }
+    }
+
+    /// Comes over the desktop. macOS may take 150 ms until it shows a new window at all, which must not eat the fade.
+    func appear(over seconds: Double) async {
+        guard alphaValue < 1 else { return }
+        let end = CACurrentMediaTime() + 0.3
+        while !isOnScreen, CACurrentMediaTime() < end { try? await Task.sleep(for: .milliseconds(5)) }
+        // By hand, because AppKit's own animation was seen to do it in one step.
+        let began = CACurrentMediaTime()
+        while seconds > 0, CACurrentMediaTime() < began + seconds {
+            let x = (CACurrentMediaTime() - began) / seconds
+            alphaValue = x * x * (3 - 2 * x)
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        alphaValue = 1
+    }
+    private var isOnScreen: Bool {
+        let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowNumber)) as? [[String: Any]]
+        return list?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
+    }
+
+    /// Where the display now is, counted from the top left of the main one as macOS itself does.
+    func cover(_ b: CGRect) {
+        let f = NSRect(x: b.minX, y: CGDisplayBounds(CGMainDisplayID()).height - b.maxY, width: b.width, height: b.height)
+        if f != frame { setFrame(f, display: false) }
     }
 
     override var canBecomeKey: Bool { false }

@@ -14,6 +14,7 @@ Four separately placed 1920 × 1200 monitors do not fit in one picture. So there
 - **Held by the glasses.** Glasses in Anchor. Horizon sends one full-size monitor untouched and the X1 holds it. Also the fallback when the glasses send no motion.
   With **Ultrawide** on in the glasses' menu Horizon sends two monitors side by side in the 3840 × 1080 picture, each at 90%, and the X1 holds both.
   Horizon follows the glasses into it by itself, because the 3840 mode is offered only then. A shortcut or the pointer brings in the other two.
+  Horizon notices both by itself (`Session.followMotion`), and changes over behind a short black. There is nothing to choose: `mode` is internal.
   Drawing more than what fits by moving that picture with the head would bring back Horizon's own delay, so it is not done.
 
 The custom tracking still has to earn its place against the X1: step 5 of the hardware test. If "around you" is visibly
@@ -61,6 +62,28 @@ Four streams, not one wide canvas, because each monitor keeps its own resolution
 10 just outside it, 1 behind you. A monitor the head is about to reach counts as in view: the gyroscope's speed and its change
 say where the head will be 160 ms on, longer than a stream takes to speed up. It slows down again after 3 s. Each stream is limited to one Horizon display, so nothing on the Mac's own screen is captured.
 
+## 3a. Nothing blinks or jumps
+
+macOS shows every step of a change: a new monitor is black until its desktop is drawn, a new resolution comes after some wrong pictures, and
+while displays are rearranged every picture on the Mac may stop for a few hundred milliseconds. So what the wearer sees is kept apart from what macOS does:
+
+- `SpatialScene` gives each monitor its own way through time: it fades in with its first real picture, fades out when removed, slides to a new place
+  (fades there when that is more than 60° away) and dissolves from one picture into the next. A new shape is taken up only with its first picture.
+- `PictureDesk` stands between streams and compositor and keeps back what is not real yet: wrong size, black, or arrived during a rearrangement.
+- `SceneState.setDark` is the only way to black, and counts reasons: closed, paused, away, stopping, changing. Whatever cannot be shown calmly
+  (another refresh rate, another way of drawing, a calibration) happens in `Session.veiled`.
+- Displays are not changed while something is moving in the picture (`matchMonitors`).
+- The glasses' window opens, black, before anything is changed, and closes after everything but the displays has been put back.
+
+Judge it with `scripts/eval.sh ... look=1` and `look=2`, which film the simulated glasses. Steps that move the picture as a whole are judged by the
+pace of change (`BlinkFinder(moving:)`), because there every place in the picture comes and goes.
+
+Looking at the Mac (`LookAway`) is decided from pitch, which is true to gravity: a stretch below the lowest monitor near the direction of view, shortened
+when the Mac's place is known from Start and from the pointer moving there. The tint is cleared only after 0.8 s and at most every 5 s, because the
+layer in the glasses is slow and wears.
+
+Running cool means the glasses' own 60 Hz signal, streams at 30 and two thirds of the brightness. The rate is a display change, so it is veiled.
+
 ## 4. Displays are changed so that macOS undoes it
 
 The virtual displays use a private macOS interface (`CGVirtualDisplay`); there is no public one. An update could break it,
@@ -70,7 +93,8 @@ monitors. The glasses' buttons do not end with the process; `horizon-guardian` i
 
 Arranged too early, macOS arranges new monitors over again. Instead of waiting a fixed time, Horizon arranges as soon as the
 monitors are listed, starts the streams meanwhile, and compares with the plan: it must hold for a moment before the session
-runs, and for a few seconds afterwards an override is put right. After three tries what macOS wants is accepted.
+runs, and for a few seconds afterwards an override is put right. macOS makes monitors one after another, a quarter second each, so only the one
+straight ahead is made before the session runs. The others fade in as they come, while the picture still follows the head and a stall cannot be seen. After three tries what macOS wants is accepted.
 
 macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
 creates them repeatedly to look for it. If it shows, run each session in a helper process.

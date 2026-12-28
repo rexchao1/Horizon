@@ -111,7 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for round in 1...3 {
             model.start()
             let ran = await until(20) { s.phase == .running }
-            check("round \(round): running with \(s.monitorIDs.count) monitors, phase \(s.phase)", ran && s.monitorIDs.count == model.layout.placements.count)
+            // The first one is there; the others follow.
+            let all = await until(6) { s.monitorIDs.count == model.layout.placements.count }
+            check("round \(round): running with \(s.monitorIDs.count) monitors, phase \(s.phase)", ran && all)
             print("     start: \(s.startTimes)")
             print("     each monitor, made + set up: \(s.monitorAnswerTimes)")
             if ran, let total = s.startTimes.marks.last(where: { $0.name == "running" })?.milliseconds {

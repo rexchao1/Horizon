@@ -64,12 +64,13 @@ public struct ModeOffer: Equatable, Sendable {
 
 public enum ModeChoice {
     /// Ultrawide if offered, which the glasses do only once that is chosen in their menu; else native 1920 × 1200.
-    /// Either at the highest rate offered. Nil leaves the glasses as they are:
+    /// Either at the highest rate offered, or with `calm` at the lowest from 60 up, which keeps the glasses cooler. Nil leaves the glasses as they are:
     /// Horizon never asks for a mode the glasses did not offer.
-    public static func glasses(_ offers: [ModeOffer]) -> Int? {
+    public static func glasses(_ offers: [ModeOffer], calm: Bool = false) -> Int? {
         func best(_ wide: Int, _ high: ClosedRange<Int>) -> Int? {
             offers.indices.filter { offers[$0].width == wide && high.contains(offers[$0].height) && offers[$0].pixelWidth == wide }
-                .max { (offers[$0].refreshRate, offers[$0].height) < (offers[$1].refreshRate, offers[$1].height) }
+                .filter { !calm || offers[$0].refreshRate > 59 }
+                .max { (calm ? -offers[$0].refreshRate : offers[$0].refreshRate, offers[$0].height) < (calm ? -offers[$1].refreshRate : offers[$1].refreshRate, offers[$1].height) }
         }
         return best(3840, 1080...1200) ?? best(1920, 1200...1200)
     }

@@ -85,7 +85,7 @@ final class DisplaySpike {
                 mark("asked again what can be recorded")
             }
             for (slot, id) in monitors.ids {
-                captures[slot] = MonitorCapture(slot: slot, pixels: monitors.pixels(slot: slot)!, onFrame: { slot, buffer in
+                captures[slot] = MonitorCapture(slot: slot, pixels: monitors.pixels(slot: slot)!, onFrame: { slot, buffer, _ in
                     shared.lock.withLock { shared.colours[slot] = centre(buffer) }
                     compositor.update(slot: slot, pixelBuffer: buffer)
                 }, onStop: { slot, error in shared.lock.withLock { shared.errors.append("monitor \(slot + 1): \(error.localizedDescription)") } })

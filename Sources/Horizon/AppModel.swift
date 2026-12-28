@@ -37,11 +37,11 @@ final class AppModel {
     let companion: Companion
     let panel = GlassesPanel()
     /// The glasses show nothing while true; monitors and windows stay as they are.
-    var isPaused = false
+    var isPaused = false { didSet { if isPaused != oldValue { session.setPaused(isPaused) } } }
     /// Looking down at the Mac's own screen fades the monitors out and clears the tint.
-    var clearsWhenLookingAway: Bool { didSet { defaults.set(clearsWhenLookingAway, forKey: "lookAway") } }
+    var clearsWhenLookingAway: Bool { didSet { defaults.set(clearsWhenLookingAway, forKey: "lookAway"); session.clearsWhenLookingAway = clearsWhenLookingAway } }
     /// Less work for the glasses: lower refresh rate and brightness.
-    var runsCool: Bool { didSet { defaults.set(runsCool, forKey: "cool") } }
+    var runsCool: Bool { didSet { defaults.set(runsCool, forKey: "cool"); applyCool() } }
     private(set) var layouts: [MonitorLayout]
     private(set) var layout: MonitorLayout
     var selected = 0
@@ -70,6 +70,7 @@ final class AppModel {
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let hotKeys = HotKeys()
     @ObservationIgnored private var control: GlassesControl?
+    @ObservationIgnored private var borrowed: Borrowed!
     /// Tests put a simulator here before `connectGlasses`.
     @ObservationIgnored var controlEndpoint = ControlEndpoint.glasses
     @ObservationIgnored private var calibration: GlassesCalibration?
@@ -106,6 +107,19 @@ final class AppModel {
         if store.isBlocked { saveProblem = "Your saved layouts cannot be read, so changes will not be saved. The file was left alone." }
         if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
         session.onEnded = { [weak self] in self?.sessionEnded() }
+        borrowed = Borrowed(panel)
+        session.onTick = { [weak self] now in
+            guard let self else { return }
+            self.borrowed.tick(away: self.session.isAway, at: now)
+        }
+        session.onStopping = { [weak self] in self?.borrowed.giveAllBack() }
+        session.clearsWhenLookingAway = clearsWhenLookingAway
+        applyCool()
+    }
+
+    private func applyCool() {
+        session.runsCool = runsCool
+        borrowed.runsCool = runsCool
     }
 
     // MARK: Layouts
@@ -123,7 +137,7 @@ final class AppModel {
     func update(_ p: Placement) {
         guard let i = layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
         layout.placements[i] = p.clamped()
-        session.apply(layout: layout)
+        session.apply(layout: layout, live: true)
     }
 
     /// The same for several, because a monitor that grows pushes the others aside.
@@ -218,11 +232,13 @@ final class AppModel {
     }
 
     func start() {
+        isPaused = false
         session.start(layout: layout, mode: .around)
         guard session.isActive else { return }
         registerHotKeys()
         connectGlasses()
         if let calibration { session.use(calibration) }
+        tellWhoHolds()
         applyButtons()
     }
 
@@ -230,6 +246,7 @@ final class AppModel {
 
     private func sessionEnded() {
         hotKeys.unregister()
+        isPaused = false
         // The connection stays, for the glasses' settings.
         control?.giveBackButtons()
         control?.giveBackAll()
@@ -256,6 +273,12 @@ final class AppModel {
         c.start()
     }
 
+    /// Silence says nothing new: they answer again once they are back.
+    private func tellWhoHolds() {
+        let s = glassesState
+        if s.anchorOn != nil || s.isUltrawide != nil { session.glassesHold = s.anchorOn == true || s.isUltrawide == true }
+    }
+
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
     private func controlChanged(_ s: GlassesControl.State) {
         let isNew = s.link == .connected && glassesState.link != .connected
@@ -263,6 +286,7 @@ final class AppModel {
         panel.update(s)
         // Only when it is another one: using it starts the prediction of the head over.
         if let c = s.calibration, c != calibration { calibration = c; session.use(c) }
+        tellWhoHolds()
         if isNew { applyButtons() }
     }
 

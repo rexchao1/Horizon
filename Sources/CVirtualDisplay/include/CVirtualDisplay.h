@@ -22,7 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
                                serial:(uint32_t)serial
                                 sizes:(NSArray<NSValue *> *)sizes
                                 hiDPI:(BOOL)hiDPI
-                          refreshRate:(double)refreshRate
+                         refreshRates:(NSArray<NSNumber *> *)refreshRates
                            terminated:(void (^)(void))terminated
                                 error:(NSError **)error;
 - (instancetype)init NS_UNAVAILABLE;

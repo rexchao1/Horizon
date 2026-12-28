@@ -94,6 +94,7 @@ public final class GlassesLink: @unchecked Sendable {
     private var generation = 0
     private var state = Status.off
     private var counters = IMUStreamParser.Counters()
+    private var nodTo = 0.0
 
     public init(store: PoseStore) { self.store = store }
     public var status: Status { lock.withLock { state } }
@@ -131,11 +132,33 @@ public final class GlassesLink: @unchecked Sendable {
     private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
     private func set(_ s: Status, _ g: Int) { lock.withLock { if generation == g { state = s } } }
 
+    /// For "still": where the head should turn, in degrees up, in about 0.3 s.
+    public func nod(to pitch: Double) { lock.withLock { nodTo = pitch } }
+
+    /// A head that rests, and nods when told to.
+    private func rest(_ g: Int) {
+        set(.streaming, g)
+        let began = CACurrentMediaTime()
+        var i = 0, pitch = 0.0, speed = 0.0
+        while isCurrent(g) {
+            let now = CACurrentMediaTime(), goal = lock.withLock { nodTo } * .pi / 180
+            var samples: [IMUSample] = []
+            while Double(i) / 1000 <= now - began {
+                // A spring without overshoot.
+                speed += ((goal - pitch) * 225 - speed * 30) * 0.001
+                pitch += speed * 0.001
+                samples.append(IMUSample(time: began + Double(i) / 1000, gyro: SIMD3(speed, 0, 0), accel: SIMD3(0, -cos(pitch), sin(pitch)) * 9.81, temperature: 40))
+                i += 1
+            }
+            store.ingest(samples, at: now)
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+    }
+
     /// For testing without a head: HORIZON_REPLAY_MOTION=recording.f64 (or "still") plays that instead of listening to the glasses.
     private func replay(_ g: Int, _ url: URL) {
-        let still = url.lastPathComponent == "still"
-        let resting = (0..<600_000).map { IMUSample(time: Double($0) / 1000, gyro: .zero, accel: SIMD3(0, -1, 0) * 9.81, temperature: 40) }
-        guard let samples = still ? resting : try? Recording.read(url), let first = samples.first else { return set(.failed("The recording cannot be read."), g) }
+        if url.lastPathComponent == "still" { return rest(g) }
+        guard let samples = try? Recording.read(url), let first = samples.first else { return set(.failed("The recording cannot be read."), g) }
         set(.streaming, g)
         let began = CACurrentMediaTime()
         var i = 0

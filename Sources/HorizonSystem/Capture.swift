@@ -30,7 +30,8 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     public let slot: Int
     private var stream: SCStream?
     private let queue: DispatchQueue
-    private let onFrame: @Sendable (Int, CVPixelBuffer) -> Void
+    /// With when macOS showed it.
+    private let onFrame: @Sendable (Int, CVPixelBuffer, Double) -> Void
     private let onStop: @Sendable (Int, Error) -> Void
     private let lock = NSLock()
     private var stats = Statistics()
@@ -42,7 +43,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var wanted: Wanted
     private var isUpdating = false
 
-    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void = { _, _ in }) {
+    public init(slot: Int, pixels: (Int, Int), onFrame: @escaping @Sendable (Int, CVPixelBuffer, Double) -> Void, onStop: @escaping @Sendable (Int, Error) -> Void = { _, _ in }) {
         self.slot = slot
         self.onFrame = onFrame
         self.onStop = onStop
@@ -63,7 +64,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         c.pixelFormat = kCVPixelFormatType_32BGRA
         c.colorSpaceName = CGColorSpace.sRGB
         // Zero means the display's own rate, which is 60. Asking for exactly 1/60 can drop a frame that comes slightly early.
-        c.minimumFrameInterval = w.rate >= 60 ? .zero : CMTime(value: 1, timescale: CMTimeScale(w.rate))
+        c.minimumFrameInterval = w.rate >= 60 ? .zero : w.rate <= 0 ? CMTime(value: 10, timescale: 1) : CMTime(value: 1, timescale: CMTimeScale(w.rate))
         // The compositor holds the picture on show instead of copying it, which leaves macOS three to work with.
         c.queueDepth = 4
         c.showsCursor = true
@@ -92,6 +93,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         update(from: now)
     }
 
+    /// Pictures a second. 0 is as good as none: one in ten seconds, because starting a stream again takes much longer than speeding it up.
     public func setRate(_ rate: Int) { change { $0.rate = rate } }
     /// After the monitor's resolution changed.
     public func setPixels(_ pixels: (Int, Int)) { change { $0.wide = pixels.0; $0.high = pixels.1 } }
@@ -156,7 +158,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
             lastArrival = now
             lastShown = shown
         }
-        onFrame(slot, buffer)
+        onFrame(slot, buffer, shown)
         let done = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         lock.withLock { stats.handling.add((done - now) * 1000) }
     }

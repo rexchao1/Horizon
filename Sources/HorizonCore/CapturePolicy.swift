@@ -17,8 +17,12 @@ public struct CapturePolicy: Sendable {
         case .visible: visibleRate
         case .near: nearRate
         case .hidden: hiddenRate
+        case .asleep: 0
         }
     }
+
+    /// The rates themselves changed, so say all of them again.
+    public mutating func forgetAll() { current = [:]; lowerSince = [:] }
 
     /// The monitor's stream is new, so say its rate again.
     public mutating func forget(_ slot: Int) {
@@ -42,7 +46,7 @@ public struct CapturePolicy: Sendable {
             } else if target < now {
                 let since = lowerSince[slot] ?? time
                 lowerSince[slot] = since
-                if time - since >= lowerAfter {
+                if target == .asleep || time - since >= lowerAfter {
                     current[slot] = target
                     lowerSince[slot] = nil
                     changes[slot] = rate(for: target)

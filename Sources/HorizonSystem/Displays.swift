@@ -46,6 +46,8 @@ public enum Displays {
         return nil
     }
 
+    public static func refreshRate(_ id: CGDirectDisplayID) -> Int { Int((CGDisplayCopyDisplayMode(id)?.refreshRate ?? 0).rounded()) }
+
     public static func modes(of id: CGDirectDisplayID) -> [String] {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []
@@ -114,9 +116,9 @@ public enum Displays {
     public static func restoreSaved() { CGRestorePermanentDisplayConfiguration() }
 
     /// The mode the glasses should run in, or nil if they are already in it or do not offer it.
-    public static func glassesMode(_ id: CGDirectDisplayID) -> CGDisplayMode? {
+    public static func glassesMode(_ id: CGDirectDisplayID, calm: Bool = false) -> CGDisplayMode? {
         let (modes, offers) = offers(id)
-        guard let i = ModeChoice.glasses(offers) else { return nil }
+        guard let i = ModeChoice.glasses(offers, calm: calm) else { return nil }
         let now = CGDisplayCopyDisplayMode(id)
         return now?.width == modes[i].width && now?.height == modes[i].height && now?.refreshRate == modes[i].refreshRate ? nil : modes[i]
     }
@@ -287,7 +289,7 @@ public final class VirtualMonitors {
         let serial = UInt32(r.slot + 1 + (r.shape == .ultrawide ? 100 : 0))
         // The pool, because a reference left in one would keep the monitor on after it was removed.
         return try autoreleasepool {
-            let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: serial, sizes: sizes, hiDPI: r.sharp, refreshRate: 60) { [weak owner] in
+            let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: serial, sizes: sizes, hiDPI: r.sharp, refreshRates: [60]) { [weak owner] in
                 MainActor.assumeIsolated { owner?.lost(r.slot, token) }
             }
             return Made(slot: r.slot, shape: r.shape, token: token, display: display)

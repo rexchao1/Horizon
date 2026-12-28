@@ -58,7 +58,7 @@ static NSError *HZError(NSString *message) {
                       serial:(uint32_t)serial
                        sizes:(NSArray<NSValue *> *)sizes
                        hiDPI:(BOOL)hiDPI
-                 refreshRate:(double)refreshRate
+                refreshRates:(NSArray<NSNumber *> *)refreshRates
                   terminated:(void (^)(void))terminated
                        error:(NSError **)error {
     self = [super init];
@@ -74,9 +74,11 @@ static NSError *HZError(NSString *message) {
             NSSize s = value.sizeValue;
             width = MAX(width, (uint32_t)s.width);
             height = MAX(height, (uint32_t)s.height);
-            [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:(uint32_t)s.width
-                                                                                       height:(uint32_t)s.height
-                                                                                  refreshRate:refreshRate]];
+            for (NSNumber *rate in refreshRates) {
+                [modes addObject:[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:(uint32_t)s.width
+                                                                                           height:(uint32_t)s.height
+                                                                                      refreshRate:rate.doubleValue]];
+            }
         }
         CGVirtualDisplayDescriptor *descriptor = [[NSClassFromString(@"CGVirtualDisplayDescriptor") alloc] init];
         descriptor.name = name;
