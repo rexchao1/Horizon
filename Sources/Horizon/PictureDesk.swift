@@ -64,13 +64,14 @@ final class PictureDesk: @unchecked Sendable {
         if let key { compositor.update(slot: key, pixelBuffer: b) }
     }
 
-    /// Often, on the main thread.
-    func tick(at now: Double) {
+    /// Often, on the main thread. `isBusy` while macOS rearranges displays: every picture may then stop for a moment, also in
+    /// the middle of a fade, so new ones wait a little for that to be over.
+    func tick(at now: Double, isBusy: Bool) {
         for key in scene.finishedPictures() { compositor.removePicture(slot: key) }
         lock.withLock {
             for (slot, desk) in desks {
                 guard let w = desk.waiting else { continue }
-                if let p = w.picture, w.good.map({ now - $0 > 0.05 }) ?? (now - w.since > 1) {
+                if let p = w.picture, w.good.map({ now - $0 > (isBusy ? 1.5 : 0.05) }) ?? (now - w.since > 1) {
                     let key = scene.freePictureKey(slot)
                     // Uploaded before anyone is told, and before the stream may send its next one.
                     compositor.update(slot: key, pixelBuffer: p)
@@ -79,6 +80,7 @@ final class PictureDesk: @unchecked Sendable {
                 } else if !w.isNew, now - w.since > 3 {
                     // Nothing came: whatever comes later is better than a picture that stands still.
                     desks[slot]!.waiting = nil
+                    scene.show(picture: desk.key, of: slot)
                 }
             }
         }

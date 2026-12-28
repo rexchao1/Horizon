@@ -56,6 +56,7 @@ struct Evaluation {
 
     /// Does what a user would do while filming the glasses' picture, and says where it blinked or jumped.
     /// Stills go to build/look. Needs the simulated glasses: filming real ones changes how macOS drives them.
+    /// Steps where the picture as a whole moves or fades are judged by its pace, the others place by place.
     /// 1: everything the user does. 2: what happens to the glasses: other refresh rate, unplugged, a screen beside them, Ultrawide.
     private func look(_ before: Displays.Snapshot, _ kind: String) async {
         let folder = URL(fileURLWithPath: "build/look", isDirectory: true)
@@ -75,8 +76,8 @@ struct Evaluation {
         }
         guard await point() else { print("FAIL cannot film"); exit(1) }
         func say(_ ok: Bool, _ what: String) { print("\(ok ? "PASS" : "FAIL") \(what)"); if !ok { failed += 1 } }
-        func step(_ name: String, _ seconds: Double = 1.5, black: Bool? = false, _ act: () -> Void, _ done: () -> Bool = { true }) async {
-            film.startOver()
+        func step(_ name: String, _ seconds: Double = 1.5, black: Bool? = false, moving: Bool = false, _ act: () -> Void, _ done: () -> Bool = { true }) async {
+            film.startOver(moving: moving)
             let load = ProcessLoad()
             act()
             let arrived = await until(12, done)
@@ -96,40 +97,40 @@ struct Evaluation {
         func all() -> Bool { session.isSettled && session.monitorIDs.count == model.layout.placements.count }
 
         if kind == "2" { model.selectLayout(model.layouts[1].id) }
-        await step("start", 3) { model.start() } _: { session.phase == .running && !session.scene.isPlacing && all() }
+        await step("start", 3, moving: true) { model.start() } _: { session.phase == .running && !session.scene.isPlacing && all() }
         guard session.phase == .running else { print("FAIL did not start: \(session.phase) \(session.advice ?? "")"); await session.stopAndWait(); exit(1) }
-        print("     \(session.startTimes)")
+        print("     \(session.startTimes) | made in \(session.monitorAnswerTimes)")
         await step("nothing", 1) {}
         if kind == "1" {
             await step("add a monitor") { model.addMonitor() } _: { all() }
             await step("add another") { model.addMonitor() } _: { all() }
             await step("remove one") { model.removeMonitor(model.layout.placements.last!.slot) } _: { all() }
             await step("remove and add at once", 2) { model.addMonitor(); model.removeMonitor(1); model.addMonitor() } _: { all() }
-            await step("bigger", 1) { change(0) { $0.width *= 1.2 } }
+            await step("bigger", 1, moving: true) { change(0) { $0.width *= 1.2 } }
             await step("other resolution") { change(0) { $0.resolution = .comfortable } } _: { all() }
             await step("ultrawide") { change(0) { $0.reshape(.ultrawide) } } _: { all() }
             await step("ultrawide other resolution") { change(0) { $0.resolution = .standard } } _: { all() }
             await step("normal again") { change(0) { $0.reshape(.normal) } } _: { all() }
-            await step("focus another", 1) { session.focus(1) }
-            await step("focus the first", 1) { session.focus(0) }
-            await step("focus off", 1) { session.scene.clearFocus() }
-            await step("other layout", 2) { model.selectLayout(model.layouts[1].id) } _: { all() }
-            await step("two layouts at once", 2) { model.selectLayout(model.layouts[2].id); model.selectLayout(model.layouts[3].id) } _: { all() }
-            await step("back to desk", 2) { model.selectLayout(model.layouts[1].id) } _: { all() }
+            await step("focus another", 1, moving: true) { session.focus(1) }
+            await step("focus the first", 1, moving: true) { session.focus(0) }
+            await step("focus off", 1, moving: true) { session.scene.clearFocus() }
+            await step("other layout", 2, moving: true) { model.selectLayout(model.layouts[1].id) } _: { all() }
+            await step("two layouts at once", 2, moving: true) { model.selectLayout(model.layouts[2].id); model.selectLayout(model.layouts[3].id) } _: { all() }
+            await step("back to desk", 2, moving: true) { model.selectLayout(model.layouts[1].id) } _: { all() }
             session.link.nod(to: 8)
             try? await Task.sleep(for: .seconds(1))
-            await step("recentre", 1) { session.recenter() }
-            await step("recentre level", 1) { session.recenter(level: true) }
+            await step("recentre", 1, moving: true) { session.recenter() }
+            await step("recentre level", 1, moving: true) { session.recenter(level: true) }
             session.link.nod(to: 0)
             try? await Task.sleep(for: .seconds(1))
             await step("pause", 3, black: true) { model.isPaused = true }
             await step("paused", 3, black: true) {}
             print("     pictures while paused: \(session.captureStatistics.mapValues(\.frames))")
             await step("go on", 1) { model.isPaused = false }
-            await step("look at the Mac", 1.5, black: true) { session.link.nod(to: -32) } _: { session.isAway }
-            await step("look up again", 1) { session.link.nod(to: 0) } _: { !session.isAway }
+            await step("look at the Mac", 1.5, black: true, moving: true) { session.link.nod(to: -32) } _: { session.isAway }
+            await step("look up again", 1, moving: true) { session.link.nod(to: 0) } _: { !session.isAway }
             model.clearsWhenLookingAway = false
-            await step("look down with that off", 1, black: nil) { session.link.nod(to: -32) }
+            await step("look down with that off", 1, black: nil, moving: true) { session.link.nod(to: -32) }
             say(!session.isAway, "stays when that is off")
             session.link.nod(to: 0)
             try? await Task.sleep(for: .seconds(1))
@@ -149,7 +150,7 @@ struct Evaluation {
             say(await until(25) { session.scene.canvas != nil && session.isShowing }, "ultrawide in the glasses: two monitors, held by them")
             _ = await point()
             await step("held by the glasses", 1.5) {}
-            await step("the other monitor", 1) { session.focus(3) }
+            await step("the other monitor", 1, moving: true) { session.focus(3) }
             Simulator.say("set 10278 0")
             say(await until(25) { session.scene.canvas == nil && session.scene.trackingMode == .around && session.isShowing }, "ultrawide off: drawn around the wearer again")
             _ = await point()
@@ -158,7 +159,7 @@ struct Evaluation {
             await step("next monitor held", 1) { session.focus(1) }
             await step("anchor off", 1.5) { Simulator.say("set 10404 0") } _: { session.scene.trackingMode == .around && session.isSettled }
         }
-        await step("stop", 0, black: nil) { model.stop() } _: { !session.isActive }
+        await step("stop", 0, black: nil, moving: true) { model.stop() } _: { !session.isActive }
         await camera?.stop()
         say(await until(5) { Displays.snapshot() == before }, "displays exactly as before")
         exit(failed == 0 ? 0 : 1)
@@ -189,7 +190,7 @@ private final class Film: @unchecked Sendable {
     /// How bright the last picture is on the whole.
     var light: Double { lock.withLock { brightness } }
     private var brightness = 0.0
-    func startOver() { lock.withLock { finder = BlinkFinder(); frames = 0; began = CACurrentMediaTime() } }
+    func startOver(moving: Bool) { lock.withLock { finder = BlinkFinder(moving: moving); frames = 0; began = CACurrentMediaTime() } }
 
     func add(_ b: CVPixelBuffer) {
         CVPixelBufferLockBaseAddress(b, .readOnly)

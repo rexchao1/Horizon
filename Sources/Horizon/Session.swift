@@ -215,7 +215,11 @@ final class Session {
             monitors.onLost = { [weak self] slot in self?.monitorLost(slot) }
             keeper = ArrangementKeeper(tuning)
             // Only listens. Early, because the first readings take a moment; `tracking` waits for them.
-            if isGlassesSession { link.start() }
+            if isGlassesSession {
+                link.start()
+                // Black from the first moment: the desktop there would only be seen being moved about.
+                try? openWindow()
+            }
             // The first question starts macOS's recording service, which can happen meanwhile.
             Task { _ = try? await SCShareable.content() }
             // macOS makes them one after another, a quarter second each. So the one the wearer sees first comes first, and
@@ -296,6 +300,8 @@ final class Session {
             keeping = nil
             if remembered.isEmpty { remembered = await Windows.remember(on: monitors.ids) }
         case .virtualDisplays:
+            // Open from the first step on, so also when starting ended early.
+            closeWindow()
             monitors.onLost = nil
             earlyContent = nil
             link.stop()
@@ -760,7 +766,7 @@ final class Session {
 
     private func tick() {
         let now = CACurrentMediaTime()
-        desk.tick(at: now)
+        desk.tick(at: now, isBusy: resizing != nil)
         watchTheHead(at: now)
         if isPaused, !isSlow, scene.isBlack { startTimer(slow: true) }
         if phase == .running { for (slot, rate) in policy.update(scene.visibility(), at: now) { captures[slot]?.setRate(rate) } }

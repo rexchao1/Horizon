@@ -146,6 +146,8 @@ public struct SpatialScene: Sendable {
         var presence: Glide, light: Glide
         var focus = Glide(0), focusFrom = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), focusTo = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), turn = Glide(1)
         var picture: Int, swap = Glide(1)
+        /// Its place in another shape, taken up with the first picture of that shape: macOS needs a second to make it.
+        var reshaped: Place?
         var oldPicture: Int?
 
         func place(at t: Double) -> Place { from.mixed(to, move.value(at: t)) }
@@ -192,7 +194,12 @@ public struct SpatialScene: Sendable {
                 tracks[p.slot] = t
                 continue
             }
-            let goal = Place(p)
+            var goal = Place(p)
+            t.reshaped = nil
+            if goal.aspect != t.to.aspect, change != .atOnce, !havePictures, t.hasPicture, t.presence.value(at: time) > 0.01 {
+                t.reshaped = goal
+                (goal.aspect, goal.width) = (t.to.aspect, t.to.width)
+            }
             if goal != t.to {
                 let isFar = goal.isFar(from: t.to), wasMoving = t.move.isMoving(at: time)
                 if change == .atOnce || t.presence.value(at: time) < 0.01 || t.focus.value(at: time) == 1 || (change == .live && !isFar && !wasMoving) {
@@ -242,6 +249,12 @@ public struct SpatialScene: Sendable {
             t.oldPicture = t.picture
             t.swap.restart(from: 0, to: 1, at: time, over: 0.3)
         } else { t.oldPicture = nil; t.swap = Glide(1) }
+        if let goal = t.reshaped {
+            t.from = t.place(at: time)
+            t.to = goal
+            t.move.restart(from: 0, to: 1, at: time, over: 0.3)
+            t.reshaped = nil
+        }
         t.picture = key
         t.hasPicture = true
         t.appear(at: time)
@@ -375,7 +388,7 @@ public struct SpatialScene: Sendable {
     /// One monitor filling the view, fixed to the head: for when the glasses' own chip holds the picture.
     public func steadyPanel(_ slot: Int, at time: TimeInterval = 0) -> [PanelState] {
         guard let p = layout.placements.first(where: { $0.slot == slot }) else { return [] }
-        return dressed([PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1, aspect: p.shape.aspect)], at: time)
+        return dressed([PanelState(slot: slot, orientation: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), distance: 1, width: optics.fillingWidth(distance: 1), brightness: 1, aspect: tracks[slot]?.place(at: time).aspect ?? p.shape.aspect)], at: time)
     }
 
     /// The same for the glasses' ultrawide picture.

@@ -257,6 +257,26 @@ final class BlinkFinderTests: XCTestCase {
         XCTAssertTrue(events { $0 > 1 && $0 < 1.04 ? 0 : 0.5 }.contains { $0.blink })
         XCTAssertEqual(events { $0 > 1 ? 0.5 : 0 }.map(\.blink), [false])
     }
+    /// Stripes that slide past, starting and stopping slowly, as when the head turns.
+    func testMotionPassesButACutInItDoesNot() {
+        func cuts(_ change: (Int, inout [Float]) -> Void = { _, _ in }, leap: Double = 0) -> Int {
+            var f = BlinkFinder(moving: true)
+            for i in 0..<120 {
+                let k = min(1, max(0, (Double(i) / 60 - 0.5) / 0.6)), way = k * k * (3 - 2 * k) * 8 + (i > 48 ? leap : 0)
+                var cells = (0..<160).map { Float(0.5 + 0.5 * tanh(3 * sin((Double($0 % 16) + way) * 0.8))) }
+                change(i, &cells)
+                f.add(cells, at: Double(i) / 60)
+            }
+            return f.events.count
+        }
+        XCTAssertEqual(cuts(), 0)
+        XCTAssertGreaterThan(cuts(leap: 3), 0)
+        for frame in [20, 48, 110] { XCTAssertGreaterThan(cuts { i, c in if i == frame { c = c.map { _ in 0 } } }, 0, "black at \(frame)") }
+        // A quarter of the picture is enough.
+        XCTAssertGreaterThan(cuts { i, c in if i == 48 { for k in 0..<80 where k % 16 < 8 { c[k] = 0 } } }, 0)
+        // A fade to black passes too.
+        XCTAssertEqual(cuts { i, c in let k = Float(min(1, max(0, Double(i - 40) / 15))); c = c.map { $0 * (1 - k * k * (3 - 2 * k)) } }, 0)
+    }
 }
 
 final class LayoutStoreTests: XCTestCase {
