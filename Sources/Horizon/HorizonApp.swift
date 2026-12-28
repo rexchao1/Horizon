@@ -77,7 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for s in [SIGINT, SIGTERM, SIGHUP] {
             signal(s, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: s, queue: .main)
-            source.setEventHandler { NSApp.terminate(nil) }
+            // Through the run loop: AppKit waits inside terminate, and waiting inside a main queue block
+            // would hold up the very work it waits for.
+            source.setEventHandler { RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } } }
             source.resume()
             signals.append(source)
         }
@@ -88,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func checkSession() async {
         setvbuf(stdout, nil, _IOLBF, 0)
         guard let model else { exit(1) }
+        model.selectLayout(MonitorLayout.presets[1].id) // Desk: four monitors
         let s = model.session, before = Displays.snapshot()
         func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
             let end = CACurrentMediaTime() + seconds
@@ -126,7 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quitting = true
         // Never hang a logout: process exit undoes the displays anyway. Whichever ends first quits.
         Task { await model.quit(); sender.reply(toApplicationShouldTerminate: true) }
-        Task { try? await Task.sleep(for: .seconds(8)); exit(0) }
+        // Off the main thread, so that it holds even if that thread is stuck.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { _exit(1) }
         return .terminateLater
     }
 
