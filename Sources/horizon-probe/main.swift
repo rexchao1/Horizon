@@ -215,7 +215,8 @@ func control() {
     // Each message once, without the request id in front of an answer.
     nonisolated(unsafe) var seen: [UInt16: ArraySlice<UInt8>] = [:]
     glasses.trace = { type, body in
-        guard type != 10000 else { return }
+        // The calibration begins with the serial number.
+        guard type != 10000, type != 0x271F else { return }
         let isKey = type == 0x272E, content = body.dropFirst(isKey ? 0 : 4)
         guard isKey || seen[type] != content else { return }
         seen[type] = content
