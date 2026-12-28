@@ -45,3 +45,36 @@ public enum RehearsalPicture {
         return c.makeImage()!
     }
 }
+
+/// A page of small text for measuring, on a light or a dark ground. The whole page is filled, so that any part of it can be looked at.
+public enum TextPage {
+    public static let dark = (ground: 0.12, ink: 0.85), light = (ground: 0.95, ink: 0.13)
+
+    public static func make(light isLight: Bool, scale: Int, points: (wide: Int, high: Int) = (1920, 1200)) -> CGImage {
+        let c = CGContext(data: nil, width: points.wide * scale, height: points.high * scale, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        let tone = isLight ? light : dark
+        c.setFillColor(CGColor(srgbRed: tone.ground, green: tone.ground, blue: tone.ground, alpha: 1))
+        c.fill(CGRect(x: 0, y: 0, width: points.wide, height: points.high))
+        let ink = NSColor(srgbRed: tone.ink, green: tone.ink, blue: tone.ink, alpha: 1)
+        // Two colours of a code editor, to see whether drawing adds colour that is not there.
+        let red = isLight ? NSColor(srgbRed: 0.75, green: 0.1, blue: 0.2, alpha: 1) : NSColor(srgbRed: 1, green: 0.5, blue: 0.45, alpha: 1)
+        let blue = isLight ? NSColor(srgbRed: 0.1, green: 0.25, blue: 0.8, alpha: 1) : NSColor(srgbRed: 0.45, green: 0.7, blue: 1, alpha: 1)
+        var top: CGFloat = 12, row = 0
+        while top < CGFloat(points.high) {
+            let size = CGFloat(11 + row % 4), mono = (row / 4) % 2 == 1
+            let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: .regular) : NSFont.systemFont(ofSize: size)
+            let s = NSMutableAttributedString()
+            for i in 0..<12 {
+                let words = mono ? "guard let il1| = O0[rn] else { return } // m\(i) " : "The quick brown fox jumps over the lazy dog 0O 1lI 8B \(i) "
+                s.append(NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: row % 8 == 7 ? (i % 2 == 0 ? red : blue) : ink]))
+            }
+            c.textPosition = CGPoint(x: 12, y: CGFloat(points.high) - top - font.ascender)
+            CTLineDraw(CTLineCreateWithAttributedString(s), c)
+            top += size * 1.7
+            row += 1
+        }
+        return c.makeImage()!
+    }
+}

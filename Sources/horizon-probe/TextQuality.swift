@@ -5,68 +5,245 @@ import HorizonSystem
 import Metal
 import simd
 
-/// How well text survives being drawn on a turned monitor, with and without text enhancement. Offscreen only.
-/// Detail: brightness steps between neighbouring pixels, against the same text drawn pixel for pixel. Shimmer: how much of
-/// the picture changes when the head moves by a tenth of a pixel, relative to its detail.
+/// How well small text survives being drawn on a monitor in space while a real head moves. Offscreen only.
+///
+///     horizon-probe text [--out DIR] [--recording FILE] [--quick]
+///
+/// Every frame is drawn as the glasses would show it, then seen as an eye sees it that follows the monitor: blurred by the
+/// eye's own optics and laid back onto the monitor, so that only what the drawing adds is left. The measure for all of it is
+/// a real monitor of the same resolution hanging in the same place.
 func textQuality() throws {
-    let out = URL(fileURLWithPath: option("out") ?? ".", isDirectory: true)
-    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-    let c = try Compositor(), optics = Optics.xreal1S, target = c.makeOffscreenTarget(optics: optics)!
-    let box = MTLRegionMake2D(560, 440, 800, 400)
-    func luma(_ panels: [PanelState], _ head: simd_quatd, _ enhance: Double) -> ([Float], Double) {
+    let out = option("out").map { URL(fileURLWithPath: $0, isDirectory: true) }
+    if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
+    let judge = try TextJudge()
+    print("""
+    sharp    fine detail against the real monitor, 100% is equal
+    strokes  how far thin strokes stand out from the ground, against the real monitor
+    weight   how much ink there is; over 100% text looks bolder than it should, under 100% thinner
+    error    everything that differs from the real monitor, in % of the text's contrast
+    rings    halo past the lightest and darkest tone of the text, in % of its contrast (99.9th percentile)
+    crawl    how much a place on the monitor flickers from frame to frame, in % of contrast: head nearly still, slow pan
+    fringe   colour that is not in the source, in steps of 255
+    """)
+    for (name, width) in flag("quick") ? [("as hung", 1.2)] : [("as hung", 1.2), ("smaller", 0.9), ("larger", 1.7)] {
+        print("\n\(name), \(f(judge.pixelsPerPoint(width))) glasses pixels a point           sharp strokes weight  error  rings  crawl still/pan  fringe")
+        for scale in [1, 2] { for light in [false, true] { for enhance in [0.0, 1.0] {
+            let r = judge.measure(light: light, scale: scale, width: width, enhance: enhance)
+            print("  \(scale)x \(light ? "dark on light" : "light on dark") \(enhance > 0 ? "enhanced" : "plain   ")            \(r)")
+            if let out, width == 1.2 { try save(judge.crop, out.appendingPathComponent("\(light ? "light" : "dark")-\(scale)x-\(enhance > 0 ? "enhanced" : "plain").png")) }
+        } } }
+    }
+    print("\nthe monitor's edge on black: crawl \(f(judge.edge(enhance: 1), 2))% of white")
+    if !flag("quick") || flag("time") { judge.time() }
+}
+
+final class TextJudge {
+    struct Result: CustomStringConvertible {
+        var sharp = 0.0, strokes = 0.0, weight = 0.0, error = 0.0, rings = 0.0, still = 0.0, pan = 0.0, fringe = 0.0
+        var description: String {
+            func p(_ v: Double, _ d: Int, _ n: Int) -> String { let s = f(v, d); return String(repeating: " ", count: max(0, n - s.count)) + s }
+            return "\(p(sharp, 0, 5))  \(p(strokes, 0, 5))  \(p(weight, 0, 5))  \(p(error, 1, 5))  \(p(rings, 1, 5))    \(p(still, 2, 5)) / \(p(pan, 2, 5))  \(p(fringe, 1, 5))"
+        }
+    }
+
+    let c: Compositor, optics = Optics.xreal1S, target: MTLTexture
+    /// Two stretches of a real head at 120 a second, turned so that they start straight ahead.
+    let still: [simd_quatd], pan: [simd_quatd]
+    var crop: CGImage { magnified(Compositor.image(from: target)!) }
+    /// The part of the page that is looked at, in points, and how finely.
+    private let box = CGRect(x: 760, y: 500, width: 400, height: 170), fine = 2.0
+    /// Glasses pixels: the eye's blur of about one arc minute together with the width of a pixel.
+    private let blur = 0.45
+
+    init() throws {
+        c = try Compositor()
+        target = c.makeOffscreenTarget(optics: optics)!
+        let file = option("recording") ?? NSHomeDirectory() + "/Library/Application Support/Horizon/recordings/worn-2026-12-28.f64"
+        let samples = try Recording.read(URL(fileURLWithPath: file))
+        var tracker = HeadTracker(), poses: [simd_quatd] = [], next = samples[0].time
+        for s in samples { tracker.add(s); if s.time >= next { poses.append(tracker.orientation); next += 1 / 120.0 } }
+        // The calmest second-quarter of a slow turn and of rest, found by how far the head went and how evenly.
+        let n = 48
+        func stretch(_ degrees: ClosedRange<Double>) -> [simd_quatd] {
+            var best = (score: Double.infinity, at: 240)
+            for i in stride(from: 240, to: poses.count - n, by: 12) {
+                let far = Angles.between(poses[i], poses[i + n]), half = Angles.between(poses[i], poses[i + n / 2])
+                guard degrees.contains(far) else { continue }
+                let score = abs(half * 2 - far) / far
+                if score < best.score { best = (score, i) }
+            }
+            let first = poses[best.at + n / 2].inverse
+            // A head is never quite level.
+            let tilt = simd_quatd(angle: 0.8 * .pi / 180, axis: SIMD3(0, 0, 1))
+            return (0..<n).map { tilt * first * poses[best.at + $0] }
+        }
+        still = stretch(0.05...0.4)
+        pan = stretch(3...6)
+    }
+
+    func pixelsPerPoint(_ width: Double) -> Double { width / optics.pixelExactWidth(distance: 1.6, pointsWide: 1920) }
+
+    private func panel(_ width: Double) -> PanelState {
+        SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width)]), optics: optics).panels(at: 0)[0]
+    }
+
+    private func draw(_ p: [PanelState], _ head: simd_quatd, _ enhance: Double, on target: MTLTexture) -> [Float] {
         let b = c.queue.makeCommandBuffer()!
-        c.encode(into: target, buffer: b, panels: panels, head: head, optics: optics, enhance: enhance)
+        c.encode(into: target, buffer: b, panels: p, head: head, optics: optics, enhance: enhance)
         b.commit()
         b.waitUntilCompleted()
-        var raw = [UInt8](repeating: 0, count: box.size.width * box.size.height * 4)
-        target.getBytes(&raw, bytesPerRow: box.size.width * 4, from: box, mipmapLevel: 0)
-        return (stride(from: 1, to: raw.count, by: 4).map { Float(raw[$0]) }, (b.gpuEndTime - b.gpuStartTime) * 1000)
+        return Self.linear(target)
     }
-    func detail(_ p: [Float]) -> Float {
-        var sum: Float = 0
-        let w = box.size.width
-        for y in 0..<(box.size.height - 1) { for x in 0..<(w - 1) { 
-            let i = y * w + x
-            let across: Float = abs(p[i + 1] - p[i]), down: Float = abs(p[i + w] - p[i])
-            sum += across + down
-        } }
-        return sum / Float(p.count)
+
+    private static let toLinear: [Float] = (0..<256).map { let v = Float($0) / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+    private static func lightness(_ v: Float) -> Float { let x = max(v, 0); return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055 }
+    /// Three light values a pixel, red first.
+    private static func linear(_ t: MTLTexture) -> [Float] {
+        var raw = [UInt8](repeating: 0, count: t.width * t.height * 4)
+        t.getBytes(&raw, bytesPerRow: t.width * 4, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0)
+        return linear(raw)
     }
-    // The text sits left of centre on the picture, so the head turns towards it.
-    let rolls: [Double] = [0, 0.5, -1.5, 4]
-    let looks: [(yaw: Double, pitch: Double, roll: Double)] = (0..<16).map { i in
-        let n = Double(i)
-        return (-9 + 0.0137 * n, -1 + 0.0091 * n, rolls[i % 4])
-    }
-    func pose(_ l: (yaw: Double, pitch: Double, roll: Double), _ nudge: Double = 0) -> simd_quatd {
-        Angles.orientation(yawDegrees: l.yaw + nudge, pitchDegrees: l.pitch) * simd_quatd(angle: l.roll * .pi / 180, axis: SIMD3(0, 0, 1))
-    }
-    for scale in [1, 2] {
-        c.update(slot: 0, image: RehearsalPicture.make(slot: 0, scale: scale))
-        let scene = SpatialScene(layout: MonitorLayout.presets[0], optics: optics)
-        // Pixel for pixel, shifted by whole pixels to show the same text.
-        var exact = scene.steadyPanel(0)[0]
-        exact.distance = 1
-        let ideal = detail(luma([exact], simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), 0).0)
-        print("Source at \(scale)x")
-        for e in [0, 0.01, 0.5, 1, 1.5, 2] {
-            var d: Float = 0, shimmer: Float = 0, gpu = Timings()
-            for l in looks {
-                let (a, t) = luma(scene.panels(at: 0), pose(l), e), (b, _) = luma(scene.panels(at: 0), pose(l, 0.1 * optics.horizontalFOVDegrees / Double(optics.pixelsWide)), e)
-                gpu.add(t)
-                d += detail(a)
-                var change: Float = 0
-                for i in a.indices { change += abs(a[i] - b[i]) }
-                shimmer += change / Float(a.count)
-            }
-            let share = Double(d) / 16 / Double(ideal) * 100, sh = Double(shimmer / d) * 100
-            print("  enhance \(f(e, 2))  detail \(f(share, 0))% of pixel for pixel  shimmer \(f(sh, 1))%  GPU p50 \(f(gpu.percentile(0.5))) ms")
-            _ = luma(scene.panels(at: 0), pose(looks[2]), e)
-            let crop = Compositor.image(from: target)!.cropping(to: CGRect(x: 480, y: 400, width: 420, height: 200))!
-            let big = CGContext(data: nil, width: 1260, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
-            big.interpolationQuality = .none
-            big.draw(crop, in: CGRect(x: 0, y: 0, width: 1260, height: 600))
-            try save(big.makeImage()!, out.appendingPathComponent("text-\(scale)x-\(f(e, 2)).png"))
+    private static func linear(_ raw: [UInt8]) -> [Float] {
+        [Float](unsafeUninitializedCapacity: raw.count / 4 * 3) { p, n in
+            for i in 0..<raw.count / 4 { for k in 0..<3 { p[i * 3 + k] = toLinear[Int(raw[i * 4 + 2 - k])] } }
+            n = raw.count / 4 * 3
         }
+    }
+
+    /// What the eye sees of `picture` at each fine place of `area`, as lightness 0...1. `place` turns points of the page into pixels.
+    private func seen(_ picture: [Float], wide: Int, high: Int, blur: Double, area: CGRect, _ place: (SIMD2<Double>) -> SIMD2<Double>) -> [SIMD3<Float>] {
+        let w = Int(area.width * fine), h = Int(area.height * fine), reach = Int((blur * 2.6 + 0.5).rounded(.up))
+        let k = Float(-0.5 / (blur * blur))
+        return withoutActuallyEscaping(place) { place in
+            [SIMD3<Float>](unsafeUninitializedCapacity: w * h) { p, n in
+                nonisolated(unsafe) let p = p
+                picture.withUnsafeBufferPointer { q in
+                    nonisolated(unsafe) let q = q, place = place
+                    DispatchQueue.concurrentPerform(iterations: h) { y in
+                        for x in 0..<w {
+                            let at = place(SIMD2(area.minX + (Double(x) + 0.5) / fine, area.minY + (Double(y) + 0.5) / fine)) - 0.5
+                            let cx = Int(at.x.rounded()), cy = Int(at.y.rounded())
+                            var sum = SIMD3<Float>.zero, all: Float = 0
+                            for v in -reach...reach { for u in -reach...reach {
+                                let px = cx + u, py = cy + v
+                                let dx = Float(Double(px) - at.x), dy = Float(Double(py) - at.y), g = exp(k * (dx * dx + dy * dy))
+                                all += g
+                                guard px >= 0, py >= 0, px < wide, py < high else { continue }
+                                let i = (py * wide + px) * 3
+                                sum += SIMD3(q[i], q[i + 1], q[i + 2]) * g
+                            } }
+                            sum /= all
+                            p[y * w + x] = SIMD3(Self.lightness(sum.x), Self.lightness(sum.y), Self.lightness(sum.z))
+                        }
+                    }
+                }
+                n = w * h
+            }
+        }
+    }
+
+    private func looks(_ p: PanelState, _ heads: [simd_quatd], _ enhance: Double, _ area: CGRect) -> [[SIMD3<Float>]] {
+        nonisolated(unsafe) var all = [[SIMD3<Float>]](repeating: [], count: heads.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: heads.count) { i in autoreleasepool {
+            let m = optics.projection() * simd_double4x4(heads[i].inverse) * p.model
+            let picture = draw([p], heads[i], enhance, on: c.makeOffscreenTarget(optics: optics)!)
+            let wide = Double(optics.pixelsWide), high = Double(optics.pixelsHigh)
+            let one = seen(picture, wide: optics.pixelsWide, high: optics.pixelsHigh, blur: blur, area: area) { at in
+                let q = m * SIMD4(at.x / 1920 - 0.5, 0.5 - at.y / 1200, 0, 1)
+                return SIMD2((q.x / q.w + 1) / 2 * wide, (1 - q.y / q.w) / 2 * high)
+            }
+            lock.withLock { all[i] = one }
+        } }
+        return all
+    }
+
+    /// Mean over time, and how much each place changes, root mean square over all places.
+    private func overTime(_ frames: [[SIMD3<Float>]]) -> (mean: [SIMD3<Float>], change: Double) {
+        let n = Float(frames.count)
+        var mean = [SIMD3<Float>](repeating: .zero, count: frames[0].count), total = 0.0
+        for fr in frames { for i in fr.indices { mean[i] += fr[i] / n } }
+        for fr in frames { var s: Float = 0; for i in fr.indices { let d = fr[i].y - mean[i].y; s += d * d }; total += Double(s) }
+        return (mean, (total / Double(n) / Double(mean.count)).squareRoot())
+    }
+
+    func measure(light: Bool, scale: Int, width: Double, enhance: Double) -> Result {
+        let page = TextPage.make(light: light, scale: scale)
+        c.update(slot: 0, image: page)
+        let p = panel(width), perPoint = pixelsPerPoint(width)
+        // The real monitor: the page's own pixels, blurred by the eye alone.
+        var raw = [UInt8](repeating: 0, count: page.width * page.height * 4)
+        CGContext(data: &raw, width: page.width, height: page.height, bitsPerComponent: 8, bytesPerRow: page.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!.draw(page, in: CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        let real = seen(Self.linear(raw), wide: page.width, high: page.height, blur: max(0.3, blur * Double(scale) / perPoint), area: box) { $0 * Double(scale) }
+        let (quiet, still) = overTime(looks(p, still, enhance, box)), (_, pan) = overTime(looks(p, self.pan, enhance, box))
+        _ = draw([p], self.still[0], enhance, on: target)
+
+        let tone = light ? TextPage.light : TextPage.dark, ground = Float(tone.ground), ink = Float(tone.ink), span = Double(abs(ink - ground))
+        let w = Int(box.width * fine), h = Int(box.height * fine)
+        func detail(_ a: [SIMD3<Float>]) -> Double {
+            var s: Float = 0
+            for y in 0..<h - 2 { for x in 0..<w - 2 { let i = y * w + x, dx = a[i + 2].y - a[i].y, dy = a[i + 2 * w].y - a[i].y; s += dx * dx + dy * dy } }
+            return Double(s).squareRoot()
+        }
+        // Thin strokes: where the real monitor's text stands out most, the top tenth.
+        let far = real.map { abs($0.y - ground) }, limit = far.sorted()[far.count * 9 / 10]
+        var strokes = (0.0, 0.0), inkSum = (0.0, 0.0), error = 0.0, over: [Float] = [], fringe = 0.0
+        for i in real.indices {
+            let a = quiet[i], b = real[i], sign: Float = light ? -1 : 1
+            if far[i] >= limit { strokes.0 += Double((a.y - ground) * sign); strokes.1 += Double((b.y - ground) * sign) }
+            inkSum.0 += Double((a.y - ground) * sign); inkSum.1 += Double((b.y - ground) * sign)
+            error += Double((a.y - b.y) * (a.y - b.y))
+            over.append(max(min(ground, ink) - a.y, a.y - max(ground, ink), 0))
+            let ca = SIMD2(a.x - a.y, a.z - a.y), cb = SIMD2(b.x - b.y, b.z - b.y)
+            fringe += Double(simd_length_squared(ca - cb))
+        }
+        over.sort()
+        let n = Double(real.count)
+        return Result(sharp: detail(quiet) / detail(real) * 100, strokes: strokes.0 / strokes.1 * 100, weight: inkSum.0 / inkSum.1 * 100,
+                      error: (error / n).squareRoot() / span * 100, rings: Double(over[Int(n * 0.999)]) / span * 100,
+                      still: still / span * 100, pan: pan / span * 100, fringe: (fringe / n).squareRoot() * 255)
+    }
+
+    /// The lower right corner of a white page on black, small enough to be in view.
+    func edge(enhance: Double) -> Double {
+        let s = CGContext(data: nil, width: 1920, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        s.setFillColor(CGColor(srgbRed: 0.9, green: 0.9, blue: 0.9, alpha: 1)); s.fill(CGRect(x: 0, y: 0, width: 1920, height: 1200))
+        c.update(slot: 0, image: s.makeImage()!)
+        return overTime(looks(panel(0.7), still + pan, enhance, CGRect(x: 1700, y: 1100, width: 240, height: 115))).change * 100
+    }
+
+    /// Two monitors in view, one frame every 120th of a second as in the app: an unhurried GPU runs slower than a busy one.
+    func time() {
+        for slot in 0..<2 { c.update(slot: slot, image: TextPage.make(light: true, scale: 2)) }
+        var ps = [panel(1.2), panel(1.2)]
+        ps[1].slot = 1
+        for i in 0..<2 { ps[i].orientation = Angles.orientation(yawDegrees: i == 0 ? -11 : 33, pitchDegrees: 0) }
+        let head = Angles.orientation(yawDegrees: 11, pitchDegrees: 0)
+        for paced in [true, false] { for e in [0.0, 1.0] {
+            // Medians of five runs: other work on this Mac comes and goes.
+            var mid: [Double] = [], late: [Double] = []
+            for _ in 0..<5 {
+                var t = Timings(capacity: 240)
+                for i in 0..<240 {
+                    let began = CACurrentMediaTime(), b = c.queue.makeCommandBuffer()!
+                    c.encode(into: target, buffer: b, panels: ps, head: head * still[i % still.count], optics: optics, enhance: e)
+                    b.commit(); b.waitUntilCompleted()
+                    t.add((b.gpuEndTime - b.gpuStartTime) * 1000)
+                    let rest = began + 1 / 120.0 - CACurrentMediaTime()
+                    if paced, rest > 0 { Thread.sleep(forTimeInterval: rest) }
+                }
+                mid.append(t.percentile(0.5)); late.append(t.percentile(0.99))
+            }
+            print("GPU, two monitors at 2x, \(paced ? "120 frames a second" : "without pause      "), \(e > 0 ? "enhanced" : "plain   "): \(f(mid.sorted()[mid.count / 2])) ms, 99th percentile \(f(late.sorted()[late.count / 2]))")
+        } }
+    }
+
+    private func magnified(_ i: CGImage) -> CGImage {
+        let crop = i.cropping(to: CGRect(x: 770, y: 500, width: 400, height: 180))!
+        let big = CGContext(data: nil, width: 1200, height: 540, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        big.interpolationQuality = .none
+        big.draw(crop, in: CGRect(x: 0, y: 0, width: 1200, height: 540))
+        return big.makeImage()!
     }
 }

@@ -10,6 +10,7 @@ public struct PanelState: Equatable, Sendable {
     public var brightness: Double
     /// Metres to the right within the monitor's own plane.
     public var aside = 0.0
+    public var opacity = 1.0
     public var height: Double { width / Slots.aspect }
 
     /// Panel space (unit square centred on zero) to world.
