@@ -647,7 +647,9 @@ final class Session {
     }
 
     func refreshGlasses() {
-        let facts = Displays.facts()
+        // Real glasses that happen to be plugged in are left alone while working with simulated ones.
+        let simulates = ProcessInfo.processInfo.environment["HORIZON_GLASSES"] == "simulated"
+        let facts = Displays.facts().filter { !simulates || $0.name.contains("(simulated)") }
         glasses = GlassesMatcher.find(in: facts) ?? facts.first { $0.name == chosenGlasses && !$0.isBuiltIn && !$0.isHorizon }
     }
     var chosenGlasses: String?
