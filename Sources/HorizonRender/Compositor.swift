@@ -318,7 +318,7 @@ public final class Compositor: @unchecked Sendable {
             let (pairs, level) = Self.reading(pixelsWide: picture.full.width, panel: panel, optics: optics)
             var u = PanelUniform(clipFromPanel: Self.float(atTop * panel.model), clipFromPanelAtEnd: Self.float(atBottom * panel.model),
                                  tone: comfort.tone, size: SIMD2(Float(panel.width), Float(panel.height)),
-                                 brightness: Float(panel.brightness), opacity: Float(min(panel.opacity, 1)), glow: panel.slot == highlighted ? 1 : 0,
+                                 brightness: Float(panel.brightness), opacity: Float(min(panel.opacity, 1)), glow: panel.slot == highlighted ? 1 : Float(panel.glow),
                                  enhance: Float(enhance), pairs: pairs, level: level)
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
