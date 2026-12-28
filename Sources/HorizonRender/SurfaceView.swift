@@ -36,6 +36,10 @@ public struct FrameStatistics: Sendable {
     public var missed = 0
     /// How long before the refresh the head is read, ms. 0 when macOS decides.
     public var margin = 0.0
+    /// How long after the refresh each picture appeared, ms. The spread is what prediction cannot make up for.
+    public var slip = Timings()
+    /// Drawing began this much later than planned, ms.
+    public var tardy = Timings()
     /// Consecutive presented frames more than one and a half refreshes apart.
     public var late = 0
 }
@@ -144,6 +148,9 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private var margin = 0.0
     /// How long after the refresh pictures appear.
     private var slip = 0.0
+    private var adapts = true
+    /// Begun this much too late, a picture still makes its refresh more often than not; skipping it never does.
+    private static let tolerance = 0.0025
 
     // Render thread only.
     private var lastHead: simd_quatd?
@@ -229,7 +236,8 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private func runDirect(_ refresh: RefreshClock) {
         refresh.start()
         defer { refresh.stop() }
-        lock.withLock { margin = 0.005 }
+        let fixed = ProcessInfo.processInfo.environment["HORIZON_MARGIN"].flatMap(Double.init).map { $0 / 1000 }
+        lock.withLock { margin = fixed ?? 0.005; adapts = fixed == nil }
         var last = 0.0, drawable: CAMetalDrawable?
         while lock.withLock({ running }) {
             autoreleasepool {
@@ -237,13 +245,14 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 // The screen is gone, asleep or changing.
                 guard at > 0, now - at < 0.25, period > 0.002 else { drawable = nil; Thread.sleep(forTimeInterval: 0.02); return }
                 let (margin, slip) = lock.withLock { (self.margin, self.slip) }
-                var next = at + ((now + margin - at) / period).rounded(.up) * period
+                var next = at + ((now + margin - Self.tolerance - at) / period).rounded(.up) * period
                 if next < last + period / 2 { next += period }
                 last = next
                 // Fetched early: this may wait for a picture to leave the screen.
                 if drawable == nil { drawable = layer.nextDrawable() }
                 let spare = next - margin - CACurrentMediaTime()
                 if spare > 0 { Thread.sleep(forTimeInterval: spare) }
+                lock.withLock { stats.tardy.add((CACurrentMediaTime() - next + margin) * 1000) }
                 guard let d = drawable else { return }
                 if draw(on: { d }, for: next + slip, refreshAt: next, period: period) { drawable = nil }
             }
@@ -286,8 +295,9 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 if let refreshAt {
                     // Creeps to the middle of what happens: pictures appearing at the refresh, half of them just after.
                     let off = t - refreshAt
+                    self.stats.slip.add(off * 1000)
                     if abs(off) < period / 2 {
-                        self.margin = min(max(self.margin + (off > 0.0002 ? 1e-5 : -1e-5), 0.003), period - 0.0005)
+                        if self.adapts { self.margin = min(max(self.margin + (off > 0.0002 ? 1e-5 : -1e-5), 0.003), period - 0.0005) }
                         self.slip += (off - self.slip) * 0.02
                     }
                 }
