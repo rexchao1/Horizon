@@ -886,7 +886,9 @@ final class Session {
         // Four monitors nobody can look around at are useless; one steady one is not.
         let holding = Holding(motionAge: pose.isReady ? pose.age : nil, usedMotion: scene.usesGlassesMotion, chipHolds: held, wantsAround: wantedMode == .around)
         let has = holding.usesMotion, mode: TrackingMode = holding.isAround ? .around : .steady
-        motionAdvice = has || held || wantedMode == .steady ? nil : "No motion from the glasses, so one monitor is shown at a time. If this stays, check that Ethernet is on in the glasses' menu."
+        motionAdvice = has || held || wantedMode == .steady ? nil : "No motion from the glasses, so one monitor is shown at a time. " + (link.isRefused
+            ? "macOS does not let Horizon reach them: turn Horizon on in System Settings, Privacy & Security, Local Network, then open Horizon again."
+            : "If this stays, check that Ethernet is on in the glasses' menu.")
         guard has != scene.usesGlassesMotion || mode != scene.trackingMode else { return }
         let change = { [self] in
             scene.usesGlassesMotion = has

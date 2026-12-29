@@ -95,9 +95,12 @@ public final class GlassesLink: @unchecked Sendable {
     private var state = Status.off
     private var counters = IMUStreamParser.Counters()
     private var nodTo = 0.0
+    private var refused = false
 
     public init(store: PoseStore) { self.store = store }
     public var status: Status { lock.withLock { state } }
+    /// The glasses' network is there, but macOS lets nothing through: Local Network is off for Horizon, or macOS takes it for another app.
+    public var isRefused: Bool { lock.withLock { refused } }
     public var statistics: IMUStreamParser.Counters { lock.withLock { counters } }
 
     /// The Mac's end of the glasses' USB network link. Without one, connecting would send
@@ -212,7 +215,9 @@ public final class GlassesLink: @unchecked Sendable {
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
-        guard connected == 0 else { throw SystemError("Cannot reach the glasses: \(String(cString: strerror(errno))).") }
+        let why = errno
+        lock.withLock { if generation == g { refused = connected != 0 && why == EHOSTUNREACH } }
+        guard connected == 0 else { throw SystemError("Cannot reach the glasses: \(String(cString: strerror(why))).") }
 
         var parser = IMUStreamParser()
         var bytes = [UInt8](repeating: 0, count: 16384)
