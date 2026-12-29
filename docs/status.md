@@ -81,8 +81,12 @@ each, on a Mac in use. Drawn pictures are the same to the byte, on time and late
 | Four in view | 180; 265 to 287 | 139 to 168; 151 to 153 | 0.29 | 0.24 |
 | Each captured picture | | | 0.27 | 0 |
 
-GPU energy with four changing: about 0.60 W, now 0.41, over the Mac at rest. Memory of the measuring tool 572 MB, now 496. **Not known**: macOS's own share (WindowServer, `replayd`),
-which `scripts/load.sh` measures; that script ran only against a stand-in for the app.
+GPU energy with four changing: about 0.60 W, now 0.41, over the Mac at rest. Memory of the measuring tool 572 MB, now 496. 
+
+**Live on the 1S**, 29 December (`scripts/load.sh`, one run, replayed head, four monitors), GPU energy of the whole Mac: 0.09 W without Horizon, 0.39 still, 0.55 scrolling.
+GPU time: Horizon 17 to 18%, WindowServer 10 to 13% (4.8% without). Three monitors after the GPU savings: seams 0%, shake in turns 0.6 to 1.0 pixels, still 0.31;
+19 to 36% of pictures late over these runs. **Never run live**: the `menu`, `tidy`, `curves` and `bar` parts of `scripts/check-ui.sh`, so the menu, Tidy up, Lean and curve per monitor;
+Rex chose to use the app instead (29 December).
 
 Lean, offscreen, small light text at 2×, ordinary monitor, someone turned to the far edge (`horizon-probe text --leaning`). x is how high a 13 point x of large text looks; 9′ is the least:
 
