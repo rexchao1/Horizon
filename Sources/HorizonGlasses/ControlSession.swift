@@ -103,6 +103,8 @@ final class ControlSession: @unchecked Sendable {
     private var unsure: Set<ControlWire.Setting> = []
     /// These glasses do name their mode. Should they refuse to once, that says nothing about their firmware.
     private var namesMode = false
+    /// The same for the kinds of picture they have.
+    private var namesKind: Set<ControlWire.Query> = []
     /// Outlives a connection too: a `set` that was lost with it is over.
     private var settled: [ControlWire.Setting: Int] = [:]
 
@@ -183,6 +185,7 @@ final class ControlSession: @unchecked Sendable {
         stale = []
         unsure = []
         namesMode = false
+        namesKind = []
         silence = [:]
         nextRefresh = uptime() + timing.refresh
         nextGiveBack = 0
@@ -407,6 +410,14 @@ final class ControlSession: @unchecked Sendable {
     /// The glasses keep a size for each kind of picture. The one borrowed is that of 2D, and waits until they are back in it.
     private var hasOtherSize: Bool { state.isUltrawide == true || state.is3D == true }
 
+    /// Not told yet, or not this time: the size may then be that of another kind of picture.
+    private var unknownKind: ControlWire.Query? {
+        for (q, value) in [(ControlWire.Query.ultrawide, state.isUltrawide), (.stereo, state.is3D)] where value == nil {
+            if namesKind.contains(q) || !known.contains(q) && silence[q, default: 0] < 2 { return q }
+        }
+        return nil
+    }
+
     private func nextReturn(_ now: Double) -> Request? {
         // Ultrawide last: the glasses are busy for seconds after it.
         for (s, loan) in loans.sorted(by: { !$0.key.changesDisplay && $1.key.changesDisplay })
@@ -427,6 +438,10 @@ final class ControlSession: @unchecked Sendable {
         for (s, v) in wishes where !jobs.contains(where: { $0.setting == s }) {
             // The glasses keep a size for each kind of picture, and one beyond the limits could not be put back.
             if s == .screenSize, hasOtherSize || state.settings[s].map({ !s.range.contains($0) }) == true { wishes[s] = nil; continue }
+            if s == .screenSize, let q = unknownKind {
+                if queries.contains(q) { return take(q) }
+                continue
+            }
             // Once only, whatever comes of it.
             if unsure.remove(s) != nil { return take(s.query) }
             // They do not say which mode they are in. Follow is right whatever it was.
@@ -485,8 +500,9 @@ final class ControlSession: @unchecked Sendable {
             switch q {
             case .firmwareVersion: state.firmware = ok ? answer?.text : nil
             case .factoryCalibration: state.calibration = ok ? answer?.text.flatMap(GlassesCalibration.init(json:)) : nil
-            case .stereo: state.is3D = answer?.flag
-            case .ultrawide: state.isUltrawide = answer?.flag
+            case .stereo, .ultrawide:
+                if q == .stereo { state.is3D = answer?.flag } else { state.isUltrawide = answer?.flag }
+                if answer?.flag != nil { namesKind.insert(q) }
             case .anchor: state.anchorOn = answer?.flag
             case .spaceMode: state.follow = answer.flatMap(ControlWire.Setting.spaceMode.value).map { $0 == 1 }
             case .chipTemperature: state.chipTemperature = answer?.real.flatMap { (1...150).contains($0) ? Int($0.rounded()) : nil }

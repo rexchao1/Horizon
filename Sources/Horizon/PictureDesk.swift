@@ -93,7 +93,14 @@ final class PictureDesk: @unchecked Sendable {
         let key = lock.withLock { () -> Int? in
             guard let desk = desks[slot] else { return nil }
             guard var w = desk.waiting else { return desk.key }
-            guard let size = w.size, Self.fits(b, size) else { return nil }
+            guard let size = w.size else {
+                // It may be the last one for a long time, since a still monitor sends none. `expect` tells whether it is of the right size.
+                w.picture = b
+                w.good = Self.isBlack(b) ? nil : CACurrentMediaTime()
+                desks[slot]!.waiting = w
+                return nil
+            }
+            guard Self.fits(b, size) else { return nil }
             if let proof = w.proof {
                 switch proof {
                 case .wanted(let colours):
@@ -119,7 +126,7 @@ final class PictureDesk: @unchecked Sendable {
         lock.withLock {
             for (slot, desk) in desks {
                 guard let w = desk.waiting else { continue }
-                if let p = w.picture, w.good.map({ now - $0 > (isBusy ? 1.5 : 0.05) }) ?? (now - w.since > 1) {
+                if w.size != nil, let p = w.picture, w.good.map({ now - $0 > (isBusy ? 1.5 : 0.05) }) ?? (now - w.since > 1) {
                     let key = scene.freePictureKey(slot)
                     // Uploaded before anyone is told, and before the stream may send its next one.
                     compositor.update(slot: key, pixelBuffer: p)
