@@ -81,7 +81,7 @@ extension AppModel {
         if let pretend { return pretend }
         let p = panel, s = session
         var remarks = [s.advice, s.motionAdvice, s.isActive ? s.windowAdvice : nil, saveProblem, companion.problem].compactMap { $0 }
-        if s.isActive, !s.glassesHold, let c = glassesState.trackingConflict { remarks.insert(c, at: 0) }
+        if s.isActive, !s.glassesHold || glassesState.is3D == true, let c = glassesState.trackingConflict { remarks.insert(c, at: 0) }
         return Look(phase: s.phase, glasses: s.glasses?.name, isGlassesSession: s.isGlassesSession, mayRecord: ScreenRecording.isAllowed && !s.needsScreenRecording,
                     isLidClosed: Lid.isClosed, isPaused: isPaused, settings: p.values, chip: p.chipTemperature, outputs: p.outputs, outputID: p.outputID, volume: p.volume,
                     heldBecause: !s.isHeld ? nil : s.glassesHold || s.scene.canvas != nil ? "Follow is not on in the glasses, so the picture stays flat. Choose it in their menu, without Ultrawide."

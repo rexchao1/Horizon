@@ -16,9 +16,9 @@ struct RobotStep: Equatable, CustomStringConvertible {
         case brightness, tint, bar, menu
         // On the glasses, in their own menu, and to them.
         case mode, ultrawide, stereo, screen, press
-        case unplug, plug, plugMirrored, dropLink, silent, refuse, slow, answers, noMotion, motion
+        case unplug, plug, plugMirrored, dropLink, silent, refuse, slow, answers, noMotion, motion, unnamed
         // On the Mac.
-        case lid, beside, besideMode, main, sleep, wake, rearrange, takeMonitor, endStream, refuseChange, refuseMonitor, pointer, recording
+        case lid, beside, besideMode, main, sleep, wake, rearrange, takeMonitor, endStream, refuseChange, refuseMonitor, lateMonitor, mirrorMonitor, answerMac, pointer, recording
         case mission, space, full
         // Time. `settle` waits until all has come to rest, and then the rules are checked.
         case wait, settle
@@ -70,7 +70,7 @@ extension RobotStep {
         (6, .unplug, [0]), (8, .plug, [0]), (3, .plugMirrored, [0]), (3, .dropLink, [0]), (2, .silent, [0]), (2, .refuse, [0]), (2, .slow, [300, 1500]), (6, .answers, [0]),
         (3, .noMotion, [0]), (5, .motion, [0]),
         (3, .lid, [0, 1]), (3, .beside, [0, 1]), (1, .besideMode, [0, 1]), (1, .main, [0, 1]), (1, .sleep, [0]), (2, .wake, [0]), (3, .rearrange, [0]), (1, .takeMonitor, [0, 1]),
-        (2, .endStream, [0, 1, 2, 3]), (2, .refuseChange, [1, 2]), (1, .refuseMonitor, [1]), (4, .pointer, [0, 1, 2, 3, 4, 5]), (1, .recording, [0, 1]),
+        (2, .endStream, [0, 1, 2, 3]), (2, .refuseChange, [1, 2]), (1, .refuseMonitor, [1]), (3, .lateMonitor, [2, 4, 9, 40, 600]), (2, .mirrorMonitor, [0]), (3, .answerMac, [0]), (1, .unnamed, [1]), (4, .pointer, [0, 1, 2, 3, 4, 5]), (1, .recording, [0, 1]),
         (2, .mission, [0, 1]), (1, .space, [0]), (1, .full, [0, 1]),
     ]
     private static let themes: [Set<Kind>] = [
@@ -79,6 +79,8 @@ extension RobotStep {
         [.layout, .add, .remove, .shape, .resolution, .undo, .redo, .tidy, .curve, .drag, .drop, .size, .bar, .menu, .focus],
         [.lid, .beside, .besideMode, .main, .rearrange, .sleep, .wake, .cool, .layout, .pointer, .unplug, .plug, .start, .stop],
         [.mission, .space, .full, .bar, .menu, .mode, .stop, .escape, .unplug, .plug, .pause, .start],
+        [.lateMonitor, .mirrorMonitor, .answerMac, .layout, .add, .remove, .shape, .undo, .start, .stop, .escape, .pause, .unplug, .plug, .resolution],
+        [.mode, .press, .ultrawide, .unnamed, .screen, .dropLink, .refuse, .answers, .silent, .add, .remove, .layout, .recenter, .stop, .start, .quit, .kill],
         [.noMotion, .motion, .mode, .ultrawide, .look, .recenter, .focus, .next, .pointer, .pause, .layout],
     ]
 
@@ -104,6 +106,8 @@ extension RobotStep {
             }
             steps.append(.init(.settle))
         }
+        // Horizon gives up waiting for a monitor after a minute at the start.
+        if steps.contains(where: { $0.kind == .lateMonitor && $0.n > 60 }), r.chance(30) { steps += [.init(.wait, 65_000), .init(.settle)] }
         if r.chance(6) { steps += [.init(.unplug), .init(.wait, 31_000), .init(.settle)] }
         return steps
     }
@@ -129,6 +133,8 @@ struct RobotOutside {
     var shown: Int?
     /// What the glasses do, as far as anyone can tell.
     var glassesTurn: Bool?
+    /// The picture is small in a corner.
+    var isSideView = false
     var hasMotion = true
     /// The head was turned away on purpose, or down to the Mac.
     var looksAway = false
@@ -136,6 +142,8 @@ struct RobotOutside {
     var isMute = false
     /// Displays that Horizon made and that are there.
     var monitors: Set<CGDirectDisplayID> = []
+    /// Of those, the ones macOS keeps off.
+    var waiting: Set<CGDirectDisplayID> = []
     /// Everything else about the displays that is not as it would be without Horizon. Asked only when no session runs.
     var changed: [String] = []
     /// Settings of the glasses that are not the wearer's own. The same.
@@ -155,6 +163,7 @@ enum RobotRules {
         var bad = o.broken
         func must(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { bad.append(what()) } }
         switch s.phase {
+        case .starting where !o.waiting.isEmpty && isToldToWait(s): must(m.hotKeys.action(.init(code: 53)) != nil, "no shortcut to stop")
         case .starting, .stopping: bad.append("stuck in \(s.phase)")
         case .idle, .failed:
             must(o.monitors.isEmpty, "displays left behind: \(o.monitors.count)")
@@ -174,23 +183,29 @@ enum RobotRules {
             if s.isGlassesSession { picture(m, o, &bad) }
         }
         must(o.pointerIsFree, "the pointer is held")
-        if let p = Displays.pointer {
+        if let p = Displays.pointer, !Displays.online().isEmpty {
             must(Displays.online().contains { Displays.bounds($0).contains(p) }, "the pointer is on no display")
-            if let g = s.glasses, s.isActive, s.phase == .running { must(!Displays.bounds(g.id).contains(p) || Displays.mirrors(g.id) != 0, "the pointer is under the picture in the glasses") }
+            if let g = s.glasses, s.isGlassesSession, s.phase == .running { must(!Displays.bounds(g.id).contains(p) || Displays.mirrors(g.id) != 0, "the pointer is under the picture in the glasses") }
         }
         return bad
     }
 
+    private static func isToldToWait(_ s: Session) -> Bool { s.advice?.hasPrefix("macOS keeps a new monitor off") == true }
+    private static func hasTold(_ s: Session) -> Bool { s.advice?.hasPrefix("The monitors could not be changed") == true }
+
     private static func arrangement(_ m: AppModel, _ o: RobotOutside, _ bad: inout [String]) {
-        let s = m.session, wanted = m.shown.placements
-        // Said to the user, who then has to do something.
-        if s.advice?.hasPrefix("The monitors could not be changed") == true { return }
+        let s = m.session, isWaiting = !o.waiting.isEmpty
+        // One macOS keeps off is waited for, and the others are used meanwhile.
+        let wanted = m.shown.placements.filter { !isWaiting || s.monitorIDs[$0.slot] != nil }
+        if isWaiting, !isToldToWait(s) { bad.append("waits for a monitor, and nobody is told") }
+        if isWaiting, m.shown.placements.count - wanted.count > o.waiting.count { bad.append("does not use a monitor that is there") }
+        if hasTold(s) || s.advice == "This Mac has no screen on." { return }
         if Set(s.monitorIDs.keys) != Set(wanted.map(\.slot)) { return bad.append("monitors \(s.monitorIDs.keys.sorted()), layout \(wanted.map(\.slot).sorted())") }
-        if Set(s.monitorIDs.values) != o.monitors { bad.append("\(o.monitors.count) displays for \(s.monitorIDs.count) monitors") }
+        if Set(s.monitorIDs.values) != o.monitors.subtracting(o.waiting) { bad.append("\(o.monitors.count) displays for \(s.monitorIDs.count) monitors") }
         if s.scene.layout != m.shown { bad.append("shows another layout") }
         // While something is open on a display, that display stays where it is.
         if s.waitsToArrange() { return }
-        if !s.isSettled { bad.append("never settles: \(s.state)") }
+        if !s.isSettled, !isWaiting { bad.append("never settles: \(s.state)") }
         for p in wanted {
             let b = Displays.bounds(s.monitorIDs[p.slot]!)
             if b.size != CGSize(width: p.pointsWide, height: p.pointsHigh) { bad.append("monitor \(p.slot + 1) is \(Int(b.width)) x \(Int(b.height)), not \(p.pointsWide) x \(p.pointsHigh)") }
@@ -198,6 +213,7 @@ enum RobotRules {
         // The pointer can go everywhere, and nothing covers anything.
         let all = Displays.online().filter { Displays.mirrors($0) == 0 && $0 != s.glasses?.id }.map(Displays.bounds)
         for (i, a) in all.enumerated() { for b in all[(i + 1)...] where a.intersection(b).width > 0 && a.intersection(b).height > 0 { bad.append("displays cover each other") } }
+        if all.isEmpty { return }
         var reached = [0], next = 0
         while next < reached.count {
             let a = all[reached[next]]
@@ -222,11 +238,20 @@ enum RobotRules {
         if m.isPaused != s.isPaused || s.isPaused != scene.isDark(for: .paused) { bad.append("not sure whether it is paused") }
         if s.isPaused { if o.isLit { bad.append("light while paused") }; return }
         if !o.isLit, !o.looksAway, !s.isAway { bad.append("black without a reason: \(s.state)") }
-        let all = scene.layout.placements.count, fits = scene.trackingMode == .around ? all : scene.canvas == nil ? 1 : min(2, all)
+        // One as wide as the signal fills it alone.
+        let all = o.waiting.isEmpty ? scene.layout.placements.count : s.monitorIDs.count, isWide = scene.canvas != nil && scene.layout.placements.contains { $0.shape == .ultrawide }
+        // Said to the user, who then has to do something.
+        if hasTold(s) { return }
+        let fits = isWide && scene.trackingMode != .around ? o.shown == 2 ? 2 : 1 : scene.trackingMode == .around ? all : scene.canvas == nil ? 1 : min(2, all)
         if let n = o.shown, n != fits, o.isLit { bad.append("\(n) monitors in the picture, not \(fits)") }
         let horizon = scene.trackingMode == .around && scene.usesGlassesMotion
         if o.isMute { return }
-        if let glasses = o.glassesTurn {
+        // Said to the wearer, who alone can change it.
+        if m.glassesState.is3D == true, m.look.remarks.contains(where: { $0.contains("3D") }) { return }
+        // Side View is a small picture in a corner, and Follow chosen by the wearer means that one monitor goes with the head.
+        let isTheirs = o.isSideView || s.followsHead && all == 1
+        if horizon, isTheirs { bad.append("turns a picture the wearer wants still") }
+        if let glasses = o.glassesTurn, !isTheirs {
             if horizon, glasses { bad.append("both turn the picture") }
             if !horizon, !glasses, o.hasMotion { bad.append("nobody turns the picture") }
             if !horizon, !glasses, !o.hasMotion, s.motionAdvice == nil { bad.append("nobody turns the picture, and nobody is told") }

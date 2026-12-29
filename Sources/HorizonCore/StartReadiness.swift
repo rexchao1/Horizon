@@ -133,6 +133,9 @@ public struct ArrangementCheck {
         steadiness = .init()
     }
 
+    /// Something new was arranged on purpose, so macOS may override that as often as at the start.
+    public mutating func renew(_ tuning: StartTuning) { retries = Int(tuning.retries) }
+
     /// `now` holds the displays of the plan that are there.
     public mutating func look(_ places: [UInt32: DisplayPlace], at now: Double) -> Verdict {
         let steady = steadiness.seconds(places, at: now)

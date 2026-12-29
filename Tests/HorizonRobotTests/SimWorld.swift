@@ -68,9 +68,9 @@ final class SimWorld: RobotWorld {
     private(set) var mac: SimMac
     private(set) var model: AppModel
     private let notes = Notes(suiteName: "app.horizon.robot")!, folder = FileManager.default.temporaryDirectory.appending(path: "horizon-robot-\(UUID().uuidString)")
-    private var isSilent = false, isRefusing = false
+    private var isUnnamed = false, isUncertain = false, isSilent = false, isRefusing = false
     /// The way to the glasses, asked for on another thread while the main one waits.
-    private final class Line { var isLinked = true, isDying = false; var mac: SimMac?; let glasses: FakeGlasses; init(_ g: FakeGlasses) { glasses = g } }
+    private final class Line { var isLinked = true, isDying = false, isRefusing = false, wasUnnamed = false; var mac: SimMac?; let glasses: FakeGlasses; init(_ g: FakeGlasses) { glasses = g } }
     private let line: Line
     private var isLinked: Bool { get { line.isLinked } set { line.isLinked = newValue } }
     /// What the wearer has chosen in the glasses' menu or in Horizon, by the number that sets it.
@@ -116,6 +116,8 @@ final class SimWorld: RobotWorld {
         line.mac = mac
         ControlSocket.standIn = { [line] in
             guard line.mac?.glasses != nil, line.isLinked, !line.isDying else { throw ControlError(message: "not there", noNetwork: true) }
+            // Refusing from the first word on, they are glasses that do not name their mode.
+            if line.isRefusing { line.wasUnnamed = true }
             return line.glasses.connect()
         }
     }
@@ -149,7 +151,11 @@ final class SimWorld: RobotWorld {
             await replace()
         case .kill: await kill()
         case .menu: model.menu.pretends = n == 1
-        case .mode: if mac.glasses != nil { turn(Self.mode, Float(n)) }
+        case .mode:
+            guard mac.glasses != nil else { return }
+            // Away from Horizon's Follow and back to it before Horizon has looked: nobody can tell.
+            if n == 1, model.glassesState.borrowed[.spaceMode] != nil { isUncertain = true }
+            turn(Self.mode, Float(n))
         case .ultrawide:
             guard mac.glasses != nil, glasses.value(Self.ultrawide) != Float(n) else { return }
             turn(Self.ultrawide, Float(n))
@@ -176,21 +182,27 @@ final class SimWorld: RobotWorld {
             glasses.drop()
             clock.after(2) { [self] in isLinked = true }
         case .silent: isSilent = true; glasses.hush(.silent)
-        case .refuse: isRefusing = true; glasses.hush(.refuse)
+        case .refuse: isRefusing = true; line.isRefusing = true; glasses.hush(.refuse)
         case .slow: glasses.delay = Double(n) / 1000
-        case .answers: (isSilent, isRefusing) = (false, false); glasses.hush(nil); glasses.delay = 0.002
+        case .answers: (isSilent, isRefusing, line.isRefusing) = (false, false, false); glasses.hush(nil); glasses.delay = 0.002
         case .noMotion: mac.hasMotion = false
         case .motion: mac.hasMotion = true
         case .look: mac.goal = [(0, 0), (0, -38), (100, 0), (0, 35)][n % 4]
         case .lid: mac.lid(closed: n == 1)
         case .beside: mac.beside(n == 1)
-        case .besideMode: mac.besideIsLarge = n == 1; mac.userChanges()
-        case .main: mac.mainIsBeside = n == 1; mac.userChanges()
+        case .besideMode:
+            let isNew = mac.hasBeside && mac.besideIsLarge != (n == 1)
+            mac.besideIsLarge = n == 1
+            if isNew { mac.userChanges() }
+        case .main:
+            let isNew = mac.hasBeside && mac.mainIsBeside != (n == 1)
+            mac.mainIsBeside = n == 1
+            if isNew { mac.userChanges() }
         case .sleep:
             // What the glasses do then is not known: like a lost link, and every recording ends.
             for _ in 0..<mac.recording { mac.endStream(0) }
             glasses.drop()
-            mac.rearrange(after: 0.5)
+            mac.rearrange(after: 0.5, always: true)
             clock.after(1) { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil) }
         case .wake: NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
         case .rearrange: mac.rearrange()
@@ -198,6 +210,10 @@ final class SimWorld: RobotWorld {
         case .endStream: mac.endStream(n)
         case .refuseChange: mac.refusals = n
         case .refuseMonitor: mac.monitorRefusals = n
+        case .lateMonitor: mac.lateness = Double(n)
+        case .mirrorMonitor: mac.mirrorsNext = true
+        case .answerMac: mac.answer()
+        case .unnamed: isUnnamed = true; glasses.on(10421, .refuse); glasses.drop()
         case .pointer:
             let all = mac.monitors.sorted()
             if n == 0 { mac.move(to: mac.main) } else if n == 5 { if let g = mac.glasses { mac.move(to: g.id) } } else if n <= all.count { mac.move(to: all[n - 1]) }
@@ -233,8 +249,8 @@ final class SimWorld: RobotWorld {
 
     /// Everything as it should be for the end: all there, answering, and nobody in the way.
     func makeWhole() async {
-        for s in ["answers", "motion", "recording 0", "menu 0", "look 0", "plug"] { await perform(RobotStep(s)!) }
-        (mac.refusals, mac.monitorRefusals) = (0, 0)
+        for s in ["answers", "motion", "recording 0", "menu 0", "look 0", "answerMac", "plug"] { await perform(RobotStep(s)!) }
+        (mac.refusals, mac.monitorRefusals, mac.lateness, mac.mirrorsNext) = (0, 0, nil, false)
         isLinked = true
     }
 
@@ -245,6 +261,7 @@ final class SimWorld: RobotWorld {
         o.broken = mac.broken
         o.hasGlasses = mac.glasses.map { mac.online.contains($0.id) } ?? false
         o.monitors = mac.monitors
+        o.waiting = mac.waiting
         o.requests = mac.requests
         o.changed = mac.changed
         o.pointerIsFree = mac.isFree
@@ -252,6 +269,7 @@ final class SimWorld: RobotWorld {
         o.looksAway = mac.goal.pitch < -20
         o.isMute = isSilent || isRefusing || !isLinked || mac.glasses == nil
         o.glassesTurn = glasses.value(Self.ultrawide) == 1 || glasses.value(Self.mode) == 0
+        o.isSideView = glasses.value(Self.mode) == 2
         if SimWindow.all.count > 1 { o.broken.append("\(SimWindow.all.count) windows on the glasses") }
         if let w = SimWindow.all.last {
             if w.alphaValue == 1, let g = mac.glasses, w.displayID == g.id, g.mirrors == 0, w.covered == g.bounds, w.frames > 1 { o.pictureOn = w.displayID }
@@ -260,7 +278,7 @@ final class SimWorld: RobotWorld {
                 (o.isLit, o.shown) = (!lit.isEmpty, lit.count)
             }
         }
-        for (s, v) in theirs { if let is_ = glasses.value(s), abs(is_ - v) > 0.004 { o.notGivenBack.append("\(s) is \(is_), was \(v)") } }
+        for (s, v) in theirs where !((isUnnamed || isUncertain || line.wasUnnamed) && s == Self.mode) { if let is_ = glasses.value(s), abs(is_ - v) > 0.004 { o.notGivenBack.append("\(s) is \(is_), was \(v)") } }
         if glasses.sceneModes.last == 1, model.glassesState.buttons == .glasses { o.notGivenBack.append("buttons") }
         for c in glasses.calls where !Self.allowed.contains(c.type) { o.broken.append("sent \(c.type)") }
         if glasses.calls.contains(where: { [10278, 10274, 0x28A1].contains($0.type) }) { o.broken.append("changed what only the wearer may change") }
@@ -268,7 +286,7 @@ final class SimWorld: RobotWorld {
         if model.session.isSettled, model.session.phase == .running {
             for (slot, id) in model.session.monitorIDs {
                 let is_ = model.session.brightness(of: slot) ?? -1, grey = mac.displays.first { $0.id == id }?.grey ?? -1
-                if abs(is_ - grey) > 0.01 { o.broken.append("monitor \(slot + 1) shows something else") }
+                if abs(is_ - grey) > 0.01 { o.broken.append("monitor \(slot + 1) shows something else, \(is_) not \(grey)") }
             }
         }
         return o
@@ -297,6 +315,7 @@ final class SimWorld: RobotWorld {
         Task { @MainActor in
             var run = RobotRun(world: world)
             run.log = log.map { l in { l(String(format: "%7.2f  ", world.clock.now - began) + $0 + "   " + world.model.session.state) } }
+            if let log { world.mac.log = { log(String(format: "%7.2f      macOS ", world.clock.now - began) + $0) } }
             await world.pause(3)
             run.log?("displays \(Displays.facts().map { "\($0.id) \($0.name) \($0.pixelsWide)" }) of \(world.mac.displays.count)")
             failure = await run(steps)
@@ -317,6 +336,7 @@ final class SimWorld: RobotWorld {
                     if failure == nil, part.hasSuffix("start"), world.model.session.phase != .running { failure = .init(step: steps.count, what: ["does not start again: \(world.model.session.state)"]) }
                 }
             }
+            run.log?("\(world.model.session.startTimes)\n\(world.mac.displays.map { "\($0.id) \($0.name) \($0.bounds) mirrors \($0.mirrors)" })")
             await world.end()
             isOver = true
         }

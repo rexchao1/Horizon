@@ -99,6 +99,10 @@ final class ControlSession: @unchecked Sendable {
     // What Horizon changes by itself. Outlives a connection.
     private var wishes: [ControlWire.Setting: Int] = [:]
     private var loans: [ControlWire.Setting: Loan] = [:]
+    /// To be read once more before Horizon changes them: what is known may be older than the wearer's last press, and it is what gets put back.
+    private var unsure: Set<ControlWire.Setting> = []
+    /// These glasses do name their mode. Should they refuse to once, that says nothing about their firmware.
+    private var namesMode = false
     /// Outlives a connection too: a `set` that was lost with it is over.
     private var settled: [ControlWire.Setting: Int] = [:]
 
@@ -177,6 +181,8 @@ final class ControlSession: @unchecked Sendable {
         later = []
         jobs = []
         stale = []
+        unsure = []
+        namesMode = false
         silence = [:]
         nextRefresh = uptime() + timing.refresh
         nextGiveBack = 0
@@ -288,6 +294,7 @@ final class ControlSession: @unchecked Sendable {
                 // It changes the size too, so what to put back would be unclear.
                 guard s != .screenDistance else { continue }
                 wishes[s] = ControlWire.clamp(v, s.range)
+                if loans[s] == nil, state.settings[s] != nil { unsure.insert(s) }
             case .giveBack(let one):
                 for s in one.map({ [$0] }) ?? Array(Set(wishes.keys).union(loans.keys)) { giveBack(s) }
             case .stop:
@@ -420,8 +427,10 @@ final class ControlSession: @unchecked Sendable {
         for (s, v) in wishes where !jobs.contains(where: { $0.setting == s }) {
             // The glasses keep a size for each kind of picture, and one beyond the limits could not be put back.
             if s == .screenSize, hasOtherSize || state.settings[s].map({ !s.range.contains($0) }) == true { wishes[s] = nil; continue }
+            // Once only, whatever comes of it.
+            if unsure.remove(s) != nil { return take(s.query) }
             // They do not say which mode they are in. Follow is right whatever it was.
-            if s == .spaceMode, v == 1, state.settings[s] == nil, known.contains(s.query) || silence[s.query, default: 0] >= 2, !stale.contains(s) {
+            if s == .spaceMode, v == 1, !namesMode, state.settings[s] == nil, known.contains(s.query) || silence[s.query, default: 0] >= 2, !stale.contains(s) {
                 wishes[s] = nil
                 if state.isUltrawide != true { return .write(Job(write: .follow)) }
                 continue
@@ -495,6 +504,7 @@ final class ControlSession: @unchecked Sendable {
     private func heard(_ s: ControlWire.Setting, _ value: Int?) {
         state.settings[s] = value
         if value != nil { stale.remove(s) }
+        if s == .spaceMode, value != nil { namesMode = true }
         // A newer change is still on its way, so this says nothing yet about how it ended.
         guard !jobs.contains(where: { $0.setting == s }) else { return }
         if let t = unread.removeValue(forKey: s) { settled[s] = max(settled[s] ?? 0, t) }

@@ -44,10 +44,14 @@ final class SimMac: StandInMac {
     private(set) var requests = 0
     var refusals = 0, monitorRefusals = 0
     var mayRecord = true
+    /// macOS keeps the next monitor off for so many seconds, or shows it as a mirror of the main display.
+    var lateness: Double?, mirrorsNext = false
     var broken: [String] = []
     private var wasRemoved = false
     /// macOS behaves: nothing is late, done over or mixed up.
     var isCalm = false
+    /// macOS does things over only for a while after a change.
+    private var lastChange = 0.0, overrides = 0
 
     init(_ clock: SimClock, seed: UInt64) {
         (self.clock, random) = (clock, RobotRandom(seed ^ 0xABCD))
@@ -56,6 +60,9 @@ final class SimMac: StandInMac {
     }
 
     private func soon(_ most: Double) -> Double { isCalm ? 0.02 : Double(random.below(1000)) / 1000 * most }
+
+    /// Set for given steps only.
+    var log: ((String) -> Void)?
 
     // MARK: Which are there
 
@@ -87,6 +94,7 @@ final class SimMac: StandInMac {
     @discardableResult
     private func add(_ kind: Kind, _ name: String, mode: ModeOffer, offers: [ModeOffer], late: Double = 0) -> CGDirectDisplayID {
         lastID += 1
+        log?("\(lastID) comes, \(name)\(late > 1 ? ", in \(late) s" : "")")
         let right = displays.map(\.bounds.maxX).max() ?? 0
         displays.append(Display(id: lastID, kind: kind, name: name, bounds: CGRect(x: right, y: 0, width: Double(mode.width), height: Double(mode.height)), mode: mode, offers: offers,
                                 listed: clock.now + late, known: clock.now + late + soon(0.3), drawn: clock.now + late + 0.1))
@@ -96,6 +104,7 @@ final class SimMac: StandInMac {
     func take(_ id: CGDirectDisplayID, byItself: Bool = false) {
         guard let i = index(id) else { return }
         let d = displays.remove(at: i)
+        log?("\(id) gone, \(d.name)")
         screens[id] = nil
         wasRemoved = true
         for j in displays.indices where displays[j].mirrors == id { displays[j].mirrors = 0 }
@@ -123,6 +132,7 @@ final class SimMac: StandInMac {
 
     /// After real displays came or went macOS puts everything where it thinks best, some of it later, and opens monitors in their first size again.
     private func layAgain(resets: Bool) {
+        (lastChange, overrides) = (clock.now, 0)
         if isCalm { return lay() }
         let wait = soon(0.5)
         clock.after(wait) { [self] in
@@ -143,7 +153,9 @@ final class SimMac: StandInMac {
     private func tell() { for _ in 0..<(isCalm ? 1 : 1 + random.below(3)) { clock.after(soon(0.25)) { [self] in onChange?() } } }
 
     func apply(_ change: Displays.Change) throws {
+        log?("arranged \(change.origins.sorted { $0.key < $1.key }.map { "\($0.key) at \(Int($0.value.x)) \(Int($0.value.y))" }) modes \(change.modes.keys.sorted()) apart \(change.unmirror)\(refusals > 0 ? ", refused" : "")")
         requests += 1
+        lastChange = clock.now
         if refusals > 0 { refusals -= 1; throw SystemError("macOS refused the display arrangement (error 1001).") }
         for id in Set(change.origins.keys).union(change.modes.keys).union(change.unmirror) where !online.contains(id) { throw SystemError("macOS refused the display arrangement (error 1001, display \(id)).") }
         for id in change.unmirror { displays[index(id)!].mirrors = 0; displays[index(id)!].known = clock.now + soon(0.4) }
@@ -159,10 +171,15 @@ final class SimMac: StandInMac {
         keepPointer()
         tell()
         // Now and then it does it over.
-        if !isCalm, random.chance(12) { rearrange(after: 0.03 + soon(0.8)) }
+        if !isCalm, random.chance(12), overrides < 2 { rearrange(after: 0.03 + soon(0.8)) }
     }
 
-    func rearrange(after s: Double = 0) { clock.after(s) { [self] in lay(); keepPointer(); tell() } }
+    /// By itself.
+    func rearrange(after s: Double = 0, always: Bool = false) {
+        // Horizon gives in after three times (`ArrangementCheck`), so macOS must not insist longer.
+        if !always, clock.now - lastChange > 2.5 || overrides > 2 { return }
+        overrides += 1
+         clock.after(s) { [self] in log?("does it over"); lay(); keepPointer(); tell() } }
 
     func restoreSaved() {
         hasOwnArrangement = false
@@ -192,7 +209,10 @@ final class SimMac: StandInMac {
         if let why = HZVirtualDisplay.refusal(forSizes: sizes.map { NSValue(size: $0) }, hiDPI: hiDPI) { broken.append("a size that crashes macOS: \(why)"); throw SystemError(why) }
         if monitorRefusals > 0 { monitorRefusals -= 1; throw SystemError("macOS would not make a monitor.") }
         let offers = sizes.flatMap { s in (hiDPI ? [2, 1] : [1]).map { ModeOffer(width: Int(s.width), height: Int(s.height), pixelWidth: Int(s.width) * $0, refreshRate: 60) } }
-        let id = add(.monitor, name, mode: offers[0], offers: offers, late: soon(0.25))
+        let id = add(.monitor, name, mode: offers[0], offers: offers, late: lateness ?? soon(0.25))
+        if let l = lateness { clock.after(l) { [self] in if index(id) != nil { tell() } } }
+        lateness = nil
+        if mirrorsNext, let m = displays.first(where: { $0.id == main && $0.id != id }) { displays[index(id)!].mirrors = m.id; mirrorsNext = false }
         displays[index(id)!].grey = 0.2 + 0.2 * (Double(name.suffix(1)) ?? 0)
         displays[index(id)!].terminated = terminated
         tell()
@@ -200,6 +220,15 @@ final class SimMac: StandInMac {
     }
 
     // MARK: Things that happen
+
+    var waiting: Set<CGDirectDisplayID> { Set(displays.filter { $0.kind == .monitor && $0.listed > clock.now + 0.5 }.map(\.id)) }
+    /// The question about the new display: extend.
+    func answer() {
+        if waiting.isEmpty { return }
+        for i in displays.indices where displays[i].listed > clock.now { (displays[i].listed, displays[i].known, displays[i].drawn) = (clock.now, clock.now + soon(0.3), clock.now + 0.1) }
+        layAgain(resets: false)
+        tell()
+    }
 
     static let ordinary = [120.0, 90, 60].map { ModeOffer(width: 1920, height: 1200, pixelWidth: 1920, refreshRate: $0) }
     static let wide = [90.0, 60].map { ModeOffer(width: 3840, height: 1080, pixelWidth: 3840, refreshRate: $0) }
@@ -271,11 +300,12 @@ final class SimMac: StandInMac {
         if isMistaken { wasRemoved = false }
         let s = Stream(id, of: isMistaken ? random.of(others) : id, pixels, onFrame, onEnd)
         streams.append(s)
+        log?("records \(id)\(isMistaken ? " but sees \(s.of)" : "")")
         send(s)
-        return { [weak self, weak s] in s?.isOver = true; self?.streams.removeAll { $0 === s } }
+        return { [weak self, weak s] in self?.log?("stops recording \(id)"); s?.isOver = true; self?.streams.removeAll { $0 === s } }
     }
     func endStream(_ k: Int) { if k < streams.count { end(streams[k]) } }
-    private func end(_ s: Stream) { s.isOver = true; streams.removeAll { $0 === s }; s.onEnd() }
+    private func end(_ s: Stream) { log?("ends the recording of \(s.id)"); s.isOver = true; streams.removeAll { $0 === s }; s.onEnd() }
 
     /// A picture when something changed, and at first a few.
     private func send(_ s: Stream) {

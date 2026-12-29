@@ -60,6 +60,8 @@ public final class GlassesControl: @unchecked Sendable {
 
         /// Set when the glasses hold the picture in space themselves. Horizon would then move it a second time.
         public var trackingConflict: String? {
+            // The same signal as Ultrawide, one half for each eye.
+            if is3D == true { return "The glasses are in 3D, so each eye sees another monitor. Turn 3D off in their menu." }
             if isUltrawide != true, settings[.spaceMode] == 0 || settings[.spaceMode] == nil && anchorOn == true && !followSent { return "The glasses' own anchor is on. Turn it off so only Horizon tracks your head." }
             if isUltrawide == true { return "The glasses are in Ultrawide and track your head themselves. Turn Ultrawide off." }
             if follow == false { return "The glasses are in Side View. Switch them to follow mode." }

@@ -33,13 +33,20 @@ final class PictureDesk: @unchecked Sendable {
     func reset() { lock.withLock { desks = [:] } }
     func forget(_ slot: Int) { lock.withLock { desks[slot] = nil } }
 
+    /// Taken away again before macOS had even made it.
+    func forget(except slots: Set<Int>) { lock.withLock { desks = desks.filter { slots.contains($0.key) } } }
+
     var isWaiting: Bool { lock.withLock { desks.values.contains { $0.waiting != nil } } }
     func brightness(of slot: Int) -> Double? { lock.withLock { desks[slot]?.key }.flatMap(compositor.brightness) }
     func isLive(_ slot: Int) -> Bool { lock.withLock { desks[slot].map { $0.waiting == nil } ?? false } }
 
     /// The next pictures belong to something else than the one on show.
     func hold(_ slot: Int, isNew: Bool = false) {
-        lock.withLock { desks[slot] = Desk(key: desks[slot]?.key ?? slot, waiting: Waiting(since: CACurrentMediaTime(), isNew: isNew)) }
+        lock.withLock {
+            let old = desks[slot]
+            // What was asked is still to be answered: macOS may change a monitor's size in the middle of that, and a wrong picture would stay for good.
+            desks[slot] = Desk(key: old?.key ?? slot, waiting: Waiting(since: CACurrentMediaTime(), isNew: isNew || old?.waiting?.isNew == true, proof: old?.waiting?.proof))
+        }
     }
 
     /// From now on its stream has to show this first.

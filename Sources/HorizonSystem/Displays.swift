@@ -234,7 +234,13 @@ public final class ArrangementKeeper {
         check = ArrangementCheck(tuning)
     }
 
-    public func arranged(_ plan: [UInt32: DisplayPlace]) { check.arranged(plan) }
+    private var last = 0.0
+    /// `isNew`: not only the same once more because macOS has overridden it.
+    public func arranged(_ plan: [UInt32: DisplayPlace], isNew: Bool = false) {
+        if isNew { check.renew(tuning) }
+        check.arranged(plan)
+        last = CACurrentMediaTime()
+    }
     public var isAsPlanned: Bool { Displays.places(check.plan.keys) == check.plan }
 
     /// Waits until the arrangement holds, calling `again` when macOS has overridden it. True if it is as planned.
@@ -252,11 +258,11 @@ public final class ArrangementKeeper {
         return isAsPlanned
     }
 
-    /// Puts late overrides right for a few seconds, for as long as `goesOn`.
-    public func watch(while goesOn: () -> Bool, again: () async throws -> Void) async throws {
-        let end = CACurrentMediaTime() + tuning.watch / 1000
-        while CACurrentMediaTime() < end, goesOn() {
-            if look() == .arrangeAgain { try await again() }
+    /// Puts late overrides right until a few seconds after the last arrangement, for as long as `goesOn`, except while something else is arranging.
+    public func watch(while goesOn: () -> Bool, isBusy: () -> Bool = { false }, again: () async throws -> Void) async throws {
+        last = max(last, CACurrentMediaTime())
+        while CACurrentMediaTime() < last + tuning.watch / 1000, goesOn() {
+            if !isBusy(), look() == .arrangeAgain { try await again() }
             try await Task.sleep(for: .milliseconds(50))
         }
     }

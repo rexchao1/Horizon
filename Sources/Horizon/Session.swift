@@ -22,6 +22,13 @@ final class Session {
     /// A set of monitors macOS would not make.
     @ObservationIgnored private var refusedMonitors: [Int: Shape]?
     @ObservationIgnored private var changesMonitors = false
+    @ObservationIgnored private var hiddenSince: CFTimeInterval?
+    /// How often macOS has refused an arrangement in a row, when it is asked for again, and what the wearer was told.
+    @ObservationIgnored private var refusedArrangements = 0
+    @ObservationIgnored private var nextArrangement: CFTimeInterval = 0
+    @ObservationIgnored private var toldRefusal: String?
+    /// The Mac slept: whatever macOS did to the displays meanwhile was not the user.
+    @ObservationIgnored private var hasWoken = false
     /// macOS keeps a monitor off, and when the wearer is told next.
     @ObservationIgnored private var nextWaitingNote: CFTimeInterval?
     @ObservationIgnored private var strays = Strays()
@@ -166,6 +173,7 @@ final class Session {
         windowAdvice = nil
         lostSince = nil
         refusedMonitors = nil
+        (refusedArrangements, nextArrangement, toldRefusal, hasWoken) = (0, 0, nil, false)
         nextWaitingNote = nil
         strays = Strays()
         attempts = [:]
@@ -327,15 +335,7 @@ final class Session {
                 scene.setDark(.closed, false, over: 0.3)
             }
             startTimer()
-            keeping = Task { [weak self] in
-                guard let keeper = self?.keeper else { return }
-                try? await keeper.watch(while: {
-                    switch self?.phase {
-                    case .starting, .running: true
-                    default: false
-                    }
-                }, again: { await self?.arrangeAgain() })
-            }
+            keepArranged()
         }
     }
 
@@ -426,7 +426,21 @@ final class Session {
         return (real, anchor, shift, plan)
     }
 
-    private func arrange() async throws {
+    /// macOS overrides an arrangement up to seconds later, so each new one is watched.
+    private func keepArranged() {
+        keeping?.cancel()
+        keeping = Task { [weak self] in
+            guard let keeper = self?.keeper else { return }
+            try? await keeper.watch(while: {
+                switch self?.phase {
+                case .starting, .running: true
+                default: false
+                }
+            }, isBusy: { self?.resuming != nil || self?.resizing != nil }, again: { await self?.arrangeAgain() })
+        }
+    }
+
+    private func arrange(isNew: Bool = true) async throws {
         let placements = scene.layout.placements.filter { monitors.ids[$0.slot] != nil }
         let ours = monitors.everyID
         // Whichever of the two mirrors the other. Apart first, because until then both report the same place. A monitor mirrors
@@ -482,7 +496,8 @@ final class Session {
         // At once, not when AppKit hears of it, or the desktop shows beside it meanwhile.
         if let w = window, let g = glasses?.id, w.displayID == g { w.cover(CGDisplayBounds(g)) }
         startTimes.mark("asked for the arrangement", at: CACurrentMediaTime())
-        keeper.arranged(expected)
+        keeper.arranged(expected, isNew: isNew)
+        if isNew, phase == .running { keepArranged() }
     }
 
     /// Until the arrangement holds, for a limited time. One that macOS insists on is accepted.
@@ -496,7 +511,7 @@ final class Session {
         guard resuming == nil, resizing == nil || changesMonitors else { return }
         startTimes.mark("macOS overrode it, arranging again", at: CACurrentMediaTime())
         Events.note("arranging again")
-        try? await arrange()
+        try? await arrange(isNew: false)
         matchPixels()
     }
 
@@ -824,7 +839,9 @@ final class Session {
         let step = MonitorStep.next(wanted: wanted, made: there, listed: Set(monitors.ids.keys), online: monitors.arrived, refused: refusedMonitors)
         var old: Set<Int> = []
         switch step {
-        case .none: return stopTellingWaiting()
+        case .none:
+            desk.forget(except: Set(wanted.keys))
+            return stopTellingWaiting()
         case .wait: return tellWaiting(at: now)
         case .adopt: break
         case .change(let remove): old = remove
@@ -863,6 +880,8 @@ final class Session {
             } catch is CancellationError {} catch is VirtualMonitors.NotListed {
                 startTimes.mark("macOS keeps one off", at: CACurrentMediaTime())
             } catch {
+                // The monitors are as wanted, only not where: `matchArrangement` tries that again.
+                if phase == .running, !Task.isCancelled, monitors.shapes == wanted { return askAgain() }
                 // Not again and again: the screens would blink each time.
                 refusedMonitors = wanted
                 Events.failed("change monitors", error)
@@ -905,12 +924,11 @@ final class Session {
     /// changed places: once they hang where they are to stay, because every picture stops for a moment.
     private func matchArrangement(at now: CFTimeInterval) {
         let wanted = resolutions, there = scene.layout.placements.filter { monitors.ids[$0.slot] != nil }
-        guard resizing == nil, resuming == nil, switches == 0, !scene.isAnimating else { return }
+        guard resizing == nil, resuming == nil, switches == 0, !scene.isAnimating, now >= nextArrangement else { return }
         if wanted == arranged {
             guard there != arrangedFor, !waitsToArrange(), now - lastDrag > 0.5, !Displays.isButtonDown else { return }
             guard planArrangement().plan != arrangedPlan else { arrangedFor = there; return }
         }
-        // Also when it fails: once refused, asking again would only make the screens blink.
         arranged = wanted
         arrangedFor = there
         // The pointer may be on a monitor that is put elsewhere, for instance after its height was changed there.
@@ -928,8 +946,21 @@ final class Session {
                         CGAssociateMouseAndMouseCursorPosition(1)
                     }
                 }
-            } catch is CancellationError {} catch { Events.failed("arrange", error); advice = error.localizedDescription }
+                refusedArrangements = 0
+                if let told = toldRefusal, advice == told { advice = nil }
+            } catch is CancellationError {} catch {
+                Events.failed("arrange", error)
+                refusedArrangements += 1
+                // For good after a few times, or the screens might blink for ever.
+                if refusedArrangements > 3 { refusedArrangements = 0; toldRefusal = error.localizedDescription; advice = toldRefusal } else { askAgain() }
+            }
         }
+    }
+
+    /// macOS refuses while something else is changing displays, so what it refused is asked for once more a little later.
+    private func askAgain() {
+        arranged = [:]
+        nextArrangement = CACurrentMediaTime() + 0.5 * pow(2, Double(refusedArrangements))
     }
 
     /// The glasses take a moment to find another refresh rate, and the window is made for one.
@@ -942,7 +973,7 @@ final class Session {
                 try await Displays.waitUntilQuiet(300, limit: 2000, poll: tuning.poll)
                 // When they went away meanwhile, `resume` does the rest.
                 if window != nil { try openWindow() }
-            } catch is CancellationError {} catch { Events.failed("change rate", error); advice = error.localizedDescription }
+            } catch is CancellationError {} catch { Events.failed("change rate", error); askAgain() }
         }
     }
 
@@ -1007,6 +1038,21 @@ final class Session {
         scene.setDark(.away, away, over: 0.2)
     }
 
+    /// macOS may leave the pointer on the glasses' own display, where Horizon's picture hides it and from whose corner it is hard to get away.
+    private func freeThePointer(at now: Double) {
+        guard window != nil, resizing == nil, resuming == nil, !isMirrored, let g = glasses, let p = Displays.pointer, CGDisplayBounds(g.id).contains(p), !Displays.isButtonDown else { hiddenSince = nil; return }
+        let since = hiddenSince ?? now
+        hiddenSince = since
+        guard now - since > 0.5 else { return }
+        hiddenSince = nil
+        Events.note("pointer behind the picture")
+        // To where the wearer looks.
+        if let slot = scene.gazedSlot() ?? monitors.ids.keys.min(), monitors.ids[slot] != nil { return movePointer(to: slot) }
+        let b = CGDisplayBounds(CGMainDisplayID())
+        CGWarpMouseCursorPosition(CGPoint(x: b.midX, y: b.midY))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
     /// Whether the wearer is at work on one of the Mac's own screens.
     private func watchThePointer(at now: Double) {
         guard let p = Displays.pointer, p != pointer.at else { return }
@@ -1051,6 +1097,7 @@ final class Session {
         guard phase == .running else { return }
         onTick?(now)
         watchThePointer(at: now)
+        freeThePointer(at: now)
         if resuming == nil { followMotion() }
         let held = scene.trackingMode == .steady
         if isHeld != held { isHeld = held }
@@ -1104,7 +1151,8 @@ final class Session {
             guard let self, !Task.isCancelled else { return }
             // The lid was opened or closed, or a screen came or went: the monitors belong around what there is now.
             let own = self.ownDisplays
-            if self.phase == .running, own != self.arrangedAround { self.arranged = [:] }
+            if self.phase == .running, own != self.arrangedAround || self.hasWoken && !self.keeper.isAsPlanned { self.arranged = [:] }
+            self.hasWoken = false
             let had = self.glasses
             self.refreshGlasses()
             // Still there, only without its name for a moment.
@@ -1116,6 +1164,8 @@ final class Session {
                     if g != had { self.note(for: g) }
                 }
             }
+            // One of the Mac's screens has another size or place, or the glasses came to a preview: `matchArrangement` compares and plans anew.
+            if self.phase == .running, self.resuming == nil, self.resizing == nil, self.window != nil || !self.isGlassesSession { self.arrangedFor = [] }
         }
     }
 
@@ -1123,6 +1173,7 @@ final class Session {
         guard phase == .running else { return }
         attempts = [:]
         nextAttempt = [:]
+        hasWoken = true
         displaysChanged()
     }
 

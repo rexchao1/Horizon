@@ -9,6 +9,7 @@ if [ $# = 0 ]; then sed -n 2,5p "$0"; exit 2; fi
 [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 out=build/robot; mkdir -p $out
 swift build -c release --build-tests -Xswiftc -enable-testing > $out/build.log 2>&1 || { grep error: $out/build.log; exit 1; }
+export SWIFT_DETERMINISTIC_HASHING=1 # Or a seed would not be the same run twice.
 run() { nice -n 10 xcrun xctest -XCTest "HorizonRobotTests.RobotTests/$1" .build/release/HorizonRobotTests.xctest 2>&1; }
 case "$1" in
 [0-9]*-[0-9]*) ;;
