@@ -483,7 +483,8 @@ final class ControlSession: @unchecked Sendable {
         let ok = answer?.accepted == true
         switch request {
         case .query(let q):
-            if ok { hasAnswered = true }
+            // While they said nothing at all, no silence was about one setting.
+            if ok, !hasAnswered { (hasAnswered, silence) = (true, [:]) }
             if answer != nil { known.insert(q); unanswered = 0; silence[q] = nil } else {
                 silence[q, default: 0] += 1
                 if known.contains(q) { unanswered += 1 }

@@ -513,7 +513,7 @@ final class Session {
         guard resuming == nil, resizing == nil || changesMonitors else { return }
         startTimes.mark("macOS overrode it, arranging again", at: CACurrentMediaTime())
         Events.note("arranging again")
-        try? await arrange(isNew: false)
+        do { try await arrange(isNew: false) } catch { if phase == .running, !(error is CancellationError) { askAgain() } }
         matchPixels()
     }
 
@@ -798,6 +798,8 @@ final class Session {
                 guard !isMissingGlasses else { return }
                 matchPixels()
                 advice = nil
+                // What macOS would not make before is asked for once more, or nobody would be told of it any longer.
+                refusedMonitors = nil
                 try openWindow()
                 await window?.appear(over: 0.15)
                 // Without motion everything would be shown in the wrong way for a moment.

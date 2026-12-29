@@ -44,10 +44,14 @@ struct RobotStep: Equatable, CustomStringConvertible {
 /// The same numbers for the same seed, everywhere.
 struct RobotRandom: RandomNumberGenerator {
     private var state: UInt64
-    init(_ seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 &+ 0x1234_5678_9ABC_DEF1 }
+    /// Mixed first: `next` adds the same number each time, so seeds that follow each other would otherwise share nearly all their choices.
+    init(_ seed: UInt64) { state = Self.mix(Self.mix(seed &+ 0x1234_5678_9ABC_DEF1) ^ 0x5851_F42D_4C95_7F2D) }
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
+        return Self.mix(state)
+    }
+    private static func mix(_ x: UInt64) -> UInt64 {
+        var z = x
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
@@ -193,7 +197,7 @@ enum RobotRules {
         must(o.pointerIsFree, "the pointer is held")
         if let p = Displays.pointer, !Displays.online().isEmpty {
             must(Displays.online().contains { Displays.bounds($0).contains(p) }, "the pointer is on no display")
-            if let g = s.glasses, s.isGlassesSession, s.phase == .running { must(!Displays.bounds(g.id).contains(p) || Displays.mirrors(g.id) != 0, "the pointer is under the picture in the glasses") }
+            if let g = s.glasses, s.isGlassesSession, s.phase == .running, Displays.online().contains(where: { $0 != g.id && Displays.mirrors($0) == 0 }) { must(!Displays.bounds(g.id).contains(p) || Displays.mirrors(g.id) != 0, "the pointer is under the picture in the glasses") }
         }
         return bad
     }

@@ -22,8 +22,9 @@ final class RobotTests: XCTestCase {
         var kinds: [String: Int] = [:]
         let began = Date()
         for seed in range[0]...range[1] {
-            print("AT \(seed)")
             let steps = RobotStep.sequence(seed: seed)
+            print("AT \(seed) \(e["ROBOT_PRINT"] == nil ? "" : RobotStep.write(steps))")
+            if e["ROBOT_PRINT"] == "only" { continue }
             guard let f = SimWorld.run(steps, seed: seed) else { continue }
             kinds[f.kind, default: 0] += 1
             guard kinds[f.kind]! <= 2 else { continue }
