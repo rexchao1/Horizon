@@ -79,7 +79,7 @@ final class SimMac: StandInMac {
         let d = displays[i], isThere = d.listed <= clock.now
         return StandInDisplay(bounds: isThere ? d.mirrors == 0 ? d.bounds : displays[index(d.mirrors) ?? i].bounds : CGRect(x: 0, y: 0, width: 1, height: 1),
                               mode: isThere ? d.mode : ModeOffer(width: 1, height: 1, pixelWidth: 1, refreshRate: 0), offers: d.offers, mirrors: d.mirrors, isBuiltIn: d.kind == .builtIn,
-                              vendor: d.kind == .monitor ? Displays.horizonVendor : d.kind == .glasses ? 3647 : 1552, model: d.mode.pixelWidth > d.mode.width ? 2 : 1, name: d.name)
+                              vendor: d.kind == .monitor ? Displays.horizonVendor : d.kind == .glasses ? 3647 : 1552, model: d.mode.pixelWidth > d.mode.width ? 2 : 1, name: d.kind == .glasses && d.known > clock.now ? "Display" : d.name)
     }
 
     private var screens: [CGDirectDisplayID: Screen] = [:]
