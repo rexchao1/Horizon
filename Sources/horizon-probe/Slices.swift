@@ -13,8 +13,8 @@ enum Slices {
     static let period = 1.0 / 120, scan = 0.008
     static let rows = [0.05, 0.275, 0.5, 0.725, 0.95]
 
-    private struct Picture { var top: simd_quatd, bottom: simd_quatd
-        func row(_ x: Double) -> simd_quatd { simd_slerp(top, bottom, x) } }
+    private struct Picture { var top: simd_quatd, bottom: simd_quatd, moved = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+        func row(_ x: Double) -> simd_quatd { moved * simd_slerp(top, bottom, x) } }
 
     /// How a design gets a picture to the glasses.
     private enum Way {
@@ -22,8 +22,9 @@ enum Slices {
         case unsynced(late: Double)
         /// At a refresh, always, `age` after the head was read. `lost`: share of refreshes that repeat the picture before.
         case whole(age: Double, lost: Double)
-        /// macOS places the picture on a predicted path at the refresh it draws. `late` hand-overs leave it the path of one refresh before.
-        case path(age: Double, late: Double, lost: Double)
+        /// `PlacedOutput`, with the app's own `PicturePath`. `late` hand-overs miss their refresh, and the picture before goes on along its path.
+        /// `stale` pictures are placed for their refresh but shown at the next, as the recording of 28 December has it.
+        case placed(age: Double, late: Double, stale: Double)
         /// As `whole`, but hand-overs that come late are shown one refresh after the one they were aimed at.
         case wholeLate(age: Double, late: Double)
     }
@@ -39,9 +40,9 @@ enum Slices {
             ("whole, 5 ms", .whole(age: 0.005, lost: 0)), ("whole, 1 refresh", .whole(age: period, lost: 0)), ("whole, 1.5 refreshes", .whole(age: 1.5 * period, lost: 0)),
             ("whole, 2 refreshes", .whole(age: 2 * period, lost: 0)), ("whole, 3 refreshes", .whole(age: 3 * period, lost: 0)), ("whole, 4 refreshes", .whole(age: 4 * period, lost: 0)),
             ("whole, 2 refreshes, 10% late", .wholeLate(age: 2 * period, late: 0.1)), ("whole, 2 refreshes, 1% late", .wholeLate(age: 2 * period, late: 0.01)),
-            ("path, 1.5, 10% late", .path(age: 1.5 * period, late: 0.1, lost: 0)), ("path, 2, 10% late", .path(age: 2 * period, late: 0.1, lost: 0)),
-            ("path, 2, 50% late", .path(age: 2 * period, late: 0.5, lost: 0)), ("path, 3, 10% late", .path(age: 3 * period, late: 0.1, lost: 0)),
-            ("path, 2, 1% repeated", .path(age: 2 * period, late: 0.1, lost: 0.01)),
+            ("placed, all on time", .placed(age: 0.0109, late: 0, stale: 0)), ("placed, 10% handed over late", .placed(age: 0.0109, late: 0.1, stale: 0)),
+            ("placed, 1.9% shown late", .placed(age: 0.0109, late: 0, stale: 0.019)), ("placed, 7.2% shown late", .placed(age: 0.0109, late: 0, stale: 0.072)),
+            ("placed, 1.9% and 10%", .placed(age: 0.0109, late: 0.1, stale: 0.019)),
         ]
         let start = s[0].time + 0.2, count = Int((s.last!.time - start - 0.3) / period)
         for (name, way) in ways {
@@ -54,7 +55,7 @@ enum Slices {
                 let light = refresh + glasses
                 return Picture(top: predictor.predict(light) ?? poses[0], bottom: predictor.predict(light + scan) ?? poses[0])
             }
-            var flips: [(at: Double, picture: Picture)] = []
+            var flips: [(at: Double, picture: Picture)] = [], before: (picture: Picture, path: PicturePath, late: Int)?
             for n in 0..<count {
                 let refresh = start + Double(n) * period
                 switch way {
@@ -67,9 +68,14 @@ enum Slices {
                 case .wholeLate(let age, let late):
                     let p = draw(readAt: refresh - age, for: refresh)
                     flips.append((refresh + (random() < late ? period - 1e-5 : 0), p))
-                case .path(let age, let late, let lost):
-                    let p = draw(readAt: refresh - age - (random() < late ? period : 0), for: refresh)
-                    if random() >= lost { flips.append((refresh, p)) }
+                case .placed(let age, let late, let stale):
+                    var p = draw(readAt: refresh - age, for: refresh)
+                    let middle = predictor.predict(refresh + glasses + scan / 2) ?? poses[0]
+                    let path = PicturePath(drawnFor: middle, optics: .xreal1S) { [predictor] in predictor.predict(refresh + glasses + scan / 2 + $0 * period) ?? middle }
+                    let isLate = random() < late, isStale = random() < stale
+                    if isLate { p = before.map { x in Picture(top: x.picture.top, bottom: x.picture.bottom, moved: x.path.head(late: x.late + 1) * x.path.head(late: 0).inverse) } ?? p }
+                    before = isLate ? before.map { ($0.picture, $0.path, $0.late + 1) } : (p, path, 0)
+                    flips.append((refresh + (isStale ? period - 1e-5 : 0), p))
                 }
             }
             flips.sort { $0.at < $1.at }

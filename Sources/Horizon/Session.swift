@@ -606,9 +606,9 @@ final class Session {
         let scene = scene
         let pose = pose, shown = Flag()
         hasShown = shown
-        // The old way stays to compare with: HORIZON_OUTPUT=queued.
-        let direct = ProcessInfo.processInfo.environment["HORIZON_OUTPUT"] != "queued"
-        let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond)), directTo: direct ? screen : nil,
+        // To compare: HORIZON_OUTPUT=queued is the oldest way, =placed the one without tearing.
+        let way: SurfaceView.Way = switch ProcessInfo.processInfo.environment["HORIZON_OUTPUT"] { case "queued": .queued; case "placed": .placed; default: .direct }
+        let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond)), to: screen, way,
                                   onShown: { head, time in
                                       shown.set()
                                       if scene.drawsWithHead { pose.drew(head, shown: time) }

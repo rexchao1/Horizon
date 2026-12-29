@@ -7,6 +7,10 @@ import QuartzCore
 import ScreenCaptureKit
 
 /// The real app on the real glasses, judged with nobody wearing them. See scripts/eval.sh.
+///
+/// Everything rests on the times macOS says pictures appeared. So it cannot see: tearing itself, only pictures that appeared between two
+/// refreshes; whether the glasses begin to read at the refresh; what the glasses do afterwards; and with HORIZON_OUTPUT=placed, where macOS
+/// really put a picture. Late ones count there as placed for the refresh they missed, which is the worst case; `horizon-probe hand-over` looks.
 @MainActor
 struct Evaluation {
     let model: AppModel
@@ -62,6 +66,9 @@ struct Evaluation {
             let share = f.drawn == 0 ? 0 : 100 * Double(f.missed) / Double(f.drawn)
             print("     LATE \(String(format: "%.2f", share))%, \(f.missedAgain) of \(f.missed) right after another, \(f.held) left out | passed on after \(ms(f.handed.percentile(0.5))) p99 \(ms(f.handed.percentile(0.99))) | "
                 + "waited for a free picture \(ms(f.drawableWait.percentile(0.5))) p99 \(ms(f.drawableWait.percentile(0.99))) ms")
+            let placed = ProcessInfo.processInfo.environment["HORIZON_OUTPUT"] == "placed"
+            print("     SEAMS \(String(format: "%.1f", 100 * f.seams.share))% of \(f.seams.moved) pictures that moved over a pixel appeared while the glasses were reading, middle step \(ms(f.seams.middleStep)) px"
+                + (placed ? " | \(f.repeated) refreshes showed the picture before, placed anew" : ""))
             print("     handed over: \(ways.sorted { $0.value > $1.value }.map { "\($0.value) x \($0.key)" }.joined(separator: "; "))")
             worst = max(worst, p.stillShake); n += 1
         }

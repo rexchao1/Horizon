@@ -8,7 +8,8 @@ import simd
 /// How well small text survives being drawn on a monitor in space while a real head moves. Offscreen only.
 ///
 ///     horizon-probe text [--out DIR] [--recording FILE] [--quick]
-///     horizon-probe text --time      only the GPU time
+///     horizon-probe text --time      only the GPU time; --margin compares it with the margin of `PlacedOutput`
+///     horizon-probe text --placed    through that output, on time and late, against today's
 ///     horizon-probe text --curved [--out DIR]     bent monitors against flat ones, in the middle and at the edge
 ///     horizon-probe text --scan [--recording FILE] [--scan-time MS] [--read-to-shown MS]
 ///
@@ -21,7 +22,16 @@ func textQuality() throws {
     if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
     let judge = try TextJudge()
     if flag("time") { return judge.time() }
+    if flag("margin") { return judge.timeMargin() }
     if flag("curved") { return try curved(judge, out) }
+    if flag("placed") {
+        print("                                    sharp strokes weight  error  rings  crawl still/pan  fringe")
+        for (name, late) in [("today", nil), ("placed, on time", 0), ("placed, one refresh late", 1)] as [(String, Int?)] {
+            judge.late = late
+            for light in [false, true] { print("\(name.padding(toLength: 25, withPad: " ", startingAt: 0)) \(light ? "dark " : "light") \(judge.measure(light: light, scale: 2, width: 1.2, enhance: 1))") }
+        }
+        return
+    }
     print("""
     sharp    fine detail against the real monitor, 100% is equal
     strokes  how far thin strokes stand out from the ground, against the real monitor
@@ -114,7 +124,17 @@ final class TextJudge {
         return SIMD2(angle(c, SIMD2(4, 0)) / angle(m, SIMD2(4, 0)), angle(c, SIMD2(0, 4)) / angle(m, SIMD2(0, 4))) * 100
     }
 
+    /// Not nil: as `HORIZON_OUTPUT=placed` shows it so many refreshes late, in a turn of 10° a second.
+    var late: Int?
+    private lazy var placed = PlacedPicture(c, optics: optics)!
+    private let one = NSLock()
+
     private func draw(_ p: [PanelState], _ head: simd_quatd, _ enhance: Double, on target: MTLTexture) -> [Float] {
+        if let late {
+            let turn = { (k: Double) in simd_quatd(angle: k * 10 / 120 * .pi / 180, axis: simd_normalize(SIMD3(0.3, 1, 0.1))) }
+            let first = head * turn(-Double(late))
+            return one.withLock { Self.linear(placed.bytes(panels: p, drawnFor: first, path: PicturePath(drawnFor: first, optics: optics) { first * turn($0) }, at: Double(late), enhance: enhance)) }
+        }
         let b = c.queue.makeCommandBuffer()!
         c.encode(into: target, buffer: b, panels: p, head: head, optics: optics, enhance: enhance)
         b.commit()
@@ -256,20 +276,25 @@ final class TextJudge {
         for bend in [0.0, 1, 0, 1] { curve = bend; print(bend > 0 ? "fully curved" : "flat"); timeOnce() }
         curve = 0
     }
-    private func timeOnce() {
+    /// The same with the margin of `PlacedOutput`, turn and turn about.
+    func timeMargin() {
+        let m = PicturePath.margin, wide = c.makeOffscreenTarget(optics: Optics(pixelsWide: 1920 + 2 * m, pixelsHigh: 1200 + 2 * m, focal: optics.focal))!
+        for _ in 0..<2 { print("as now"); timeOnce([1]); print("with a margin of \(m) pixels"); timeOnce([1], on: wide, margin: m) }
+    }
+    private func timeOnce(_ enhances: [Double] = [0, 1], on other: MTLTexture? = nil, margin: Int = 0) {
         for slot in 0..<2 { c.update(slot: slot, image: TextPage.make(light: true, scale: 2)) }
         var ps = [panel(1.2), panel(1.2)]
         ps[1].slot = 1
         for i in 0..<2 { ps[i].orientation = Angles.orientation(yawDegrees: i == 0 ? -11 : 33, pitchDegrees: 0) }
         let head = Angles.orientation(yawDegrees: 11, pitchDegrees: 0)
-        for paced in [true, false] { for e in [0.0, 1.0] {
+        for paced in [true, false] { for e in enhances {
             // Medians of five runs: other work on this Mac comes and goes.
             var mid: [Double] = [], late: [Double] = []
             for _ in 0..<5 {
                 var t = Timings(capacity: 240)
                 for i in 0..<240 {
                     let began = CACurrentMediaTime(), b = c.queue.makeCommandBuffer()!
-                    c.encode(into: target, buffer: b, panels: ps, head: head * still[i % still.count], optics: optics, enhance: e)
+                    c.encode(into: other ?? target, buffer: b, panels: ps, head: head * still[i % still.count], optics: optics, enhance: e, margin: margin)
                     b.commit(); b.waitUntilCompleted()
                     t.add((b.gpuEndTime - b.gpuStartTime) * 1000)
                     let rest = began + 1 / 120.0 - CACurrentMediaTime()

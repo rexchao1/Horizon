@@ -2,7 +2,7 @@
 # Judges the real app with nobody wearing the glasses. Build with scripts/build-app.sh first.
 #   scripts/eval.sh --uses-my-displays real [monitors=1] [seconds=30] [busy=1]
 #       On the real glasses: plays back recorded head motion and compares every picture with where the head then was.
-#       HORIZON_OUTPUT=queued compares with macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
+#       HORIZON_OUTPUT=placed is the way without tearing, =queued macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
 #       Against late pictures, one or more: HORIZON_DIRECT=1 or =sync, HORIZON_WARM=1, HORIZON_REALTIME=1, HORIZON_TIMED=1 (docs/decisions.md 1).
 #   scripts/eval.sh --uses-my-displays simulated look=1
 #       On simulated glasses: adds, removes, pauses... while filming, and finds blinks and jumps. Stills in build/look.
@@ -35,5 +35,6 @@ if [ "$kind" = simulated ]; then
     for _ in $(seq 40); do grep -q READY "$log" && break; sleep 0.25; done
     grep -q READY "$log" || { echo "FAIL no simulated glasses"; cat "$log"; exit 1; }
     sleep 1
-elif [ "$kind" != real ]; then echo "real or simulated?"; exit 2; fi
+elif [ "$kind" != real ]; then echo "real or simulated?"; exit 2
+elif pgrep -xq Horizon; then echo "FAIL Horizon is open. Quit it first."; exit 1; fi
 perl -e '$p = fork; if (!$p) { exec @ARGV or die } $SIG{ALRM} = sub { print "FAIL took too long\n"; kill TERM => $p; sleep 10; kill KILL => $p }; alarm 240; waitpid($p, 0); exit($? >> 8)' "$app/Horizon" --eval "$@"

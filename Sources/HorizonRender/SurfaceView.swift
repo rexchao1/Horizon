@@ -15,6 +15,8 @@ public struct FrameInput {
     public var comfort = Comfort()
     /// Where the head is for the glasses' first row, and for the last. `head` stays the one for the moment asked for.
     public var rows: (first: simd_quatd, scan: ScanOut)?
+    /// The head at other moments, asked for with the same clock, while the picture depends on it. For `PlacedOutput`.
+    public var headAt: ((CFTimeInterval) -> simd_quatd)?
 
     public init(panels: [PanelState], head: simd_quatd, optics: Optics, highlighted: Int?, animating: Bool, noteOpacity: Double = 0, enhance: Double = 0) {
         self.panels = panels
@@ -57,20 +59,57 @@ public struct FrameStatistics: Sendable {
     public var handed = Timings()
     /// Consecutive presented frames more than one and a half refreshes apart.
     public var late = 0
+    /// Refreshes that showed the picture before once more.
+    public var repeated = 0
+    /// Pictures that appeared while the glasses were reading the screen, as far as macOS's times tell.
+    public var seams = SeamFinder()
+}
+
+/// What draws into a `SurfaceView`.
+protocol GlassesOutput: AnyObject {
+    /// The view's own.
+    var layer: CALayer { get }
+    var metal: CAMetalLayer { get }
+    var isOpaque: Bool { get }
+    var statistics: FrameStatistics { get }
+    var rests: Bool { get set }
+    func resetStatistics()
+    func resize(_ size: CGSize, in bounds: CGRect)
+    func start()
+    func stop()
+}
+
+/// The last thing drawn, so that nothing is drawn again when nothing changed.
+struct LastFrame {
+    /// Degrees; about a sixth of a glasses pixel.
+    static let least = 0.004
+    private var input: FrameInput?, version = -1
+
+    mutating func isNew(_ new: FrameInput, _ v: Int, forced: Bool) -> Bool {
+        if !forced, let old = input, Angles.between(old.head, new.head) < Self.least, !new.animating, v == version, new.panels == old.panels, new.highlighted == old.highlighted,
+           new.noteOpacity == old.noteOpacity, new.enhance == old.enhance, new.comfort == old.comfort, new.rows?.scan.strength == old.rows?.scan.strength { return false }
+        (input, version) = (new, v)
+        input?.headAt = nil
+        return true
+    }
 }
 
 /// A Metal layer driven by its display's own refresh on a dedicated thread. It asks for the
 /// scene as late as it can, and does nothing when neither head nor pictures changed.
 public final class SurfaceView: NSView {
-    private let driver: Driver
+    /// How pictures get to the glasses. `placed` never tears; it stays a choice until the glasses show it is better (docs/decisions.md 1).
+    public enum Way: Sendable { case queued, direct, placed }
+    private let driver: GlassesOutput
 
     /// `provide` runs on the render thread with the expected on-glass time (CACurrentMediaTime base).
-    /// `directTo` is for a view that covers that whole screen and nothing else: pictures then go out just before each
+    /// `to` is for a view that covers that whole screen and nothing else. `direct`: pictures go out just before each
     /// refresh, past the queue macOS keeps. `onShown` hears which head a picture was drawn for and when it appeared.
     public init(compositor: Compositor, maximumRate: Float, background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1),
-                directTo screen: NSScreen? = nil, onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)? = nil,
+                to screen: NSScreen? = nil, _ way: Way = .queued, onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)? = nil,
                 provide: @escaping (CFTimeInterval) -> FrameInput) {
-        driver = Driver(compositor: compositor, maximumRate: maximumRate, background: background, screen: screen, onShown: onShown, provide: provide)
+        if way == .placed, let screen { driver = PlacedOutput(compositor: compositor, background: background, screen: screen, onShown: onShown, provide: provide) } else {
+            driver = Driver(compositor: compositor, maximumRate: maximumRate, background: background, screen: way == .direct ? screen : nil, onShown: onShown, provide: provide)
+        }
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -84,14 +123,14 @@ public final class SurfaceView: NSView {
 
     /// Saying so makes AppKit leave out the window's background behind it, which can keep macOS from passing the picture straight to
     /// the screen (found by athei/mtld3d, issue 1123; no code of theirs).
-    public override var isOpaque: Bool { driver.pacing.direct != .off }
+    public override var isOpaque: Bool { driver.isOpaque }
 
     /// Whether macOS passes the pictures straight to the screen or draws the screen itself with them, as the Metal HUD says. For checks only:
     /// not a public call, so nil when it is not there. 0 is straight, all ones is no screen (athei/mtld3d issue 1123).
     public var compositingStatus: UInt64? {
         let ask = NSSelectorFromString("displayCompositingInternalStatus")
-        guard driver.layer.responds(to: ask), let method = driver.layer.method(for: ask) else { return nil }
-        return unsafeBitCast(method, to: (@convention(c) (AnyObject, Selector) -> UInt64).self)(driver.layer, ask)
+        guard driver.metal.responds(to: ask), let method = driver.metal.method(for: ask) else { return nil }
+        return unsafeBitCast(method, to: (@convention(c) (AnyObject, Selector) -> UInt64).self)(driver.metal, ask)
     }
 
     /// While true nothing is drawn and the output thread sleeps: for a picture that is black and stays so.
@@ -120,7 +159,7 @@ public final class SurfaceView: NSView {
         let scale = window?.backingScaleFactor ?? 2
         let size = fixedDrawableSize ?? CGSize(width: bounds.width * scale, height: bounds.height * scale)
         guard size.width >= 1, size.height >= 1 else { return }
-        driver.resize(size)
+        driver.resize(size, in: bounds)
     }
 
     public func stop() { driver.stop() }
@@ -129,7 +168,7 @@ public final class SurfaceView: NSView {
 }
 
 /// When one screen refreshes.
-private final class RefreshClock: NSObject, @unchecked Sendable {
+final class RefreshClock: NSObject, @unchecked Sendable {
     private let lock = NSLock()
     private var last = (at: 0.0, period: 0.0)
     private var link: CADisplayLink?
@@ -166,8 +205,11 @@ private final class RefreshClock: NSObject, @unchecked Sendable {
 
 private final class Parts: @unchecked Sendable { var end = 0.0, busy = 0.0, wait = 0.0 }
 
-private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
-    let layer = CAMetalLayer()
+private final class Driver: NSObject, GlassesOutput, CAMetalDisplayLinkDelegate, @unchecked Sendable {
+    let metal = CAMetalLayer()
+    var layer: CALayer { metal }
+    var isOpaque: Bool { pacing.direct != .off }
+    private var seams = SeamFinder()
     private let compositor: Compositor
     private let background: MTLClearColor
     private let provide: (CFTimeInterval) -> FrameInput
@@ -197,14 +239,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     private static let tolerance = 0.0025
 
     // Render thread only.
-    private var lastHead: simd_quatd?
-    private var lastVersion = -1
-    private var lastPanels: [PanelState] = []
-    private var lastHighlighted: Int?
-    private var lastNote = 0.0
-    private var lastEnhance = 0.0
-    private var lastComfort = Comfort()
-    private var lastRows: Double?
+    private var last = LastFrame()
 
     private let refresh: RefreshClock?
     private let onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)?
@@ -219,19 +254,19 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         self.background = background
         self.provide = provide
         super.init()
-        layer.device = compositor.device
-        layer.pixelFormat = Compositor.pixelFormat
-        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        layer.framebufferOnly = true
-        layer.isOpaque = true
-        layer.maximumDrawableCount = 3
-        layer.displaySyncEnabled = screen == nil || pacing.direct == .sync
+        metal.device = compositor.device
+        metal.pixelFormat = Compositor.pixelFormat
+        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        metal.framebufferOnly = true
+        metal.isOpaque = true
+        metal.maximumDrawableCount = 3
+        metal.displaySyncEnabled = screen == nil || pacing.direct == .sync
         // The screen's own colours: nothing left for macOS to convert.
-        if pacing.direct != .off, let own = screen?.colorSpace?.cgColorSpace { layer.colorspace = own }
+        if pacing.direct != .off, let own = screen?.colorSpace?.cgColorSpace { metal.colorspace = own }
     }
 
-    var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }
-    func resetStatistics() { lock.withLock { stats = FrameStatistics(); lastPresented = 0 } }
+    var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; s.seams = seams; return s } }
+    func resetStatistics() { lock.withLock { stats = FrameStatistics(); seams = SeamFinder(); lastPresented = 0 } }
 
     var rests: Bool {
         get { lock.withLock { isResting } }
@@ -241,8 +276,8 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         }
     }
 
-    func resize(_ size: CGSize) {
-        layer.drawableSize = size
+    func resize(_ size: CGSize, in bounds: CGRect) {
+        metal.drawableSize = size
         lock.withLock { forceDraw = true }
     }
 
@@ -257,7 +292,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         let thread = Thread { [weak self] in
             guard let self else { return }
             if let refresh = self.refresh { return self.runDirect(refresh) }
-            let link = CAMetalDisplayLink(metalLayer: self.layer)
+            let link = CAMetalDisplayLink(metalLayer: self.metal)
             link.delegate = self
             link.preferredFrameLatency = 1
             link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, self.maximumRate), maximum: self.maximumRate, preferred: self.maximumRate)
@@ -320,7 +355,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 // Fetched early: this may wait for a picture to leave the screen.
                 if drawable == nil {
                     let asked = CACurrentMediaTime()
-                    drawable = layer.nextDrawable()
+                    drawable = metal.nextDrawable()
                     lock.withLock { stats.drawableWait.add((CACurrentMediaTime() - asked) * 1000) }
                 }
                 if drew, let warmer, next - margin - Warmer.lead > CACurrentMediaTime() {
@@ -348,20 +383,10 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         let input = provide(expected)
         let version = compositor.version
         let forced = lock.withLock { () -> Bool in defer { forceDraw = false }; return forceDraw }
-        // 0.004° is about a sixth of a glasses pixel.
-        let still = lastHead.map { Angles.between($0, input.head) < 0.004 } ?? false
-        if !forced, still, !input.animating, version == lastVersion, input.panels == lastPanels, input.highlighted == lastHighlighted, input.noteOpacity == lastNote, input.enhance == lastEnhance, input.comfort == lastComfort, input.rows?.scan.strength == lastRows {
+        guard last.isNew(input, version, forced: forced) else {
             lock.withLock { stats.skipped += 1; lastPresented = 0 }
             return false
         }
-        lastHead = input.head
-        lastVersion = version
-        lastPanels = input.panels
-        lastHighlighted = input.highlighted
-        lastNote = input.noteOpacity
-        lastEnhance = input.enhance
-        lastComfort = input.comfort
-        lastRows = input.rows?.scan.strength
 
         guard let buffer = compositor.queue.makeCommandBuffer() else { return false }
         buffer.label = "Horizon frame"
@@ -399,6 +424,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 if let refreshAt {
                     let off = t - refreshAt
                     self.stats.slip.add(off * 1000)
+                    self.seams.appeared(head, at: t, refresh: refreshAt, period: period)
                     let near = abs(off) < period / 2
                     if self.pacing.direct == .sync, !near, off > 0 { self.backedUp = true }
                     if self.adapts, near || self.pacing.waitsForRefresh { self.margin = self.pacing.adapted(self.margin, off: off, period: period) }

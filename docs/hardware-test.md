@@ -17,7 +17,9 @@ These use the Mac's displays, so ask first and have open work saved. Each films 
 4. With the glasses: `scripts/eval.sh --uses-my-displays real`; plug them out and in, extended and mirrored; leave them out for over 30 s; close and open the
    lid; Pause while starting; Stop while paused; `kill -9` with Low heat on, then compare `horizon-probe settings` with before.
 
-5. Output without tearing, about 40 s, glasses at 120 Hz: `$probe hand-over path --uses-my-displays`. What the numbers decide: decisions.md 1.
+5. Output without tearing, glasses at 120 Hz, Horizon closed: `$probe hand-over --uses-my-displays --out build/check/hand-over.csv` (50 s), then
+   `HORIZON_OUTPUT=placed scripts/eval.sh --uses-my-displays real seconds=20 busy=1` and the same without `HORIZON_OUTPUT`. Worn afterwards: Horizon opened with
+   `open build/Horizon.app --env HORIZON_OUTPUT=placed`, and without; turn the head from side to side and look for slices.
 
 ## Then, worn
 

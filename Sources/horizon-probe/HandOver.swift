@@ -1,119 +1,152 @@
 import AppKit
-import Metal
+import HorizonCore
+import HorizonRender
+import HorizonSystem
 import QuartzCore
 import ScreenCaptureKit
+import simd
 
-/// When macOS takes a picture for the glasses, and how surely, for ways of handing it over without tearing. Uses the glasses' display, not the app.
+/// Whether macOS puts pictures where they belong with the app's own `PlacedOutput`: on the glasses' display, without the app.
 ///
-///     horizon-probe hand-over path|sync --uses-my-displays [--on NAME]
-///     horizon-probe hand-over check       whether the test pictures are read back rightly; offscreen
+///     horizon-probe hand-over --uses-my-displays [--out FILE]
+///     horizon-probe hand-over ready       only looks whether Horizon is closed and the glasses are at 120 Hz
+///     horizon-probe hand-over check       whether the test picture is read back rightly; offscreen
 ///
-/// `path` covers the glasses with a test picture and reads back what macOS made of it by recording that display, as Horizon itself records
-/// others; so the recording dot is there, as in the app. `sync` records the Mac's screen for the same reason. In the second half something moves there.
-/// Windows only, nothing to put back, and it ends by itself within a minute.
-///
-/// Two parts are gone for good: they let the GPU write into surfaces on screen or queued for it, which froze both displays (docs/decisions.md 1).
-/// A surface is written once, before it is handed over, and never again.
+/// A bar hangs in space while a made-up head swings by 12° each way every second, so where the bar is says for which moment macOS placed the
+/// picture. In the first half the glasses' display is recorded and read back; in the second only the Mac's screen is, as in the app, to
+/// see what recording itself does. In each half first nothing moves on the Mac's screen, then something does. 50 s, then it ends by itself.
+/// Nothing is changed that would have to be put back. It draws only with the app's own output, which never writes into a surface it has handed over.
 @MainActor enum HandOver {
-    nonisolated static let wide = 1920, high = 1200
+    nonisolated static let optics = Optics.xreal1S, swing = 12.0 * .pi / 180
 
-    static func main() {
+    /// The made-up head: yaw to the right, and how fast, in radians.
+    nonisolated static func yaw(_ t: Double) -> Double { swing * sin(2 * .pi * t) }
+    nonisolated static func pace(_ t: Double) -> Double { swing * 2 * .pi * cos(2 * .pi * t) }
+    nonisolated static func head(_ t: Double) -> simd_quatd { simd_quatd(angle: -yaw(t), axis: SIMD3(0, 1, 0)) }
+
+    nonisolated static func input(_ t: Double) -> FrameInput {
+        var i = FrameInput(panels: [panel], head: head(t), optics: optics, highlighted: nil, animating: true)
+        i.headAt = head
+        return i
+    }
+    nonisolated static let panel = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0)]), optics: optics).panels(at: 0)[0]
+
+    static func compositor() throws -> Compositor {
+        let c = try Compositor(), s = CGContext(data: nil, width: 1920, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        s.setFillColor(.black); s.fill(CGRect(x: 0, y: 0, width: 1920, height: 1200))
+        s.setFillColor(.white); s.fill(CGRect(x: 948, y: 0, width: 24, height: 1200))
+        c.update(slot: 0, image: s.makeImage()!)
+        return c
+    }
+
+    /// How much later than `shown` the picture was placed for, ms. Nil near the turning points, where the bar hardly moves.
+    nonisolated static func aim(_ x: Double, _ shown: Double) -> Double? {
+        let v = pace(shown)
+        return abs(v) < 0.5 * swing * 2 * .pi ? nil : (atan((960 - x) / optics.focal.x) - yaw(shown)) / v * 1000
+    }
+
+    static func main() throws {
         let what = arguments.count > 1 ? arguments[1] : ""
-        // The moving window, in a process of its own, as another app would be.
         if what == "mover" { return mover() }
-        if what == "check" { return check() }
-        guard ["path", "sync"].contains(what), flag("uses-my-displays") else {
-            print("horizon-probe hand-over path|sync --uses-my-displays    Covers the glasses for up to a minute.")
+        if what == "check" { return try check() }
+        if what == "ready" { _ = ready(); return print("Ready: Horizon is closed, the glasses are at 120 Hz.") }
+        guard flag("uses-my-displays") else {
+            print("horizon-probe hand-over --uses-my-displays    Covers the glasses for 50 s. Horizon must be closed.")
             exit(2)
         }
-        // Whatever happens below.
         DispatchQueue.global().asyncAfter(deadline: .now() + 58) { print("Ended by its own time limit."); exit(3) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
-        let name = option("on") ?? "XREAL"
-        guard let screen = NSScreen.screens.first(where: { $0.localizedName.contains(name) }) else { print("No display called \(name)."); exit(1) }
-        if !CGPreflightScreenCaptureAccess() { print("Not allowed to record the screen: run it from where Horizon's checks run."); exit(1) }
-        print("\(screen.localizedName), \(screen.maximumFramesPerSecond) refreshes a second\(screen.maximumFramesPerSecond == 120 ? "" : ": NOT 120, so this says little about the app")")
-        let stage = Stage(screen)
+        let screen = ready()
+        guard CGPreflightScreenCaptureAccess() else { print("Not allowed to record the screen."); exit(1) }
+        let c = try compositor(), log = Log()
+        let surface = SurfaceView(compositor: c, maximumRate: 120, to: screen, .placed, onShown: { log.add($0, $1) }, provide: input)
+        surface.fixedDrawableSize = CGSize(width: 1920, height: 1200)
+        let w = window(screen.frame, NSWindow.Level(rawValue: Int(CGShieldingWindowLevel())))
+        w.contentView = surface
+        w.orderFrontRegardless()
         Task { @MainActor in
+            var lines = ["part,kind,time_s,bar_px,placed_minus_shown_ms"]
             do {
-                switch what {
-                case "path": try await path(stage)
-                default: try await sync(stage)
+                for (half, id) in [("glasses recorded", id(screen)), ("only the Mac's screen recorded", CGMainDisplayID())] {
+                    let reader = Reader(reads: half == "glasses recorded")
+                    try await reader.start(id)
+                    for moves in [false, true] {
+                        let other = moves ? try startMover() : nil, name = "\(half), Mac's screen \(moves ? "moving" : "still")"
+                        try? await Task.sleep(for: .seconds(1.2))
+                        reader.reset()
+                        log.reset()
+                        surface.resetStatistics()
+                        try? await Task.sleep(for: .seconds(10))
+                        let f = surface.statistics, seen = reader.take()
+                        say(name, seen, f)
+                        for x in seen { lines.append("\(name),read,\(x.shown),\(x.bar ?? -1),\(x.bar.flatMap { aim($0, x.shown) } ?? .nan)") }
+                        for (head, t) in log.take() { let y = Angles.yawPitch(of: head).yaw * .pi / 180; lines.append("\(name),metal,\(t),\(960 - optics.focal.x * tan(y)),\((y - yaw(t)) / pace(t) * 1000)") }
+                        other?.terminate()
+                    }
+                    await reader.stop()
                 }
             } catch { print("FAILED: \(error.localizedDescription)") }
-            stage.end()
+            surface.stop()
+            w.orderOut(nil)
+            if let out = option("out") { try? lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8) }
             exit(0)
         }
         app.run()
     }
 
-    private static func check() {
-        let device = MTLCreateSystemDefaultDevice()!, d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: wide, height: high, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        let target = device.makeTexture(descriptor: d)!, layer = CAMetalLayer(), queue = device.makeCommandQueue()!
-        layer.device = device
-        var bytes = [UInt8](repeating: 0, count: wide * high * 4), wrong = 0
-        /// Core Animation draws offscreen upside down.
-        func read(turned: Bool = false) -> Reader.Seen {
-            target.getBytes(&bytes, bytesPerRow: wide * 4, from: MTLRegionMake2D(0, 0, wide, high), mipmapLevel: 0)
-            return bytes.withUnsafeBufferPointer { p in turned ? Reader.read(p.baseAddress! + (high - 1) * wide * 4, -wide * 4, at: 0) : Reader.read(p.baseAddress!, wide * 4, at: 0) }
-        }
-        let writer = try! Writer(layer)
-        for n in 1...300 {
-            let b = queue.makeCommandBuffer()!
-            writer.stamp([target], b)
-            b.commit()
-            b.waitUntilCompleted()
-            let x = read()
-            if x.code != n || x.codeBelow != n || writer.time(of: n) == nil { wrong += 1 }
-        }
-        print("numbers read wrongly: \(wrong) of 300")
-        let root = CALayer(), (bar, tag) = bars(on: root), r = CARenderer(mtlTexture: target, options: [kCARendererMetalCommandQueue: queue])
-        root.frame = CGRect(x: 0, y: 0, width: wide, height: high)
-        root.backgroundColor = .black
-        r.layer = root
-        r.bounds = root.bounds
-        let began = CACurrentMediaTime()
-        var worst = 0.0, tags = 0
-        for k in 0..<120 {
-            let now = CACurrentMediaTime(), later = Double(k % 11) * 0.005
-            send(bar, from: Code.place(now - began), speed: Code.speed, at: now) { tag.position.x = 100 + Double(k % 200) * 8 }
-            r.beginFrame(atTime: now + later, timeStamp: nil)
-            r.addUpdate(r.bounds)
-            r.render()
-            r.endFrame()
-            let b = queue.makeCommandBuffer()!
-            b.commit()
-            b.waitUntilCompleted()
-            let x = read(turned: true)
-            guard let at = x.bar, let t = x.tag else { print("no bar at \(k)"); continue }
-            worst = max(worst, abs(aim(at, now + later, since: began)))
-            if Int(((t - 100) / 8).rounded()) != k { tags += 1 }
-        }
-        print("time read from the path: off by \(f(worst, 3)) ms at most; hand-overs read wrongly: \(tags) of 120")
+    /// Looks only; ends the program when something is not as it should be.
+    private static func ready() -> NSScreen {
+        func no(_ why: String) -> Never { print("NOT READY: \(why)"); exit(1) }
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.executableURL?.lastPathComponent == "Horizon" }) { no("Horizon is open. Quit it first.") }
+        guard let s = NSScreen.screens.first(where: { $0.localizedName.contains("XREAL") }) else { no("no glasses.") }
+        guard s.maximumFramesPerSecond == 120, s.frame.size == CGSize(width: 1920, height: 1200) else { no("the glasses are at \(s.frame.size), \(s.maximumFramesPerSecond) Hz, not 1920 x 1200 at 120.") }
+        return s
     }
 
-    /// How much later than `shown` macOS placed the bar for, ms.
-    private static func aim(_ x: Double, _ shown: Double, since began: Double) -> Double {
-        let shift = Code.time(x) - (shown - began), whole = Code.span / Code.speed
-        return (shift - (shift / whole).rounded() * whole) * 1000
-    }
-    private static func bars(on root: CALayer) -> (CALayer, CALayer) {
-        let made = [700.0, 300.0].map { y in
-            let l = CALayer()
-            l.backgroundColor = .white
-            l.bounds = CGRect(x: 0, y: 0, width: 24, height: 200)
-            l.position = CGPoint(x: 100, y: y)
-            root.addSublayer(l)
-            return l
-        }
-        return (made[0], made[1])
+    private static func say(_ name: String, _ seen: [Reader.Seen], _ s: FrameStatistics) {
+        print("\(name):")
+        func share(_ n: Int, _ of: Int) -> String { "\(f(100 * Double(n) / Double(max(of, 1)), 2))%" }
+        func p(_ t: Timings, _ q: Double) -> String { f(t.percentile(q), 1) }
+        print("    macOS says: \(s.drawn) pictures, LATE \(share(s.missed, s.drawn)); \(s.repeated) refreshes with the one before; SEAMS \(share(s.seams.steps.count, s.seams.moved)); "
+            + "head to picture p5 \(p(s.poseToGlass, 0.05)) middle \(p(s.poseToGlass, 0.5)) p99 \(p(s.poseToGlass, 0.99)) ms; after its refresh p1 \(p(s.slip, 0.01)) middle \(p(s.slip, 0.5)) p99 \(p(s.slip, 0.99)); "
+            + "hand-over p99 \(p(s.handed, 0.99)); waited for a drawable p99 \(p(s.drawableWait, 0.99))")
+        let v = seen.compactMap { x in x.bar.flatMap { aim($0, x.shown) } }.sorted()
+        guard !v.isEmpty else { return }
+        let mid = v[v.count / 2], gaps = zip(seen, seen.dropFirst()).reduce(0) { $0 + max(0, Int((($1.1.shown - $1.0.shown) * 120).rounded()) - 1) }
+        func q(_ x: Double) -> String { f(v[Int(Double(v.count - 1) * x)], 1) }
+        print("    read back: placed for, against shown, ms: p1 \(q(0.01)) p5 \(q(0.05)) middle \(q(0.5)) p95 \(q(0.95)) p99 \(q(0.99)); WRONG PLACE (over 2 ms from the middle) \(share(v.filter { abs($0 - mid) > 2 }.count, v.count)) of \(v.count); "
+            + "\(seen.count) pictures, \(gaps) refreshes without one")
     }
 
+    /// Offscreen: the app's drawing, macOS's own renderer, and the reading.
+    private static func check() throws {
+        let c = try compositor()
+        guard let placed = PlacedPicture(c, optics: optics) else { throw CocoaError(.featureUnsupported) }
+        for late in [0, 1, 2] {
+            var worst = 0.0, n = 0
+            for i in 0..<20 {
+                let t = Double(i) / 20 + 0.013, path = PicturePath(drawnFor: head(t), optics: optics) { head(t + $0 / 120) }
+                let bytes = placed.bytes(panels: [panel], drawnFor: head(t), path: path, at: Double(late))
+                let x = bytes.withUnsafeBufferPointer { Reader.middle($0.baseAddress! + 500 * 1920 * 4) }
+                guard let x else { print("no bar at \(t)"); continue }
+                if let a = aim(x, t + Double(late) / 120) { worst = max(worst, abs(a)); n += 1 }
+            }
+            print("\(late) refreshes late: placed for the right moment within \(f(worst, 3)) ms, \(n) pictures")
+        }
+    }
+
+    private static func startMover() throws -> Process {
+        let p = Process()
+        p.executableURL = Bundle.main.executableURL
+        p.arguments = ["hand-over", "mover"]
+        try p.run()
+        return p
+    }
+    /// Something moving on the Mac's own screen, in a process of its own, as another app would be.
     private static func mover() {
         let parent = getppid(), app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -132,12 +165,12 @@ import ScreenCaptureKit
         m.add(a, forKey: "m")
         // Gone when the one who started it is.
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in if getppid() != parent { exit(0) } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { exit(0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { exit(0) }
         app.run()
     }
 
-    static func id(_ s: NSScreen) -> CGDirectDisplayID { s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 ?? 0 }
-    static func window(_ frame: NSRect, _ level: NSWindow.Level) -> NSWindow {
+    private static func id(_ s: NSScreen) -> CGDirectDisplayID { s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 ?? 0 }
+    private static func window(_ frame: NSRect, _ level: NSWindow.Level) -> NSWindow {
         let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.level = level
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
@@ -148,261 +181,29 @@ import ScreenCaptureKit
         w.setFrame(frame, display: true)
         return w
     }
-    private static func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
-
-    /// Moves a layer from here on for 60 ms, whether or not the next hand-over comes.
-    nonisolated private static func send(_ layer: CALayer, from: Double, speed: Double, at now: Double, also: () -> Void = {}) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let a = CABasicAnimation(keyPath: "position.x")
-        a.fromValue = from; a.toValue = from + 0.06 * speed; a.duration = 0.06; a.beginTime = now; a.fillMode = .both; a.isRemovedOnCompletion = false
-        layer.add(a, forKey: "path")
-        also()
-        CATransaction.commit()
-        CATransaction.flush()
-    }
-
-    // MARK: - Parts
-
-    /// A bar on a path, and a second one that says which hand-over it came with. Read back: the time macOS placed the first one for, against
-    /// the time the picture was shown; how old the hand-over was; and how many refreshes went without a new picture.
-    private static func path(_ stage: Stage) async throws {
-        let reader = Reader(), sent = Log(), began = CACurrentMediaTime()
-        nonisolated(unsafe) let (bar, tag) = bars(on: stage.view.layer!)
-        stage.pace.each = { _, _ in
-            let now = CACurrentMediaTime(), k = sent.add(now)
-            send(bar, from: Code.place(now - began), speed: Code.speed, at: now) { tag.position.x = 100 + Double(k % 200) * 8 }
-        }
-        try await reader.start(stage.id)
-        var tries: [(early: Double, age: Double)] = []
-        func run(_ name: String, _ seconds: Double, _ early: Double) async {
-            stage.pace.early = early
-            await pause(0.6)
-            reader.reset()
-            await pause(seconds)
-            let seen = reader.take()
-            var aims: [Double] = [], age: [Double] = []
-            for s in seen {
-                guard let x = s.bar, let t = s.tag else { continue }
-                aims.append(aim(x, s.shown, since: began))
-                if let at = sent.time(last: Int(((t - 100) / 8).rounded()), of: 200, before: s.shown) { age.append((s.shown - at) * 1000) }
-            }
-            say(name, seen, stage.period, [("placed for, against shown", aims), ("age of the hand-over", age)])
-            tries.append((early, age.isEmpty ? .infinity : age.sorted()[age.count * 9 / 10]))
-        }
-        for early in [0.002, 0.004, 0.006, 0.008] { await run("path, sent \(f(early * 1000, 0)) ms before a refresh", 2, early) }
-        let best = tries.min { $0.age < $1.age }?.early ?? 0.004
-        await run("path, \(f(best * 1000, 0)) ms, Mac still", 10, best)
-        let other = try stage.startMover()
-        await pause(1)
-        await run("path, \(f(best * 1000, 0)) ms, Mac's screen moving", 10, best)
-        other.terminate()
-        await reader.stop()
-    }
-
-    /// Display sync, handed over a fixed time before a refresh; no reading back, only when Metal says pictures appeared.
-    private static func sync(_ stage: Stage) async throws {
-        let writer = try Writer(stage.metal(sync: true)), other = Reader()
-        stage.pace.each = { refresh, _ in writer.present(refresh) }
-        try await other.start(CGMainDisplayID())
-        for (i, name) in ["Mac still", "Mac's screen moving"].enumerated() {
-            let mover = i == 1 ? try stage.startMover() : nil
-            if i == 1 { await pause(1) }
-            for early in [0.002, 0.004, 0.006] {
-                stage.pace.early = early
-                await pause(0.7)
-                writer.reset()
-                await pause(7)
-                let o = writer.offs.map { $0 / 1000 / stage.period }
-                var by: [Int: Int] = [:]
-                for x in o { by[Int(x.rounded()), default: 0] += 1 }
-                let most = by.max { $0.value < $1.value }?.value ?? 0
-                print("sync, sent \(f(early * 1000, 0)) ms early, \(name): \(o.count) pictures, by refreshes after their own: "
-                    + by.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
-                    + " | not at the usual one: \(f(100 * Double(o.count - most) / Double(max(o.count, 1)), 2))%")
-            }
-            mover?.terminate()
-        }
-        await other.stop()
-    }
-
-    private static func say(_ name: String, _ seen: [Reader.Seen], _ period: Double, _ values: [(String, [Double])]) {
-        var gaps = 0
-        for (a, b) in zip(seen, seen.dropFirst()) where b.shown - a.shown > 1.5 * period { gaps += Int(((b.shown - a.shown) / period).rounded()) - 1 }
-        print("\(name): \(seen.count) pictures read, \(gaps) refreshes without one")
-        for (what, v) in values where !v.isEmpty {
-            let s = v.sorted(), mid = s[s.count / 2], out = v.filter { abs($0 - mid) > 2 }.count
-            func p(_ q: Double) -> String { f(s[Int(Double(s.count - 1) * q)], 1) }
-            print("    \(what), ms: p1 \(p(0.01)) p5 \(p(0.05)) middle \(p(0.5)) p95 \(p(0.95)) p99 \(p(0.99)) | over 2 ms from the middle: \(f(100 * Double(out) / Double(s.count), 2))% of \(s.count)")
-        }
-    }
-}
-
-/// The path's bar: where it is says for which time it was placed there.
-private enum Code {
-    static let speed = 2000.0, span = 1600.0
-    static func place(_ t: Double) -> Double { 100 + (t * speed).truncatingRemainder(dividingBy: span) }
-    static func time(_ x: Double) -> Double { (x - 100) / speed }
-}
-
-/// The window on the glasses, their refreshes, and the moving window on the Mac's screen.
-@MainActor private final class Stage {
-    let window: NSWindow, view = NSView(), id: CGDirectDisplayID, pace: Pace
-    var period: Double { pace.period }
-    private let colours: CGColorSpace?
-    private var other: Process?
-
-    init(_ screen: NSScreen) {
-        id = HandOver.id(screen)
-        colours = screen.colorSpace?.cgColorSpace
-        window = HandOver.window(screen.frame, NSWindow.Level(rawValue: Int(CGShieldingWindowLevel())))
-        view.wantsLayer = true
-        window.contentView = view
-        view.layer!.backgroundColor = .black
-        pace = Pace(screen)
-        window.orderFrontRegardless()
-    }
-
-    func clear() { view.layer!.sublayers?.forEach { $0.removeFromSuperlayer() } }
-
-    func metal(sync: Bool) -> CAMetalLayer {
-        let l = CAMetalLayer()
-        l.device = MTLCreateSystemDefaultDevice()
-        l.pixelFormat = .bgra8Unorm
-        l.isOpaque = true
-        l.framebufferOnly = false
-        l.displaySyncEnabled = sync
-        l.drawableSize = CGSize(width: HandOver.wide, height: HandOver.high)
-        l.frame = view.bounds
-        l.colorspace = colours
-        view.layer!.addSublayer(l)
-        return l
-    }
-
-    func startMover() throws -> Process {
-        let p = Process()
-        p.executableURL = Bundle.main.executableURL
-        p.arguments = ["hand-over", "mover"]
-        try p.run()
-        other = p
-        return p
-    }
-    func end() {
-        pace.stop()
-        if other?.isRunning == true { other?.terminate() }
-        window.orderOut(nil)
-    }
-}
-
-/// Calls `each` on its own thread `early` before every refresh.
-private final class Pace: NSObject, @unchecked Sendable {
-    private let lock = NSLock()
-    private var last = (at: 0.0, period: 1.0 / 120), ahead = 0.004, call: (@Sendable (Double, Double) -> Void)?, running = true
-    private var link: CADisplayLink?
-
-    init(_ screen: NSScreen) {
-        super.init()
-        let l = screen.displayLink(target: self, selector: #selector(tick)), rate = Float(screen.maximumFramesPerSecond)
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
-        l.add(to: .main, forMode: .common)
-        link = l
-        let t = Thread { [self] in
-            var done = 0.0
-            while lock.withLock({ running }) {
-                let (at, period, ahead) = lock.withLock { (last.at, last.period, self.ahead) }
-                guard at > 0 else { Thread.sleep(forTimeInterval: 0.01); continue }
-                var next = at + ((CACurrentMediaTime() + ahead - at) / period).rounded(.up) * period
-                if next < done + period / 2 { next += period }
-                done = next
-                let spare = next - ahead - CACurrentMediaTime()
-                if spare > 0 { Thread.sleep(forTimeInterval: spare) }
-                autoreleasepool { lock.withLock { call }?(next, period) }
-            }
-        }
-        t.name = "Pace"
-        t.qualityOfService = .userInteractive
-        t.start()
-    }
-    @objc private func tick(_ l: CADisplayLink) { lock.withLock { last = (l.timestamp, l.targetTimestamp - l.timestamp) } }
-    var period: Double { lock.withLock { last.period } }
-    var early: Double { get { lock.withLock { ahead } } set { lock.withLock { ahead = newValue } } }
-    var each: (@Sendable (Double, Double) -> Void)? { get { lock.withLock { call } } set { lock.withLock { call = newValue } } }
-    func stop() { lock.withLock { running = false; call = nil }; link?.invalidate() }
 }
 
 private final class Log: @unchecked Sendable {
     private let lock = NSLock()
-    private var times: [Double] = []
-    func add(_ t: Double) -> Int { lock.withLock { times.append(t); return times.count - 1 } }
-    /// The newest before a moment whose number ends like this.
-    func time(last: Int, of n: Int, before: Double) -> Double? {
-        lock.withLock {
-            var i = times.count - 1
-            while i >= 0 { if times[i] < before, i % n == last { return times[i] }; i -= 1 }
-            return nil
-        }
-    }
+    private var all: [(simd_quatd, Double)] = []
+    func add(_ head: simd_quatd, _ t: Double) { lock.withLock { all.append((head, t)) } }
+    func reset() { lock.withLock { all = [] } }
+    func take() -> [(simd_quatd, Double)] { lock.withLock { all } }
 }
 
-/// Pictures through Metal, with a number in them. Each is written before it is handed over and never after.
-private final class Writer: @unchecked Sendable {
-    /// 16 squares of 40 pixels, one bit each, at the top and again at the bottom.
-    static let bits = 16, square = 40, top = 100, bottom = 1060, left = 640
-    private static let slots = 256, row = bits * square
-    private let layer: CAMetalLayer, queue: MTLCommandQueue, strip: MTLBuffer, lock = NSLock()
-    private var number = 0, ended: [Int: Double] = [:], shown: [Double] = []
-
-    init(_ l: CAMetalLayer) throws {
-        layer = l
-        guard let q = l.device?.makeCommandQueue(), let s = l.device?.makeBuffer(length: Self.slots * Self.row * Self.square * 4, options: .storageModeShared) else { throw CocoaError(.featureUnsupported) }
-        (queue, strip) = (q, s)
-    }
-    var offs: [Double] { lock.withLock { shown } }
-    func reset() { lock.withLock { shown = [] } }
-    func time(of n: Int) -> Double? { lock.withLock { ended[n] } }
-
-    func present(_ refresh: Double) {
-        guard let d = layer.nextDrawable(), let b = queue.makeCommandBuffer() else { return }
-        clear(d.texture, b)
-        stamp([d.texture], b)
-        d.addPresentedHandler { [weak self] d in if d.presentedTime > 0 { self?.lock.withLock { self?.shown.append((d.presentedTime - refresh) * 1000) } } }
-        b.present(d)
-        b.commit()
-    }
-
-    private func clear(_ t: MTLTexture, _ b: MTLCommandBuffer) {
-        let p = MTLRenderPassDescriptor()
-        p.colorAttachments[0].texture = t
-        p.colorAttachments[0].loadAction = .clear
-        p.colorAttachments[0].storeAction = .store
-        b.makeRenderCommandEncoder(descriptor: p)?.endEncoding()
-    }
-
-    func stamp(_ textures: [MTLTexture], _ b: MTLCommandBuffer) {
-        let n = lock.withLock { () -> Int in number += 1; return number % 65536 }, side = Self.square, row = Self.row, offset = (n % Self.slots) * row * side * 4
-        let at = strip.contents().advanced(by: offset).assumingMemoryBound(to: UInt32.self)
-        for y in 0..<side { for x in 0..<row { at[y * row + x] = n >> (x / side) & 1 == 1 ? 0xffff_ffff : 0xff00_0000 } }
-        guard let e = b.makeBlitCommandEncoder() else { return }
-        for t in textures { for y in [Self.top, Self.bottom] {
-            e.copy(from: strip, sourceOffset: offset, sourceBytesPerRow: row * 4, sourceBytesPerImage: row * side * 4, sourceSize: MTLSize(width: row, height: side, depth: 1),
-                   to: t, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: Self.left, y: y, z: 0))
-        } }
-        e.endEncoding()
-        b.addCompletedHandler { [weak self] b in self?.lock.withLock { self?.ended[n] = b.gpuEndTime } }
-    }
-}
-
-/// Records a display and reads the test pictures.
+/// Records a display and finds the bar.
 private final class Reader: NSObject, SCStreamOutput, @unchecked Sendable {
-    struct Seen { var shown: Double, bar: Double?, tag: Double?, code: Int, codeBelow: Int }
-    private let lock = NSLock()
+    struct Seen { var shown: Double, bar: Double? }
+    private let lock = NSLock(), reads: Bool
     private var seen: [Seen] = [], stream: SCStream?
+
+    init(reads: Bool) { self.reads = reads }
 
     func start(_ id: CGDirectDisplayID) async throws {
         let all = try await SCShareableContent.current
         guard let d = all.displays.first(where: { $0.displayID == id }) else { throw CocoaError(.featureUnsupported) }
         let c = SCStreamConfiguration()
-        c.width = HandOver.wide; c.height = HandOver.high; c.pixelFormat = kCVPixelFormatType_32BGRA; c.showsCursor = false; c.queueDepth = 8
+        c.width = 1920; c.height = 1200; c.pixelFormat = kCVPixelFormatType_32BGRA; c.showsCursor = false; c.queueDepth = 8
         c.minimumFrameInterval = CMTime(value: 1, timescale: 240)
         let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: c, delegate: nil)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "read", qos: .userInteractive))
@@ -413,25 +214,20 @@ private final class Reader: NSObject, SCStreamOutput, @unchecked Sendable {
     func reset() { lock.withLock { seen = [] } }
     func take() -> [Seen] { lock.withLock { seen.sorted { $0.shown < $1.shown } } }
 
-    static func read(_ base: UnsafePointer<UInt8>, _ row: Int, at shown: Double) -> Seen {
-        func light(_ x: Int, _ y: Int) -> Double { Double(base[y * row + x * 4 + 1]) }
-        /// The middle of what is white in one row.
-        func middle(_ y: Int) -> Double? {
-            var sum = 0.0, at = 0.0
-            for x in 0..<HandOver.wide { let v = light(x, y); if v > 20 { sum += v; at += v * (Double(x) + 0.5) } }
-            return sum > 1000 ? at / sum : nil
-        }
-        func code(_ y: Int) -> Int { (0..<Writer.bits).reduce(0) { $0 | (light(Writer.left + $1 * Writer.square + 20, y + 20) > 128 ? 1 << $1 : 0) } }
-        return Seen(shown: shown, bar: middle(500), tag: middle(900), code: code(Writer.top), codeBelow: code(Writer.bottom))
+    /// The middle of what is white in one row.
+    static func middle(_ row: UnsafePointer<UInt8>) -> Double? {
+        var sum = 0.0, at = 0.0
+        for x in 0..<1920 { let v = Double(row[x * 4 + 1]); if v > 20 { sum += v; at += v * (Double(x) + 0.5) } }
+        return sum > 1000 ? at / sum : nil
     }
 
     func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of t: SCStreamOutputType) {
-        guard let info = (CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+        guard reads, let info = (CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               info[.status] as? Int == SCFrameStatus.complete.rawValue, let ticks = info[.displayTime] as? UInt64, let p = CMSampleBufferGetImageBuffer(b) else { return }
         CVPixelBufferLockBaseAddress(p, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(p, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(p)?.assumingMemoryBound(to: UInt8.self) else { return }
-        let x = Self.read(base, CVPixelBufferGetBytesPerRow(p), at: CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(ticks)))
+        let x = Seen(shown: CMTimeGetSeconds(CMClockMakeHostTimeFromSystemUnits(ticks)), bar: Self.middle(base + 500 * CVPixelBufferGetBytesPerRow(p)))
         lock.withLock { seen.append(x) }
     }
 }

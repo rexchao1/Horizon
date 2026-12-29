@@ -320,11 +320,12 @@ public final class Compositor: @unchecked Sendable {
     /// Steps of 0.7°. A straight step leaves the arc by its angle squared over 8: 0.01 glasses pixels at the top edge.
     static func columns(_ bend: Double) -> Int { max(4, Int((bend / 0.0125).rounded(.up))) }
 
-    /// Encodes one view into `target`. Monitors outside the view cost nothing.
+    /// Encodes one view into `target`. Monitors outside the view cost nothing. `margin`: that many pixels more on each side of it.
     @discardableResult
     public func encode(into target: MTLTexture, buffer: MTLCommandBuffer, panels: [PanelState], head: simd_quatd,
                        optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, enhance: Double = 0,
-                       scanOut: ScanOut? = nil, comfort: Comfort = Comfort(), background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)) -> Int {
+                       scanOut: ScanOut? = nil, comfort: Comfort = Comfort(), background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1), margin: Int = 0) -> Int {
+        let view = optics, optics = Optics(pixelsWide: view.pixelsWide + 2 * margin, pixelsHigh: view.pixelsHigh + 2 * margin, focal: view.focal)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -334,7 +335,9 @@ public final class Compositor: @unchecked Sendable {
         encoder.label = "Monitors"
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentSamplerState(sampler, index: 0)
-        let (top, bottom) = scanOut?.ends(from: head) ?? (head, head), head = simd_slerp(top, bottom, 0.5)
+        let ends = scanOut?.ends(from: head) ?? (head, head)
+        // The view's first and last rows keep their heads; those of the margin go on beyond them.
+        let (top, bottom) = Self.beyond(ends, by: Double(margin) / Double(view.pixelsHigh)), head = simd_slerp(top, bottom, 0.5)
         let atTop = optics.projection() * simd_double4x4(top.inverse), atBottom = optics.projection() * simd_double4x4(bottom.inverse)
         let current = lock.withLock { pictures }
         // Nothing drawn here is handed back for reuse before the GPU is done with it.
@@ -367,7 +370,7 @@ public final class Compositor: @unchecked Sendable {
         if noteOpacity > 0, let note = current[Self.noteSlot]?.full {
             // Snapped to whole pixels, so its text stays sharp.
             let w = Float(optics.pixelsWide), h = Float(optics.pixelsHigh)
-            let left = ((w - Float(note.width)) / 2).rounded(), top = (h * 0.86 - Float(note.height) / 2).rounded()
+            let left = ((w - Float(note.width)) / 2).rounded(), top = (Float(margin) + Float(view.pixelsHigh) * 0.86 - Float(note.height) / 2).rounded()
             var u = NoteUniform(centre: SIMD2((left + Float(note.width) / 2) / w * 2 - 1, 1 - (top + Float(note.height) / 2) / h * 2),
                                 halfSize: SIMD2(Float(note.width) / w, Float(note.height) / h), opacity: Float(noteOpacity))
             encoder.setRenderPipelineState(notePipeline)
@@ -378,6 +381,13 @@ public final class Compositor: @unchecked Sendable {
         }
         encoder.endEncoding()
         return drawn
+    }
+
+    private static func beyond(_ e: (top: simd_quatd, bottom: simd_quatd), by share: Double) -> (simd_quatd, simd_quatd) {
+        let turn = e.top.inverse * e.bottom, sine = simd_length(turn.imag)
+        guard share > 0, sine > 1e-9 else { return e }
+        let more = simd_quatd(angle: 2 * atan2(sine, turn.real) * share, axis: turn.imag / sine)
+        return (e.top * more.inverse, e.bottom * more)
     }
 
     private static func float(_ m: simd_double4x4) -> simd_float4x4 {

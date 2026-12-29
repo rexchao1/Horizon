@@ -70,27 +70,35 @@ What keeps monitors still, each found missing on the glasses once:
   | Whole pictures, read 1.5 refreshes ahead | 0.43 | 2.0 | none |
   | Whole, 2 refreshes; the same with 10% late | 0.54; 0.59 | 2.7; 4.7 | none |
   | Whole, 3 refreshes | 0.79 | 4.3 | none |
-  | A path, 2 refreshes, 10% late | 0.58 | 2.9 | none |
+  | Placed by macOS (below), 1.9% shown a refresh late, as measured with something moving on the Mac's screen | 0.40 | 2.5 | none |
+  | The same, all on time; 7.2% late, as measured with a still Mac | 0.39; 0.43 | 2.0; 3.6 | none |
 
-  So fewer late pictures cannot cure the slices; only output without tearing can. With 4 or 20 ms in the glasses the order in turns stays the same, except that 3 refreshes are then
-  no better than now at 20. The row correction cannot make slices: it changes evenly from row to row. The cost: a still head shakes more, 0.5 against 0.4 pixels at 2 refreshes.
-  Candidates; `horizon-probe hand-over` measures them (its reading back is checked offscreen by `hand-over check`):
-  - **A path** (`hand-over path`). The picture is an ordinary layer, and each hand-over brings where it belongs for the next 60 ms. macOS places it for the refresh it draws, so a late
-    hand-over means older data, not the wrong moment. On time it is drawn unmoved, so text stays as sharp. Offscreen, macOS's own renderer (`CARenderer`) follows a path of
-    perspective turns given every 1 ms to 0.01 pixels, 0.03 at worst; steps without interpolation are off by 1.6. Not known: which time WindowServer uses, and how old hand-overs are.
-  - **Writing late** into pictures already queued. **Dead**: see the freeze below.
-  - **Plain display sync** (`hand-over sync`), the simplest, if it stays at 2 refreshes with something moving on the Mac's screen.
-  - **One surface, never handed over again. Dead**: tried on 28 December, and it froze both displays.
-  - **The X1 holds it** (step 5 of the hardware test) needs none of this, but only for one monitor, or two in Ultrawide.
+  So fewer late pictures cannot cure the slices; only output without tearing can. The row correction cannot make slices: it changes evenly from row to row.
+
+  **`HORIZON_OUTPUT=placed` (`PlacedOutput`)**: off until the glasses show it is better. Metal draws the view with 96 pixels more on each side, and Core Animation gets it in one
+  transaction with where it belongs at each of the next refreshes (`PicturePath`). macOS shows it whole, at a refresh, as drawn. If no newer one came in time it moves the old one on.
+  - Measured on the glasses on 28 December with plain layers, sent 2 ms before a refresh: they appear 9.9 ms later (4 ms before: 11.9), placed for that moment to 0.5 ms. Placed for the
+    refresh before: 1.9% with something moving on the Mac's screen, 7.2% with a still Mac. Not known whether those were seen late or only stamped late by the recorder, nor why
+    a still Mac is worse; perhaps its GPU slows down. `horizon-probe hand-over` compares both with what Metal says. **`PlacedOutput` itself has not run on the glasses.**
+  - A `CAMetalLayer` with `presentsWithTransaction`, not surfaces of our own: Core Animation alone knows when one is free again, and writing too early froze the Mac.
+  - One place for each refresh, changing halfway between two. On time Core Animation changes no byte (`PlacedTests`), so text is as sharp as before. One refresh late it is filtered
+    once more: sharpness 77% instead of 93, for that refresh.
+  - The margin: one refresh late the picture moves by 38 pixels at most in Rex's recording, two 81, three 119 (99.9th percentile 31, 67, 98). It never moves by more than the margin, so its
+    edge stays out of view; in faster turns the monitors then lag instead. It costs 0.13 ms of GPU time with two monitors, 1.17 to 1.30.
+  - Two refreshes at full pace, then slower, at rest after five: a stalled hand-over must not let the picture run away.
+  - `ScanOut` stays in Metal, for the refresh the picture is meant for. Moved on, a picture keeps that lean, which is right as long as the pace is about the same.
+  - The prediction's filters were tried again for this delay (1 to 4 ms for the rate, 1.5 to 10 for its change): none better by more than 3%, so they stay.
+  - The note moves with the picture when that is late, by the same few pixels.
+
+  Dead: **writing into a surface already handed over**, see the freeze below. Untried: plain display sync. **The X1 holds it** (step 5 of the hardware test) needs none of this, but only for one
+  monitor, or two in Ultrawide.
 
   `scripts/eval.sh` prints the share of late pictures, whether they come in runs, and whether macOS passes the picture straight to the screen.
   The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
   (`HORIZON_RECORD_MOTION`) should decide any further filter.
-- **Never let the GPU write into a surface that is on a screen or queued for one.** Done on the glasses on 28 December (`horizon-probe hand-over look`,
-  part 3): both displays stuck about 3 s in, and macOS restarted WindowServer, ending every open app. The GPU report says "blocked by IOFence": writers
-  waiting for a surface whose reader never let go. The part that did it, and `latch`, which wrote the same way, are
-  gone from the probe; do not bring them back, also not with the CPU copying. While recording it would not help anyway, because macOS then shows its own copy.
+- **Never let the GPU write into a surface that is on a screen or queued for one.** Done on the glasses on 28 December (a part of `horizon-probe hand-over` that is gone): both displays stuck about 3 s in, and macOS restarted WindowServer, ending every open app. The GPU report says "blocked by IOFence": writers
+  waiting for a surface whose reader never let go. Do not bring it back, also not with the CPU copying. While recording it would not help anyway, because macOS then shows its own copy.
 
 - **Gravity averaged over 3 s in the world**, so the head's own accelerations do not tilt the room.
 

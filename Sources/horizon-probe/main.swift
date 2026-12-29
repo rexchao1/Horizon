@@ -31,7 +31,7 @@ case "calibration": calibration()
 case "freshness": try Freshness.main()
 case "steadiness": try Steadiness.main(arguments.count > 1 ? arguments[1] : "")
 case "slices": try Slices.main(arguments.count > 1 ? arguments[1] : "")
-case "hand-over": MainActor.assumeIsolated { HandOver.main() }
+case "hand-over": try MainActor.assumeIsolated { try HandOver.main() }
 case "settings": try glassesSettings()
 case "sound": sound()
 case "simulate-glasses": try SimulatedGlasses.main()

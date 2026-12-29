@@ -265,6 +265,7 @@ final class SceneState: @unchecked Sendable {
             var input = FrameInput(panels: finish(lit), head: h, optics: scene.optics, highlighted: nil,
                               animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)
             input.comfort = ease
+            if live, !placing { input.headAt = { [weak self] in self?.head(at: $0) ?? h } }
             if live, rows != 0 {
                 input.rows = (lockedHead(at: time - Self.scanTime / 2), ScanOut(headAtLastRow: lockedHead(at: time + Self.scanTime / 2), strength: rows))
             }
