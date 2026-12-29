@@ -68,7 +68,7 @@ private struct RoundButton: View {
                     .background(isOpen ? AnyShapeStyle(Dusk.light) : AnyShapeStyle(Dusk.pane.opacity(isOver ? 0.7 : 0.36)), in: .circle)
                 Text(title).font(.detail).foregroundStyle(isOpen || isOver ? Dusk.text : Dusk.soft).lineLimit(1).fixedSize()
             }
-            .frame(width: 80).contentShape(.rect).opacity(isEnabled ? 1 : 0.45)
+            .frame(width: 68).contentShape(.rect).opacity(isEnabled ? 1 : 0.45)
         }
         .buttonStyle(.plain)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("bar")) } action: { place = $0 }

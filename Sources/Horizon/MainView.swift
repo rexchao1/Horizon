@@ -64,7 +64,7 @@ struct MainView: View {
             Spacer(minLength: 12)
             if look.isRunning {
                 Button { model.run(.bar) } label: { Label("Quick bar", systemImage: "slider.horizontal.3") }.buttonStyle(QuietButton(isOn: model.bar.isOpen)).disabled(look.isPaused)
-                    .help("Size, height, curve and more, in the glasses themselves. ⌃⌥B")
+                    .help("Size, height, curve, lean and more, in the glasses themselves. ⌃⌥B")
                 Button { model.run(.recenter) } label: { Label("Recenter", systemImage: "scope") }.buttonStyle(QuietButton())
                     .help("Brings the monitors to where you look")
                 Button { model.run(.pause) } label: { Label(look.isPaused ? "Show picture" : "Pause", systemImage: look.isPaused ? "play.fill" : "pause.fill") }
@@ -157,11 +157,16 @@ struct MainView: View {
                 chosen(look, isTight: true)
             }
             HStack(spacing: 24) {
-                ForEach([QuickControl.size, .curve]) { c in
-                    HStack(spacing: 10) {
-                        Text(c.title).font(.label).foregroundStyle(Dusk.soft).fixedSize().accessibilityHidden(true)
+                ForEach([QuickControl.size, .curve, .lean]) { c in
+                    // Beside each other there would be little left of the sliders in a small window.
+                    VStack(spacing: 5) {
+                        HStack {
+                            Text(c.title).font(.label)
+                            Spacer(minLength: 4)
+                            Text(model.words(c)).font(.detail.monospacedDigit())
+                        }
+                        .foregroundStyle(Dusk.soft).lineLimit(1).accessibilityHidden(true)
                         QuickSlider(model: model, control: c)
-                        Text(model.words(c)).font(.detail.monospacedDigit()).foregroundStyle(Dusk.soft).lineLimit(1).fixedSize().frame(width: 68, alignment: .trailing).accessibilityHidden(true)
                     }
                 }
             }

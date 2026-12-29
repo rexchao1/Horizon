@@ -128,6 +128,34 @@ final class PanelTests: XCTestCase {
         for (a, b) in zip(model.shown.placements.map(\.size), sizes) { XCTAssertEqual(a, b, accuracy: 0.01) }
     }
 
+    func testLeanIsKeptForEachMonitorAndUndone() throws {
+        let (folder, defaults, clean) = fresh("lean")
+        defer { clean() }
+        let model = try AppModel(directory: folder, defaults: defaults), undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undo = undo
+        func step(_ act: () -> Void) { undo.beginUndoGrouping(); act(); undo.endUndoGrouping() }
+        func leans() -> [Double] { model.layout.placements.map(\.lean) }
+        model.selectLayout(MonitorLayout.three.id)
+        let saved = model.layout
+        model.choose(1)
+        XCTAssertEqual(model.words(.lean), "Faces you")
+        XCTAssertEqual(model.mark(.lean), 0)
+        step { for v in [3.0, 12, 99] { model.set(.lean, to: v); XCTAssertEqual(model.session.scene.layout, model.shown) }; model.settle(.lean) }
+        XCTAssertEqual(leans(), [0, 20, 0])
+        XCTAssertEqual(model.words(.lean), "20° back")
+        XCTAssertEqual(model.layout.placements.map(\.yaw), saved.placements.map(\.yaw), "only its lean is written down")
+        XCTAssertEqual(try AppModel(directory: folder, defaults: defaults).layout.placements.map(\.lean), [0, 20, 0])
+        model.choose(nil)
+        XCTAssertEqual(model.words(.lean), "Mixed")
+        step { model.set(.lean, to: -8); model.settle(.lean) }
+        XCTAssertEqual(leans(), [-8, -8, -8])
+        XCTAssertEqual(model.words(.lean), "8° forward")
+        undo.undo(); XCTAssertEqual(leans(), [0, 20, 0])
+        undo.undo(); XCTAssertEqual(model.layout, saved)
+        undo.redo(); XCTAssertEqual(leans(), [0, 20, 0])
+    }
+
     func testTheOldCurveForAllGoesOverToEveryMonitorOnce() throws {
         let (folder, defaults, clean) = fresh("oldcurve")
         defer { clean() }
