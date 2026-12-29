@@ -99,9 +99,9 @@ struct MenuPanel: View {
             .frame(height: 26)
             if let why = look.heldBecause {
                 // In the place of what would do nothing now.
-                Text(why).font(.detail).foregroundStyle(Dusk.soft).fixedSize(horizontal: false, vertical: true).frame(height: 52, alignment: .topLeading)
+                Text(why).font(.detail).foregroundStyle(Dusk.soft).fixedSize(horizontal: false, vertical: true).frame(height: 82, alignment: .topLeading)
             } else {
-                ForEach([QuickControl.size, .curve]) { c in ControlRow(name: c.title, words: model.words(c)) { QuickSlider(model: model, control: c) } }
+                ForEach([QuickControl.size, .curve, .lean]) { c in ControlRow(name: c.title, words: model.words(c)) { QuickSlider(model: model, control: c) } }
             }
         }
     }

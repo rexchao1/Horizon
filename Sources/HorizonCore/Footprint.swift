@@ -20,8 +20,13 @@ extension Placement {
 
     /// A monitor above or below the horizon reaches further to the sides than its width says: its edge away from the horizon is
     /// closer to the pole. Two that would just fit side by side at the horizon cover each other 29° up.
-    /// Bent, its edges reach further round.
+    /// Bent, its edges reach further round. Leaning, its nearer edge does, and it is no longer as high above its middle as below.
     public var footprint: Footprint {
+        if isLeaning {
+            let up = pitch * .pi / 180, high = heightInView
+            let wide = [-0.5, 0.5].map { y -> Double in let p = place(width / 2, y * height); return atan2(p.aside, max(0, p.ahead * cos(up) - p.high * sin(up))) * 180 / .pi }.max()!
+            return Footprint(yaw: yaw, pitch: pitch + (high.up - high.down) / 2, halfWidth: wide, halfHeight: (high.up + high.down) / 2)
+        }
         let up = abs(pitch) * .pi / 180
         let edge = Curve.place(width / 2, distance: distance, curve: curve), nearest = edge.ahead * cos(up) - height / 2 * sin(up)
         return Footprint(yaw: yaw, pitch: pitch, halfWidth: nearest > 0.01 || curve > Curve.least ? atan2(edge.aside, nearest) * 180 / .pi : 90, halfHeight: atan(height / 2 / distance) * 180 / .pi)
@@ -54,11 +59,12 @@ extension MonitorLayout {
         func nearest(_ value: Double, _ choices: [(to: Double, guide: Double)]) -> (to: Double, guide: Double)? {
             choices.filter { abs($0.to - value) <= reach }.min { abs($0.to - value) < abs($1.to - value) }
         }
-        let high = p.footprint.halfHeight
+        // From its middle to its edges.
+        let mine = p.footprint, high = mine.pitch - p.pitch + mine.halfHeight, low = p.pitch - mine.pitch + mine.halfHeight
         var pitches = [(to: 0.0, guide: 0.0)]
-        for o in others {
+        for (o, middle) in zip(others, placements.filter { $0.slot != p.slot }.map(\.pitch)) {
             let top = o.pitch + o.halfHeight, bottom = o.pitch - o.halfHeight
-            pitches += [(o.pitch, o.pitch), (top - high, top), (bottom + high, bottom), (top + Self.stackGap + high, top), (bottom - Self.stackGap - high, bottom)]
+            pitches += [(middle, middle), (top - high, top), (bottom + low, bottom), (top + Self.stackGap + low, top), (bottom - Self.stackGap - high, bottom)]
         }
         if let s = nearest(p.pitch, pitches) { q.pitch = s.to; guides.append(.pitch(s.guide)) }
         // After the height is known, because that decides how far it reaches to the sides.
@@ -85,14 +91,16 @@ extension MonitorLayout {
         var settled = [fixed]
         func far(_ p: Placement) -> Double { hypot(p.yaw - fixed.yaw, p.pitch - fixed.pitch) }
         for var p in placements.filter({ $0.slot != slot }).sorted(by: { far($0) < far($1) }) {
-            for _ in 0..<8 {
+            for _ in 0..<16 {
                 let me = p.footprint
                 guard let hit = settled.map({ $0.footprint }).first(where: { me.overlaps($0, gap: 1.5) }) else {
                     // Bent ones above each other come together at the corners.
-                    guard isBent else { break }
+                    guard isBent || isLeaning else { break }
                     let short = settled.compactMap { o -> Double? in
                         let isAbove = p.pitch > o.pitch
-                        guard abs(p.pitch - o.pitch) > 1, let free = isAbove ? p.clearance(over: o) : o.clearance(over: p), free < Self.cornerGap else { return nil }
+                        guard abs(p.pitch - o.pitch) > 1 else { return nil }
+                        guard let free = isAbove ? p.clearance(over: o) : o.clearance(over: p) else { return p.cornersMeet(o) ? (isAbove ? 1 : -1) * Self.cornerGap : nil }
+                        guard free < Self.cornerGap else { return nil }
                         return (isAbove ? 1 : -1) * (Self.cornerGap - free)
                     }.max { abs($0) < abs($1) }
                     guard let short, abs(short) > 1e-9 else { break }
@@ -166,6 +174,8 @@ extension MonitorLayout {
                 choices.append((q, abs(q.yaw) + extra + offRow))
             }
             q.yaw = o.yaw
+            // Above it hangs in a place of its own, and faces the wearer.
+            q.lean = 0
             q.pitch = o.pitch + 2 * f.halfHeight + Self.stackGap
             choices.append((q, abs(q.yaw) + 65 + offRow))
         }

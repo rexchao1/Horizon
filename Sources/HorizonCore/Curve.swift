@@ -33,9 +33,18 @@ public enum Curve {
 }
 
 extension Optics {
-    /// The same for a bent monitor, whose sides come nearer and so would stick out of the view at the corners.
-    public func fillingWidth(distance: Double, curve: Double) -> Double {
+    /// The same for a bent or leaning monitor, whose sides or upper or lower edge come nearer and so would stick out of the view at the corners.
+    public func fillingWidth(distance: Double, curve: Double, lean: Double = 0) -> Double {
         let flat = fillingWidth(distance: distance)
+        if abs(lean) > Lean.least {
+            var low = flat / 2, high = flat
+            for _ in 0..<40 {
+                let w = (low + high) / 2, p = Placement(slot: 0, yaw: 0, pitch: 0, distance: distance, width: w, curve: curve, lean: lean)
+                let fits = [-0.5, 0.5].allSatisfy { y in [0, w / 2].allSatisfy { x in let q = p.place(x, y * p.height); return q.aside <= halfTangents.x * q.ahead && abs(q.high) <= halfTangents.y * q.ahead } }
+                if fits { low = w } else { high = w }
+            }
+            return low
+        }
         guard curve > Curve.least else { return flat }
         var low = flat / 2, high = flat
         for _ in 0..<40 {
@@ -53,22 +62,24 @@ extension Placement {
         return atan2(edge.aside, edge.ahead) * 360 / .pi
     }
 
-    /// The size that just fits in the view with a little sky around it. A bent monitor must be up to 6% smaller for that.
-    public static func fittingSize(curve: Double) -> Double {
+    /// The size that just fits in the view with a little sky around it. A bent monitor must be up to 6% smaller for that, a leaning one 8%.
+    public static func fittingSize(curve: Double, lean: Double = 0) -> Double {
         let o = Optics.xreal1S, d = comfortableDistance
         var p = Placement(slot: 0, yaw: 0, pitch: 0)
-        p.width *= o.fillingWidth(distance: d, curve: curve) / o.fillingWidth(distance: d)
+        p.width *= o.fillingWidth(distance: d, curve: curve, lean: lean) / o.fillingWidth(distance: d)
         return p.size
     }
 
     public var suggestedCurve: Double { Curve.suggested(width: width, distance: distance) }
-    var flat: Placement { var p = self; p.curve = 0; return p }
+    /// Neither bent nor leaning.
+    var flat: Placement { var p = self; (p.curve, p.lean) = (0, 0); return p }
 }
 
 extension MonitorLayout {
     /// What the widest monitor asks for.
     public var suggestedCurve: Double { placements.map(\.suggestedCurve).max() ?? 0 }
     public var isBent: Bool { placements.contains { $0.curve > Curve.least } }
+    var isLeaning: Bool { placements.contains(where: \.isLeaning) }
 
     /// Every monitor bent this much.
     public func bent(_ curve: Double) -> MonitorLayout {
@@ -77,13 +88,15 @@ extension MonitorLayout {
         return copy
     }
 
+    private var flat: MonitorLayout { var copy = self; copy.placements = placements.map(\.flat); return copy }
+
     /// As it hangs when bent. Bent monitors reach a little further round, 1° each side for an ordinary one and 6° for an ultrawide one, and large
     /// ones above each other come together at the corners. Where that would close the gap to a neighbour, all move apart in proportion, so the
-    /// one ahead stays and no gap differs from another. Never saved: flat again, all hang where they were.
+    /// one ahead stays and no gap differs from another. Never saved: flat again, all hang where they were. Leaning does the same with the nearer edge.
     public func hung() -> MonitorLayout {
-        guard isBent, placements.count > 1 else { return self }
-        let apart = apart(as: bent(0))
-        return placements.allSatisfy { $0.curve == placements[0].curve } ? apart : evened(or: apart)
+        guard isBent || isLeaning, placements.count > 1 else { return self }
+        let apart = apart(as: flat)
+        return placements.allSatisfy { $0.curve == placements[0].curve && $0.lean == placements[0].lean } ? apart : evened(or: apart)
     }
 
     /// Moves all apart in proportion until those that were free of each other in `before` are so again. It holds the same monitors in the same order.
@@ -127,7 +140,7 @@ extension MonitorLayout {
         for row in Self.rows(placements) where row.count > 2 {
             func gaps(_ p: [Placement]) -> [Double] { zip(row, row.dropFirst()).map { a, b in p[b].yaw - p[a].yaw - p[a].footprint.halfWidth - p[b].footprint.halfWidth } }
             func areEven(_ g: [Double]) -> Bool { g.max()! - g.min()! < 0.05 }
-            let flat = gaps(bent(0).placements), now = gaps(copy.placements)
+            let flat = gaps(flat.placements), now = gaps(copy.placements)
             // What was evened before is even as it hangs, not as it would be flat.
             guard flat.min()! >= 0, areEven(flat) || areEven(now) else { continue }
             let gap = max(now.reduce(0, +) / Double(now.count), min(flat.min()!, Self.bentGap))
@@ -168,9 +181,9 @@ extension Placement {
     /// Nil when they are not above each other. The edges are not level: one that hangs high sags to its sides.
     func clearance(over low: Placement) -> Double? {
         func edge(_ p: Placement, _ side: Double) -> [(yaw: Double, pitch: Double)] {
-            let up = p.pitch * .pi / 180, y = side * p.height / 2
+            let up = p.pitch * .pi / 180
             return (-12...12).map { i in
-                let q = Curve.place(Double(i) / 24 * p.width, distance: p.distance, curve: p.curve)
+                let q = p.place(Double(i) / 24 * p.width, side * p.height / 2), y = q.high
                 let ahead = q.ahead * cos(up) - y * sin(up), high = q.ahead * sin(up) + y * cos(up)
                 return (p.yaw + atan2(q.aside, ahead) * 180 / .pi, atan2(high, hypot(q.aside, ahead)) * 180 / .pi)
             }
@@ -187,7 +200,18 @@ extension Placement {
     func covers(_ o: Placement) -> Bool {
         guard abs(yaw - o.yaw) < footprint.halfWidth + o.footprint.halfWidth - 1e-6 else { return false }
         if let free = pitch > o.pitch ? clearance(over: o) : o.clearance(over: self) { return free < -1e-6 }
-        return footprint.overlaps(o.footprint)
+        return footprint.overlaps(o.footprint) || cornersMeet(o)
+    }
+
+    /// Neither above nor beside each other: a corner of one may still reach over the slanting side of the other, high up and bent.
+    func cornersMeet(_ o: Placement) -> Bool {
+        let a = panel, b = o.panel
+        return a.corners.contains { b.hit($0) != nil } || b.corners.contains { a.hit($0) != nil }
+    }
+    private var panel: PanelState {
+        var p = PanelState(slot: slot, orientation: Angles.orientation(yawDegrees: yaw, pitchDegrees: pitch), distance: distance, width: width, brightness: 1, aspect: shape.aspect)
+        (p.curve, p.lean) = (curve, lean)
+        return p
     }
 }
 
@@ -199,7 +223,15 @@ extension PanelState {
     /// A place on the monitor in the world, −0.5 to 0.5 from left to right and from bottom to top.
     public func point(_ x: Double, _ y: Double) -> SIMD3<Double> {
         let p = Curve.place(x * width, distance: distance, curve: curve)
-        return orientation.act(SIMD3(p.aside + aside, y * height, -p.ahead))
+        return orientation.act(leaned(p.aside + aside, y * height, -p.ahead))
+    }
+
+    public var isLeaning: Bool { abs(lean) > Lean.least }
+    /// A place in front of the wearer on the monitor that faces them, on the one that leans.
+    private func leaned(_ x: Double, _ y: Double, _ z: Double) -> SIMD3<Double> {
+        guard isLeaning else { return SIMD3(x, y, z) }
+        let t = Lean.turned(high: y, beyond: -z - distance, by: lean)
+        return SIMD3(x, t.high, -distance - t.beyond)
     }
 
     /// Points whose hull holds the whole monitor: the corners, and for a bent one also where tangents to the arc meet.
@@ -208,7 +240,7 @@ extension PanelState {
         let n = max(2, Int((bend / 0.35).rounded(.up))), radius = distance / curve, step = bend / Double(n), out = radius / cos(step / 2)
         return corners + (0..<n).flatMap { i -> [SIMD3<Double>] in
             let angle = (Double(i) + 0.5) * step - bend / 2
-            return [-0.5, 0.5].map { orientation.act(SIMD3(out * sin(angle), $0 * height, radius - distance - out * cos(angle))) }
+            return [-0.5, 0.5].map { orientation.act(leaned(out * sin(angle), $0 * height, radius - distance - out * cos(angle))) }
         }
     }
 
@@ -216,6 +248,7 @@ extension PanelState {
     public func hit(_ ray: SIMD3<Double>) -> SIMD2<Double>? {
         let r = orientation.inverse.act(ray)
         var x: Double, y: Double
+        if isLeaning { return hitLeaning(r) }
         if isCurved {
             // The axis is `behind` the wearer, who is always inside the circle, so there is one way out.
             let radius = distance / curve, behind = radius - distance, level = r.x * r.x + r.z * r.z
@@ -226,6 +259,28 @@ extension PanelState {
         } else {
             guard r.z < 0 else { return nil }
             (x, y) = (r.x * distance / -r.z - aside, r.y * distance / -r.z)
+        }
+        x /= width; y /= height
+        return abs(x) <= 0.5 && abs(y) <= 0.5 ? SIMD2(x, y) : nil
+    }
+
+    /// Turned back so that the monitor is upright and its middle is zero; then it is the wearer who sits higher or lower.
+    private func hitLeaning(_ r: SIMD3<Double>) -> SIMD2<Double>? {
+        let back = Lean.turned(high: 0, beyond: -distance, by: -lean), way = Lean.turned(high: r.y, beyond: -r.z, by: -lean)
+        // To the side, up, and beyond the monitor's plane.
+        let eye = SIMD3(0, back.high, back.beyond), look = SIMD3(r.x, way.high, way.beyond)
+        var x: Double, y: Double
+        if isCurved {
+            // The circle's axis is one radius on the wearer's side, and they are always inside it.
+            let radius = distance / curve, ahead = eye.z + radius, level = look.x * look.x + look.z * look.z
+            guard level > 1e-12 else { return nil }
+            let half = look.z * ahead, far = (-half + (half * half + level * (radius * radius - ahead * ahead)).squareRoot()) / level
+            x = atan2(far * look.x, ahead + far * look.z) * radius
+            y = eye.y + far * look.y
+        } else {
+            guard look.z > 1e-12 else { return nil }
+            let far = -eye.z / look.z
+            (x, y) = (far * look.x - aside, eye.y + far * look.y)
         }
         x /= width; y /= height
         return abs(x) <= 0.5 && abs(y) <= 0.5 ? SIMD2(x, y) : nil

@@ -69,7 +69,7 @@ func need(_ name: String, role: String? = nil, in root: Element? = nil) -> Eleme
 }
 
 /// What the app wrote down, which is what counts.
-struct Monitor: Decodable, Equatable { var slot: Int, yaw, pitch, distance, width: Double, resolution: String, shape: String, curve: Double? }
+struct Monitor: Decodable, Equatable { var slot: Int, yaw, pitch, distance, width: Double, resolution: String, shape: String, curve: Double?, lean: Double? }
 struct Layout: Decodable { var id: UUID, name: String, placements: [Monitor] }
 struct Saved: Decodable { var selected: UUID, layouts: [Layout] }
 func saved() -> Saved? { (try? Data(contentsOf: URL(fileURLWithPath: dataFolder + "/layouts.json"))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } }
@@ -616,6 +616,15 @@ let parts: [(String, () -> Void)] = [
         slide(need("Curve"), 1.0 / 3, 0.5); check("then all are bent alike", until { (1...3).allSatisfy { near(place($0)?.curve ?? -1, 0.5, 0.01) } })
         key("z", .maskCommand); check("undo bends only the third", until { place(3)?.curve == 1 && place(1)?.curve == 0 })
         key("z", .maskCommand); check("and undo is flat", until { find("Put back") == nil })
+        // The same for how far one leans.
+        click(monitor(3)); slide(need("Lean"), 0.5, 0.8); check("only the chosen one leans", until { near(place(3)?.lean ?? 0, 12, 1) && place(1)?.lean == 0 && place(2)?.lean == 0 }, "\(place(3) as Any)"); shot("lean-back")
+        slide(need("Lean"), 0.8, 0); check("its end is 20° forward", until { place(3)?.lean == -20 }, "\(place(3) as Any)"); shot("lean-forward")
+        let was = place(3)?.width ?? 0, one = monitor(3).frame
+        drag(CGPoint(x: one.maxX, y: one.minY), CGPoint(x: one.maxX + 25, y: one.minY - 16)); check("its upper corner is where it is drawn, and pulls", until { (place(3)?.width ?? 0) > was * 1.05 }, "\(place(3) as Any)")
+        key("z", .maskCommand); slide(need("Lean"), 0, 0.51); check("the mark catches facing the wearer", until { place(3)?.lean == 0 }, "\(place(3) as Any)")
+        click(need("All monitors", role: "AXButton")); slide(need("Lean"), 0.5, 0.7); check("all lean", until { (1...3).allSatisfy { near(place($0)?.lean ?? 0, 8, 1) } })
+        for _ in 0..<4 { key("z", .maskCommand) }
+        check("undo: all face the wearer", until { find("Put back") == nil })
         let m = need("Your monitors around you").frame
         click(monitor(1)); click(CGPoint(x: m.midX, y: m.maxY - 40)); check("a click on the empty sky chooses all", until { need("All monitors", role: "AXButton").isSelected })
         click(monitor(1))
@@ -629,6 +638,15 @@ let parts: [(String, () -> Void)] = [
         click(need("Tidy up")); check("level again", until { near(place(3)?.pitch ?? 9, 0) && near((place(3)?.yaw ?? 0) + (place(2)?.yaw ?? 9), 0) }, "\(place(3) as Any)"); pause(0.5); shot("tidy-after")
         key("z", .maskCommand); check("one undo is crooked again", until { abs(place(3)?.pitch ?? 0) > 0.5 })
         key("z", .maskCommand); check("and one more as it came", until { find("Put back") == nil })
+        // Far off, not only slipped: still one row with even gaps, and nobody has changed sides.
+        let b = monitor(2).centre, c = monitor(3).centre
+        drag(b, CGPoint(x: b.x - 40, y: b.y + 24), flags: .maskCommand); drag(c, CGPoint(x: c.x + 30, y: c.y - 30), flags: .maskCommand); shot("tidy-mess-before")
+        check("a mess", abs(place(2)?.pitch ?? 0) > 2 && abs(place(3)?.pitch ?? 0) > 2, "\(place(2) as Any) \(place(3) as Any)")
+        click(need("Tidy up")); check("a row again", until { (1...3).allSatisfy { near(place($0)?.pitch ?? 9, 0) } && near(place(2)?.yaw ?? 0, -44, 0.3) && near(place(3)?.yaw ?? 0, 44, 0.3) }, "\(place(2) as Any) \(place(3) as Any)"); pause(0.6); shot("tidy-mess-after")
+        let tidy = (1...3).map { place($0) }
+        pause(2.6); click(need("Tidy up")); pause(0.5); check("twice changes nothing", tidy == (1...3).map { place($0) }); shot("tidy-twice")
+        for _ in 0..<3 { key("z", .maskCommand) }
+        check("undo to the start", until { find("Put back") == nil })
     }),
     ("bar", {
         fresh("One")

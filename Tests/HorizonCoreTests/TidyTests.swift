@@ -12,7 +12,7 @@ final class TidyTests: XCTestCase {
     }
     private func layout(_ p: Placement...) -> MonitorLayout { MonitorLayout(name: "", placements: p) }
 
-    /// What someone could have made on purpose, before a hand slipped. All of these are tidy.
+    /// Arrangements a person could want, for the tests of curve and size. Tidy or not.
     private var meant: [(String, MonitorLayout)] {
         let low = mon(0, 0, 0, 58).footprint.halfHeight - mon(0, 0, 0, 31).footprint.halfHeight
         var all = MonitorLayout.gallery.map { ($0.name, $0) }
@@ -23,20 +23,8 @@ final class TidyTests: XCTestCase {
             ("ultrawide between two", layout(mon(0, 0, 0, wide: true), mon(1, -61, 0), mon(2, 61, 0))),
             ("ultrawide with two on top", layout(mon(0, 0, 0, wide: true), mon(1, -27.7, 29), mon(2, 27.7, 29))),
             ("four in a row", layout(mon(0, -22, 0), mon(1, 22, 0), mon(2, -66, 0), mon(3, 66, 0))),
-            ("beside, clearly lower", layout(mon(0, 0, 0), mon(1, 48, -10))),
         ]
-        for c in [0.5, 1] { all += all.prefix(15).map { ("\($0.0), curve \(c)", $0.1.bent(c).hung()) } }
-        // Rex: the middle one flat, the right ones bent.
-        var some = MonitorLayout.three
-        some.placements[2].curve = 1
-        all.append(("three, right one bent", some.hung()))
-        some = all.first { $0.0 == "four in a row" }!.1
-        for i in [1, 3] { some.placements[i].curve = 0.5 }
-        // Evening the gaps leaves its middle a degree from straight ahead, which may be put right.
-        all.append(("four in a row, two bent", some.hung().tidied()))
-        some = MonitorLayout.four
-        for i in [0, 2] { some.placements[i].curve = 1 }
-        all.append(("four, left ones bent", some.hung()))
+        for c in [0.5, 1] { all += all.prefix(14).map { ("\($0.0), curve \(c)", $0.1.bent(c).hung()) } }
         return all
     }
 
@@ -55,95 +43,123 @@ final class TidyTests: XCTestCase {
         return zip(r, r.dropFirst()).map { $1.yaw - $0.yaw - $0.halfWidth - $1.halfWidth }
     }
 
-    func testWhatIsTidyStays() {
-        for (name, l) in meant { XCTAssertEqual(l.tidied(), l, name) }
-    }
-
-    func testSlightlyDisturbedIsRepairedForGoodAndHardlyMoved() {
-        var dice = Dice(state: 7)
-        func some(_ most: Double) -> Double { Double.random(in: -most...most, using: &dice) }
-        for (name, l) in meant { for round in 0..<30 {
-            var m = l
-            // From hardly to clearly noticeable.
-            let k = Double(round % 3 + 1) / 3
-            for i in m.placements.indices {
-                m.placements[i] = m.placements[i].sized(m.placements[i].size * (1 + some(0.03) * k))
-                m.placements[i].yaw += some(1.2) * k
-                m.placements[i].pitch += some(1.5) * k
-            }
-            let t = m.tidied(), what = "\(name), round \(round): \(text(m)) to \(text(t))"
-            XCTAssertTrue(t.tidied() == t, "twice, \(what)")
-            XCTAssertEqual(t.hung().placements.map(\.yaw).first!, t.placements[0].yaw, accuracy: 0.01, "hangs as tidied, \(what)")
-            XCTAssertFalse(coverEachOther(t), "covers, \(what)")
-            for (i, (a, b)) in zip(l.placements, t.placements).enumerated() {
-                XCTAssertEqual(a.pitch, b.pitch, accuracy: 3, what)
-                XCTAssertEqual(a.yaw, b.yaw, accuracy: 5.5, what)
-                XCTAssertEqual(a.size, b.size, accuracy: a.size * 0.05, what)
-                XCTAssertEqual([a.curve, Double(a.slot)], [b.curve, Double(b.slot)])
-                // What was on one line, one above the other or equally large is so again.
-                for (c, d) in zip(l.placements, t.placements).dropFirst(i + 1) {
-                    if abs(a.pitch - c.pitch) < 0.01 { XCTAssertEqual(b.pitch, d.pitch, accuracy: 0.01, "level, \(what)") }
-                    if abs(a.yaw - c.yaw) < 0.01 { XCTAssertEqual(b.yaw, d.yaw, accuracy: 0.01, "above each other, \(what)") }
-                    if abs(a.size - c.size) < 0.01 { XCTAssertEqual(b.size, d.size, accuracy: 0.01, "size, \(what)") }
-                }
-            }
-            let was = gaps(l)
-            if was.count > 1, l.placements.allSatisfy({ abs($0.pitch - l.placements[0].pitch) < 0.01 }), was.max()! - was.min()! < 0.1 {
-                let g = gaps(t)
-                XCTAssertLessThan(g.max()! - g.min()!, 0.01, "gaps, \(what)")
-            }
+    /// Who is beside, above and below whom, for those of whom that can be said: side by side or one over the other, and not just off to a corner.
+    private func order(_ l: MonitorLayout) -> [String: String] {
+        var all: [String: String] = [:]
+        for a in l.placements { for b in l.placements where b.slot > a.slot {
+            let p = a.footprint, q = b.footprint, x = (a.yaw - b.yaw) / (p.halfWidth + q.halfWidth), y = (a.pitch - b.pitch) / (p.halfHeight + q.halfHeight)
+            if abs(x) > 0.75, abs(y) < 0.45 { all["\(a.slot)\(b.slot)"] = x > 0 ? "right of" : "left of" }
+            if abs(y) > 0.75, abs(x) < 0.45 { all["\(a.slot)\(b.slot)"] = y > 0 ? "above" : "below" }
         } }
+        return all
+    }
+    private func keepsTheRest(_ l: MonitorLayout, _ t: MonitorLayout, _ what: String) {
+        for (a, b) in zip(l.placements, t.placements) {
+            XCTAssertEqual([a.curve, Double(a.slot), Double(a.pointsWide)], [b.curve, Double(b.slot), Double(b.pointsWide)], what)
+            XCTAssertEqual(a.size, b.size, accuracy: a.size * 0.25, what)
+        }
     }
 
-    /// Whatever someone made: it settles, hides nothing and is never worse.
+    func testBuiltInLayoutsStayAtAnyCurve() {
+        for l in MonitorLayout.gallery {
+            for c in [0, 0.3, 0.5, 0.85, 1] { let h = l.bent(c).hung(); XCTAssertEqual(h.tidied(), h, "\(l.name) \(c)") }
+            for pattern in 1..<(1 << l.placements.count) {
+                var m = l
+                for i in m.placements.indices where pattern & (1 << i) != 0 { m.placements[i].curve = [1, 0.5, 0.85, 0.3][i] }
+                XCTAssertEqual(m.hung().tidied(), m.hung(), "\(l.name) \(pattern)")
+            }
+        }
+    }
+
+    /// On all cores, because it takes long.
+    private func tidiedTwice(_ all: [MonitorLayout]) -> [(MonitorLayout, MonitorLayout)] {
+        nonisolated(unsafe) var tidy = all.map { ($0, $0) }
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: all.count) { i in
+            let t = all[i].tidied(), again = t.tidied()
+            lock.withLock { tidy[i] = (t, again) }
+        }
+        return tidy
+    }
+
+    /// However unevenly a built-in layout was pulled about, it is that layout again.
+    func testBuiltInLayoutsComeBack() {
+        var dice = Dice(state: 7), all: [(name: String, made: MonitorLayout, wanted: MonitorLayout)] = []
+        for l in MonitorLayout.gallery where l.placements.count > 1 { for c in [0.0, 0.5, 1] { for round in 0..<40 {
+            var m = l.bent(c).hung()
+            for i in m.placements.indices {
+                m.placements[i] = m.placements[i].sized(m.placements[i].size * Double.random(in: 0.97...1.03, using: &dice))
+                m.placements[i].yaw += Double.random(in: -5...5, using: &dice)
+                m.placements[i].pitch += Double.random(in: -4...4, using: &dice)
+            }
+            all.append(("\(l.name) \(c) \(round)", m, l.bent(c).hung()))
+        } } }
+        for (a, (t, again)) in zip(all, tidiedTwice(all.map(\.made))) {
+            XCTAssertTrue(t == again, a.name)
+            for (p, q) in zip(t.placements, a.wanted.placements) {
+                XCTAssertEqual(p.yaw, q.yaw, accuracy: 0.3, "\(a.name): \(text(a.made)) to \(text(t))")
+                XCTAssertEqual(p.pitch, q.pitch, accuracy: 0.3, "\(a.name): \(text(a.made)) to \(text(t))")
+            }
+        }
+    }
+
+    func testMessesBecomeNeatAndStayTheSameLayout() {
+        for (name, mess) in TidySheet.messes {
+            let l = mess.hung(), t = l.tidied(), what = "\(name): \(text(l)) to \(text(t))"
+            XCTAssertNotEqual(t, l, what)
+            XCTAssertEqual(t.tidied(), t, "twice, \(what)")
+            XCTAssertTrue(zip(t.hung().placements, t.placements).allSatisfy { abs($0.yaw - $1.yaw) < 0.01 && abs($0.pitch - $1.pitch) < 0.01 }, "hangs as tidied, \(what)")
+            XCTAssertFalse(coverEachOther(t), "covers, \(what)")
+            XCTAssertTrue(t.placements.allSatisfy { abs($0.yaw) <= 66.5 && abs($0.pitch) <= 45 }, "in reach, \(what)")
+            keepsTheRest(l, t, what)
+            let now = order(t)
+            for (pair, was) in order(l) where !l.hasCovered { XCTAssertEqual(now[pair] ?? was, was, "\(pair), \(what)") }
+            if order(l).count == l.placements.count * (l.placements.count - 1) / 2, order(l).values.allSatisfy({ $0.hasSuffix("of") }) {
+                let g = gaps(t)
+                XCTAssertLessThan(g.max()! - g.min()!, 0.05, "gaps, \(what)")
+            }
+        }
+    }
+
+    /// Whatever someone made: it settles, hides nothing, and nobody changes sides.
     func testAnythingSettles() {
         var dice = Dice(state: 99)
         func some(_ a: Double, _ b: Double) -> Double { Double.random(in: a...b, using: &dice) }
-        for round in 0..<1000 {
+        let made = (0..<600).map { _ -> MonitorLayout in
             let n = Int.random(in: 2...4, using: &dice)
-            var l = MonitorLayout(name: "", placements: (0..<n).map { i in
+            let l = MonitorLayout(name: "", placements: (0..<n).map { i in
                 mon(i, some(-90, 90), some(-25, 35), some(20, 70), [0, 0, 0.5, 1].randomElement(using: &dice)!, wide: Int.random(in: 0..<6, using: &dice) == 0)
             })
             // As after dragging in the app, where the last one touched makes room.
-            l = l.makingRoom(for: Int.random(in: 0..<n, using: &dice)).hung()
-            let t = l.tidied()
-            XCTAssertTrue(t.tidied() == t, "round \(round): \(text(l)) to \(text(t)) to \(text(t.tidied()))")
-            XCTAssertTrue(l.hasCovered || !t.hasCovered, "round \(round)")
+            return l.makingRoom(for: Int.random(in: 0..<n, using: &dice)).hung()
         }
+        let tidy = tidiedTwice(made)
+        var left = 0
+        for (round, l) in made.enumerated() {
+            let (t, again) = tidy[round], what = "round \(round): \(text(l)) to \(text(t)) to \(text(again))"
+            XCTAssertTrue(again == t, what)
+            if t == l { left += 1; continue }
+            XCTAssertFalse(coverEachOther(t), what)
+            keepsTheRest(l, t, what)
+            let now = order(t)
+            for (pair, was) in order(l) { if let new = now[pair] {
+                let opposite = ["left of": "right of", "right of": "left of", "above": "below", "below": "above"][was]
+                XCTAssertNotEqual(new, opposite, "\(pair), \(what)")
+            } }
+        }
+        // Too large to hang neatly at all.
+        XCTAssertLessThan(left, 12)
     }
 
-    func testClearDifferencesStay() {
-        // Lower, smaller and further away on purpose; only the main one is a little off.
-        let l = layout(mon(0, 1.2, 0.8), mon(1, -48, -10, 31), mon(2, 55, 0.2))
-        let t = l.tidied()
-        XCTAssertEqual(t.placements[0].yaw, 0, accuracy: 1e-6)
-        XCTAssertEqual(t.placements[0].pitch, 0, accuracy: 1e-6)
-        XCTAssertEqual(t.placements[1].size, 31, accuracy: 1e-6)
-        XCTAssertLessThan(t.placements[1].pitch, -9)
-        XCTAssertGreaterThan(gaps(t)[1], 11)
-        XCTAssertLessThan(gaps(t)[0], 13)
-    }
-
-    func testOverlapsAndTouchesAreResolved() {
-        for (a, b) in [(40.0, 88.0), (43.9, 82.5), (38, 84)] {
-            let l = layout(mon(0, 0, 0), mon(1, a, 1), mon(2, b, -1)), t = l.tidied()
-            XCTAssertFalse(coverEachOther(t))
-            for g in gaps(t) { XCTAssertEqual(g, 2.9, accuracy: 0.6, "\(a) \(b)") }
-        }
-        let t = layout(mon(0, 0.5, 0), mon(1, -1, 25)).tidied()
-        XCTAssertFalse(coverEachOther(t))
-        XCTAssertEqual(t.placements[1].pitch, 29, accuracy: 0.2)
-        XCTAssertEqual(t.placements[1].yaw, 0, accuracy: 1e-6)
-    }
-
-    /// Of a drawing that looked wrong: sizes were made equal, and then two gaps stood out as different.
-    func testOneSlipMaySpoilSizesAndGapsTogether() {
-        let t = layout(mon(0, 0.8, -0.6), mon(1, -46, 1.8, 42.6), mon(2, 43.6, -2.2, 39.4), mon(3, 4.2, 27.5, 40)).tidied()
-        for (a, b) in zip(t.placements, MonitorLayout.threeAndTop.placements) {
-            XCTAssertEqual(a.size, b.size, accuracy: 0.1)
-            XCTAssertEqual(a.yaw, b.yaw, accuracy: 0.1)
-            XCTAssertEqual(a.pitch, b.pitch, accuracy: 1.5)
-        }
+    func testTheRulesWhereAHandLeavesItOpen() {
+        func places(_ p: Placement...) -> [[Double]] { MonitorLayout(name: "", placements: p).tidied().placements.map { [$0.yaw.rounded(), $0.pitch.rounded()] } }
+        XCTAssertEqual(places(mon(0, 0, 0), mon(1, 42, 24)), [[0, 0], [44, 0]], "off to a corner is beside")
+        XCTAssertEqual(places(mon(0, 0, 0), mon(1, 24, 27)), [[0, 0], [0, 29]], "hanging over is above")
+        XCTAssertEqual(places(mon(0, 0, 0), mon(1, 120, 5)), [[0, 0], [44, 0]], "far away comes back")
+        XCTAssertEqual(places(mon(0, 3, 0), mon(1, 21, 5)), [[0, 0], [44, 0]], "covering parts sideways")
+        XCTAssertEqual(places(mon(0, 3, 0), mon(1, 5, 12)), [[0, 0], [0, 29]], "covering parts upwards")
+        XCTAssertEqual(places(mon(0, -18, 3), mon(1, 30, 0)), [[-22, 0], [22, 0]], "neither is ahead")
+        XCTAssertEqual(places(mon(0, 1, -3), mon(1, 50, 0)), [[0, 0], [44, 0]], "one is ahead, as Add monitor leaves them")
     }
 
     // MARK: Mixed curves

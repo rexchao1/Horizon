@@ -39,7 +39,7 @@ struct SkyMap: View {
         let all = layout.placements + [layout.next].compactMap { $0 }
         // Fits every monitor and the place for one more, and never less than a comfortable turn of the head.
         let side = max(70, all.map { abs($0.yaw) + $0.widthInView / 2 }.max() ?? 0) + 5
-        let up = max(28, all.map { $0.pitch + $0.apparentHeightDegrees / 2 }.max() ?? 0) + 5, down = max(16, all.map { $0.apparentHeightDegrees / 2 - $0.pitch }.max() ?? 0) + 4
+        let up = max(28, all.map { $0.pitch + $0.heightInView.up }.max() ?? 0) + 5, down = max(16, all.map { $0.heightInView.down - $0.pitch }.max() ?? 0) + 4
         return Space(scale: min(size.width / 2 / side, size.height * Self.horizon / up, size.height * (1 - Self.horizon) / down), size: size)
     }
 
@@ -109,12 +109,12 @@ struct SkyMap: View {
     // MARK: One monitor
 
     private func monitor(_ p: Placement, _ s: Space) -> some View {
-        let w = p.widthInView * s.scale, h = p.apparentHeightDegrees * s.scale
+        let high = p.heightInView, w = p.widthInView * s.scale, h = (high.up + high.down) * s.scale
         let isSelected = selected == nil || p.slot == selected, isHeld = hold?.start.slot == p.slot
         // Being looked at right now.
-        let isSeen = isLive && abs(p.yaw - head.yaw) < p.widthInView / 2 && abs(p.pitch - head.pitch) < p.apparentHeightDegrees / 2
+        let isSeen = isLive && abs(p.yaw - head.yaw) < p.widthInView / 2 && head.pitch < p.pitch + high.up && head.pitch > p.pitch - high.down
         return ZStack {
-            let shape = MonitorShape(curve: p.curve, radius: min(8, h / 6))
+            let shape = MonitorShape(curve: p.curve, lean: p.lean, radius: min(8, h / 6))
             shape.fill(Dusk.shelf.opacity(0.75))
             shape.fill(LinearGradient(colors: [Dusk.pane.opacity(isSelected ? 0.85 : 0.50), Dusk.pane.opacity(isSelected ? 0.50 : 0.26)], startPoint: .top, endPoint: .bottom))
             shape.strokeBorder(isSelected ? Dusk.light : Dusk.soft.opacity(over == p.slot ? 0.8 : 0.4), lineWidth: focused == p.slot ? 3 : isSelected ? 2 : 1)
@@ -154,14 +154,15 @@ struct SkyMap: View {
             if layout.placements.count > 1, p.slot == selected || over == p.slot, hold == nil { cross(p).padding(h < 90 ? 3 : 8) }
         }
         .onHover { over = $0 ? p.slot : over == p.slot ? nil : over }
-        .position(s.point(p.yaw, p.pitch))
+        .position(s.point(p.yaw, p.pitch + (high.up - high.down) / 2))
         .zIndex(isHeld ? 2 : p.slot == selected ? 1 : 0)
     }
 
     private func place(_ p: Placement) -> String {
         let across = abs(p.yaw) < 1 ? "straight ahead" : "\(Int(abs(p.yaw).rounded()))° to the \(p.yaw < 0 ? "left" : "right")"
         let place = abs(p.pitch) < 1 ? across : "\(across), \(Int(abs(p.pitch).rounded()))° \(p.pitch < 0 ? "down" : "up")"
-        return p.curve < 0.005 ? place : "\(place), curved \(Int((p.curve * 100).rounded())) percent"
+        let curved = p.curve < 0.005 ? "" : ", curved \(Int((p.curve * 100).rounded())) percent"
+        return place + curved + (abs(p.lean) < 0.5 ? "" : ", leaning \(Int(abs(p.lean).rounded()))° \(p.lean < 0 ? "towards you" : "back")")
     }
 
     private func cross(_ p: Placement) -> some View {
@@ -217,7 +218,9 @@ struct SkyMap: View {
     }
 
     private func corner(_ p: Placement, _ s: Space, _ x: Double, _ y: Double, _ at: Alignment) -> some View {
-        RoundedRectangle(cornerRadius: 3).fill(Dusk.light).frame(width: 9, height: 9)
+        // The far edge is drawn shorter, and its corners are where it ends.
+        let inward = (y < 0) == (p.lean > 0) ? MonitorShape.taper(p.lean) * p.widthInView * s.scale : 0
+        return RoundedRectangle(cornerRadius: 3).fill(Dusk.light).frame(width: 9, height: 9)
             .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Dusk.zenith, lineWidth: 1))
             .frame(width: 22, height: 22).contentShape(.rect)
             .pointerStyle(.frameResize(position: x < 0 ? (y < 0 ? .topLeading : .bottomLeading) : (y < 0 ? .topTrailing : .bottomTrailing)))
@@ -225,7 +228,7 @@ struct SkyMap: View {
                 if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot; focused = p.slot }
                 guard let hold, let i = hold.layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
                 // Along the diagonal, from the centre, which stays where it is.
-                let w = hold.start.widthInView * hold.space.scale / 2, h = hold.start.apparentHeightDegrees * hold.space.scale / 2
+                let high = hold.start.heightInView, w = hold.start.widthInView * hold.space.scale / 2 - inward, h = (y < 0 ? high.up : high.down) * hold.space.scale
                 let further = (d.translation.width * x * w + d.translation.height * y * h) / (w * w + h * h)
                 var l = hold.layout
                 l.placements[i] = hold.start.resized(hold.start.size * (1 + further), among: hold.layout, reach: 5 / hold.space.scale)
@@ -234,21 +237,25 @@ struct SkyMap: View {
                 hold = nil
                 onCommit("Resize monitor")
             })
-            .offset(x: x * 11, y: y * 11)
+            .offset(x: x * (11 - inward), y: y * 11)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: at)
     }
 }
 
 /// A monitor as pictures of it show it: bent, its upper and lower edges sink towards the middle, as on a curved screen seen from the front.
-/// Only a sign. In the glasses a fully bent one looks as high at its sides as in the middle.
+/// Only a sign. In the glasses a fully bent one looks as high at its sides as in the middle. Leaning, its far edge is shorter, a little more than it looks.
 struct MonitorShape: InsettableShape {
     var curve: Double
+    var lean = 0.0
     var radius: CGFloat
     var inset: CGFloat = 0
-    var animatableData: Double { get { curve } set { curve = newValue } }
+    /// How much shorter the far edge is at each end, in parts of the width.
+    static func taper(_ lean: Double) -> Double { 0.12 * abs(lean) / Lean.range.upperBound }
+    var animatableData: AnimatablePair<Double, Double> { get { .init(curve, lean) } set { (curve, lean) = (newValue.first, newValue.second) } }
     func inset(by amount: CGFloat) -> MonitorShape { var s = self; s.inset += amount; return s }
     func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: inset, dy: inset), corner = max(0, min(radius - inset, r.height / 2, r.width / 2))
+        if abs(lean) > 0.25 { return leaning(r, corner, 2 * CGFloat(curve) * min(rect.height * 0.10, 14)) }
         guard curve > 0.005 else { return Path(roundedRect: r, cornerRadius: corner) }
         // A control point sinks twice as far as the line.
         let sink = 2 * CGFloat(curve) * min(rect.height * 0.10, 14)
@@ -264,12 +271,32 @@ struct MonitorShape: InsettableShape {
         p.closeSubpath()
         return p
     }
+    /// The four corners, rounded, joined by lines that sink by half of `sink` in the middle of the upper and lower edge.
+    private func leaning(_ r: CGRect, _ corner: CGFloat, _ sink: CGFloat) -> Path {
+        let short = r.width * Self.taper(lean), top = lean > 0 ? short : 0, bottom = lean > 0 ? 0 : short
+        let at = [CGPoint(x: r.minX + top, y: r.minY), CGPoint(x: r.maxX - top, y: r.minY), CGPoint(x: r.maxX - bottom, y: r.maxY), CGPoint(x: r.minX + bottom, y: r.maxY)]
+        // Which way each edge leaves its corner, a curved one towards its control point.
+        let level = [CGPoint(x: r.midX, y: r.minY + sink), CGPoint(x: r.midX, y: r.maxY - sink)]
+        func step(_ a: CGPoint, _ b: CGPoint) -> CGPoint { let d = max(hypot(b.x - a.x, b.y - a.y), 0.001); return CGPoint(x: a.x + (b.x - a.x) / d * corner, y: a.y + (b.y - a.y) / d * corner) }
+        var p = Path()
+        p.move(to: step(at[0], level[0]))
+        p.addQuadCurve(to: step(at[1], level[0]), control: level[0])
+        p.addQuadCurve(to: step(at[1], at[2]), control: at[1])
+        p.addLine(to: step(at[2], at[1]))
+        p.addQuadCurve(to: step(at[2], level[1]), control: at[2])
+        p.addQuadCurve(to: step(at[3], level[1]), control: level[1])
+        p.addQuadCurve(to: step(at[3], at[0]), control: at[3])
+        p.addLine(to: step(at[0], at[3]))
+        p.addQuadCurve(to: step(at[0], level[0]), control: at[0])
+        p.closeSubpath()
+        return p
+    }
 }
 
 extension Placement {
     /// Caught gently at the size that fits the view and at the size of another monitor.
     func resized(_ degrees: Double, among l: MonitorLayout, reach: Double) -> Placement {
-        let others = l.placements.filter { $0.slot != slot }.map(\.size) + [Self.fittingSize(curve: curve)]
+        let others = l.placements.filter { $0.slot != slot }.map(\.size) + [Self.fittingSize(curve: curve, lean: lean)]
         return sized(others.filter { abs($0 - degrees) < reach }.min { abs($0 - degrees) < abs($1 - degrees) } ?? degrees)
     }
 }

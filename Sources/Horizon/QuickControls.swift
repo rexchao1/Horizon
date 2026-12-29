@@ -5,7 +5,7 @@ import SwiftUI
 /// What is changed now and then while wearing the glasses, for the monitor that is chosen or for all of them. The bar, the menu bar panel and
 /// the main window all use these.
 enum QuickControl: String, CaseIterable, Identifiable {
-    case recenter, tidy, transparency, size, height, curve
+    case recenter, tidy, transparency, size, height, curve, lean
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -15,6 +15,7 @@ enum QuickControl: String, CaseIterable, Identifiable {
         case .size: "Size"
         case .height: "Height"
         case .curve: "Curve"
+        case .lean: "Lean"
         }
     }
     var symbol: String {
@@ -25,16 +26,18 @@ enum QuickControl: String, CaseIterable, Identifiable {
         case .size: "arrow.up.left.and.arrow.down.right"
         case .height: "arrow.up.and.down"
         case .curve: "pano"
+        case .lean: "perspective"
         }
     }
     var help: String {
         switch self {
         case .recenter: "Brings the monitors to where you look"
-        case .tidy: "Straightens what hangs slightly off: rows, gaps and sizes. What is clearly different stays."
+        case .tidy: "Hangs everything straight, evenly spaced and around you. What is beside or above what stays so."
         case .transparency: "How much of the room shows through all monitors"
         case .size: "How large it looks. At the mark it just fits in your view, where text is sharpest."
         case .height: "How high it hangs"
         case .curve: "Bends it around you. From the mark on, letters at the edges look as wide as in the middle."
+        case .lean: "Tips its top away from you or towards you, like a laptop's screen. At the mark it faces you."
         }
     }
     /// Opens a slider. The others act at once.
@@ -48,10 +51,11 @@ enum QuickControl: String, CaseIterable, Identifiable {
         case .transparency: 0...Comfort.clearest
         case .size: Placement.sizes
         case .height: -40...40
+        case .lean: Lean.range
         default: 0...1
         }
     }
-    var step: Double { switch self { case .size: 2; case .height: 1; default: 0.05 } }
+    var step: Double { switch self { case .size: 2; case .height, .lean: 1; default: 0.05 } }
 }
 
 extension AppModel {
@@ -62,6 +66,7 @@ extension AppModel {
         switch c {
         case .transparency: return transparency
         case .curve: return p.map(\.curve).reduce(0, +) / Double(p.count)
+        case .lean: return p.map(\.lean).reduce(0, +) / Double(p.count)
         case .size: return p.map(\.size).max()!
         case .height: return p.map(\.pitch).reduce(0, +) / Double(p.count)
         case .recenter, .tidy: return 0
@@ -74,6 +79,7 @@ extension AppModel {
         switch c {
         case .transparency: return v < 0.005 ? "None" : "\(Int((v * 100).rounded()))%"
         case .curve: return differ(\.curve, 0.005) ? "Mixed" : v < 0.005 ? "Flat" : v > 0.995 ? "Full" : "\(Int((v * 100).rounded()))%"
+        case .lean: return differ(\.lean, 0.5) ? "Mixed" : abs(v) < 0.5 ? "Faces you" : "\(Int(abs(v).rounded()))° \(v < 0 ? "forward" : "back")"
         // Against the view, flat: else bending one would seem to change its size.
         case .size: return "\(differ(\.size, 0.2) ? "Up to " : "")\(Int((v / Placement.fittingSize(curve: 0) * 100).rounded()))%"
         case .height: return abs(v) < 0.5 ? "Level" : "\(Int(abs(v).rounded()))° \(v < 0 ? "down" : "up")"
@@ -84,8 +90,8 @@ extension AppModel {
     func mark(_ c: QuickControl) -> Double? {
         let largest = chosen.max { $0.size < $1.size }
         switch c {
-        case .size: return Placement.fittingSize(curve: largest?.curve ?? 0)
-        case .height: return 0
+        case .size: return Placement.fittingSize(curve: largest?.curve ?? 0, lean: largest?.lean ?? 0)
+        case .height, .lean: return 0
         case .curve: return chosen.map(\.suggestedCurve).max()
         default: return nil
         }
@@ -96,6 +102,7 @@ extension AppModel {
         switch c {
         case .transparency: setTransparency(v)
         case .curve: setCurve(v, selected)
+        case .lean: setLean(v, selected)
         case .size: if let slot = selected { adjust(slot) { $0 = $0.sized(v) } } else { adjustAll { $0.zoomed(to: v) } }
         case .height:
             if let slot = selected { adjust(slot) { $0.pitch = v } } else {

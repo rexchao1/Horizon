@@ -278,8 +278,11 @@ The warm colour means "here": what is chosen, or the one thing to press.
 - **The panel never changes height when something is chosen**, and asks no questions: a dialog would close it. What concerns all monitors at once (Transparency) stands
   with brightness, not with the chosen monitor.
 - **While the panel or the quick bar is open, macOS's displays are not rearranged** (`waitsToArrange`); only the pictures move. Rearranging may close a menu. Adding and removing still change displays.
-- **`MonitorLayout.tidied` must give the same again when pressed twice**, and leave every built-in layout alone. It repeats its rules until nothing moves and otherwise returns
-  what it got. After changing a limit in it run `TidyTests`: each limit alone looks right and they disturb each other.
+- **`MonitorLayout.tidied` does not repair, it chooses**: of all neat arrangements that keep who is beside and above whom, the one nearest to what hangs. It used to bring
+  values that nearly agree together, step by step; that left most messes alone, and the limits disturbed each other. Its rules stand at the top of `Tidy.swift`. Twice must be
+  the same as once, and built-in layouts must not move. Judge a change by eye: `TIDY_SHEET=/tmp/tidy.png xcrun xctest -XCTest HorizonCoreTests.TidySheet
+  .build/debug/HorizonCoreTests.xctest` draws 36 messes before and after. Prices smaller than the difference between two arrangements only; larger ones make it flip.
+- **Tidy up levels everything at eye height**, also a layout hung lower on purpose: Recenter decides where that is.
 - **What is chosen is `AppModel.selected`, nil for all**, shared by map, menu, window and quick bar.
 
 ### Curve, Transparency and the quick bar
@@ -293,6 +296,10 @@ The warm colour means "here": what is chosen, or the one thing to press.
 - **Each monitor has its own curve** (`Placement.curve`); "all" only sets every one. A bent monitor beside a flat one needs a gap of its own, so in a row of three or
   more `hung` makes the gaps equal again and keeps the monitor nearest straight ahead where it is. It does so only if the gaps were equal before: uneven ones are the user's.
 - **The mark is where edge letters are 95% as wide as in the middle**: half for an ordinary monitor, 85% for an ultrawide one.
+- **Lean turns a monitor about the level line through its middle** (`Lean`), after it was turned to face the wearer, so 0 is as before lean existed, to the byte. A leaning
+  monitor is not as high above its middle as below: use `footprint` or `heightInView`, never `pitch` plus or minus half its height. Its nearer edge reaches further round, so
+  `hung` makes room as for a bent one. Focus takes the lean away, because focus is for reading.
+- **±20° at most**, from `horizon-probe text --leaning`. A screen high up that stands upright like a wall would need 29° back; that was given up for text one can read.
 - **Transparency takes light after toning** and never touches opacity, or monitors behind would shine through. At most 70%, which leaves 9% of the light.
 - **The quick bar is a panel on the virtual monitor**, not drawn by Horizon, so the ordinary pointer works on it. It must never become key. Plain Escape is taken from all
   apps only while it is open. While it is open the displays are not rearranged, since that would move it from under the pointer.

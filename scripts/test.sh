@@ -10,7 +10,7 @@ run() { ( perl -e 'alarm 110; exec @ARGV' xcrun xctest "${@:2}" > "$out/$1.log" 
 for b in .build/debug/*.xctest; do
     n=$(basename "$b" .xctest)
     # These take long, waiting or drawing, so each class runs by itself.
-    if [ "$n" = HorizonGlassesTests ] || [ "$n" = HorizonRenderTests ]; then
+    if [ "$n" = HorizonGlassesTests ] || [ "$n" = HorizonRenderTests ] || [ "$n" = HorizonCoreTests ]; then
         for c in $(sed -nE 's/^(final )?class ([A-Za-z0-9]+Tests): (XCTestCase|Film).*/\2/p' Tests/$n/*.swift); do run "$n.$c" -XCTest "$n.$c" "$b"; done
     else run "$n" "$b"; fi
 done

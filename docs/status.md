@@ -33,7 +33,8 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 17a | Curve and Transparency | Drawing **verified** offscreen: bent pictures against the geometry, also row by row; flat pictures the same to the byte; no overlaps in any built-in layout, also with one monitor enlarged; kept, undone, old files. **Live on simulated glasses**, 28 December: both sliders, undo, with one curve for all. **Curve per monitor**: equal curves hang exactly as before, mixed ones do not cover each other, the old setting moves over; tests and drawings only, **never live**. In the glasses: never | `CurveTests`, `RenderTests`, `PanelTests`; `horizon-probe text --curved`, `render`; written but not run: `check-ui.sh` part `curves` |
 | 17b | Quick bar on the monitor (⌃⌥B) | Its views drawn and viewed. **Live on simulated glasses**, 28 December: button, shortcut, Escape, curve and height, closes by itself, app in front stays in front. The row 1 2 3 4 All and Tidy up came later: **never live**. In the glasses, VoiceOver: never | `--render-ui`; `look=1`, `check-ui.sh` parts `bend` and `bar`, changed since they last ran |
 | 17c | Menu bar panel with the map | Every state drawn and viewed. **Never live**: clicks and drags in it, the light on the chosen monitor, ⌘Z there, and above all whether it stays open during a drag and when a display is added or removed | `--render-ui`; `PanelTests`; written but not run: `check-ui.sh` parts `menubar` and `menu` |
-| 17d | Tidy up (⌘T) | Tested on more than a thousand disturbed layouts: straightens, never covers, moves little, twice is the same as once, built-in layouts stay. **Never live** | `TidyTests`; written but not run: `check-ui.sh` part `tidy` |
+| 17d | Tidy up (⌘T) | Chooses the nearest neat arrangement since 28 December. 36 messes drawn before and after and looked at; 600 random layouts and 840 disturbed built-in ones: never covers, twice is the same as once, nobody changes sides, built-in layouts stay and come back; also with leaning monitors. A few sets too large to hang neatly are left alone. **Never live, never worn** | `TidyTests`, `TidySheet`, `LeanTests`; written but not run: `check-ui.sh` part `tidy` |
+| 17e | Lean for each monitor | Drawing **verified** offscreen: pictures against the geometry, row by row, also bent; at 0° the same to the byte as before it existed (19 stills compared). Footprint, gaps, looking away, focus, undo, old files tested; map, menu, window and quick bar drawn and viewed. Dragging a leaning monitor's corner: **never tried**, as all else live or in the glasses | `LeanTests`, `RenderTests`, `PanelTests`; `horizon-probe render`, `text --leaning`; written but not run: `check-ui.sh` part `curves` |
 | 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen. On by default, a guess: whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
 | 19 | Softer white pages, large text as the default | Drawing **verified** offscreen. Opening at 1920 and switching to 1440 points **verified** live | Render tests; `scripts/check-displays.sh` |
 
@@ -82,6 +83,17 @@ each, on a Mac in use. Drawn pictures are the same to the byte, on time and late
 
 GPU energy with four changing: about 0.60 W, now 0.41, over the Mac at rest. Memory of the measuring tool 572 MB, now 496. **Not known**: macOS's own share (WindowServer, `replayd`),
 which `scripts/load.sh` measures; that script ran only against a stand-in for the app.
+
+Lean, offscreen, small light text at 2×, ordinary monitor, someone turned to the far edge (`horizon-probe text --leaning`). x is how high a 13 point x of large text looks; 9′ is the least:
+
+| Lean | Middle: sharpness, x | Far edge: sharpness, error, flicker, x |
+| --- | --- | --- |
+| 0° | 93%, 12.3′ | 92%, 2.7%, 2.97%, 11.9′ |
+| 10° | 93%, 12.1′ | 88%, 3.5%, 3.07%, 11.0′ |
+| 20°, the end of the slider | 91%, 11.5′ | 83%, 4.6%, 3.17%, 9.9′ |
+| 30°, not offered | 89%, 10.6′ | 78%, 6.0%, 3.24%, 8.7′ |
+
+Forward is the same with the lower edge, to a percent. The near edge gets sharper (96%). At "Medium text" and 20° the x at the far edge is 8.5′, under the least.
 
 Curve, offscreen, small light text at 2×, someone turned to the monitor's right edge (`horizon-probe text --curved`). The middle is the same at every curve
 (sharpness 93%, error 2.3%, flicker 2.90%). Letters are against those in the middle, flicker is in a slow pan:

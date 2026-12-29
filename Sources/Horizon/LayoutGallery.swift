@@ -7,13 +7,13 @@ struct LayoutPicture: View {
     var isSelected: Bool
     var body: some View {
         Canvas { c, size in
-            let feet = layout.placements.map { (p: $0, w: $0.widthInView / 2, h: $0.apparentHeightDegrees / 2) }
+            let feet = layout.placements.map { (p: $0, w: $0.widthInView / 2, h: $0.heightInView) }
             let left = feet.map { $0.p.yaw - $0.w }.min() ?? 0, right = feet.map { $0.p.yaw + $0.w }.max() ?? 1
-            let top = feet.map { $0.p.pitch + $0.h }.max() ?? 1, bottom = feet.map { $0.p.pitch - $0.h }.min() ?? 0
+            let top = feet.map { $0.p.pitch + $0.h.up }.max() ?? 1, bottom = feet.map { $0.p.pitch - $0.h.down }.min() ?? 0
             let scale = min(size.width / 134, size.width / (right - left), size.height / (top - bottom))
             for f in feet {
-                let x = size.width / 2 + (f.p.yaw - f.w - (left + right) / 2) * scale, y = size.height / 2 - (f.p.pitch + f.h - (top + bottom) / 2) * scale
-                let r = MonitorShape(curve: f.p.curve, radius: 2.5).path(in: CGRect(x: x, y: y, width: 2 * f.w * scale, height: 2 * f.h * scale))
+                let x = size.width / 2 + (f.p.yaw - f.w - (left + right) / 2) * scale, y = size.height / 2 - (f.p.pitch + f.h.up - (top + bottom) / 2) * scale
+                let r = MonitorShape(curve: f.p.curve, lean: f.p.lean, radius: 2.5).path(in: CGRect(x: x, y: y, width: 2 * f.w * scale, height: (f.h.up + f.h.down) * scale))
                 c.fill(r, with: .color(isSelected ? Dusk.light.opacity(0.9) : Dusk.soft.opacity(0.55)))
             }
         }

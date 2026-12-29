@@ -57,7 +57,7 @@ final class AppModel {
     private(set) var transparency = 0.0
     /// As last saved.
     @ObservationIgnored private var settledTransparency = 0.0
-    /// The monitor that Size, Curve and Height are for; nil means all of them. The window, the menu and the quick bar share it.
+    /// The monitor that Size, Curve, Lean and Height are for; nil means all of them. The window, the menu and the quick bar share it.
     private(set) var selected: Int? = 0
     /// The panel in the Mac's menu bar.
     let menu = MenuWindow()
@@ -254,14 +254,21 @@ final class AppModel {
     }
 
     /// Bends one, or all. Only its curve is changed: how far its neighbours make way follows from that (`hung`), so flat again all is as before.
-    func setCurve(_ v: Double, _ slot: Int?) {
+    func setCurve(_ v: Double, _ slot: Int?) { shape(slot) { $0.curve = v } }
+    /// The same for how its top is tipped.
+    func setLean(_ v: Double, _ slot: Int?) { shape(slot) { $0.lean = v } }
+
+    private func shape(_ slot: Int?, _ change: (inout Placement) -> Void) {
         (isEditing, held) = (false, nil)
-        for i in layout.placements.indices where slot == nil || layout.placements[i].slot == slot { layout.placements[i].curve = min(max(v, 0), 1) }
+        for i in layout.placements.indices where slot == nil || layout.placements[i].slot == slot {
+            change(&layout.placements[i])
+            layout.placements[i] = layout.placements[i].clamped()
+        }
         if session.scene.layout != shown { session.apply(layout: shown, live: true) }
         bar.touch()
     }
 
-    /// Puts right what hangs slightly off, and says so in a word when nothing does.
+    /// Hangs everything neatly, and says so in a word when it already does.
     func tidyUp() {
         let before = shown, tidy = before.tidied(), isTidy = tidy == before
         if !isTidy {
