@@ -49,6 +49,7 @@ final class RobotTests: XCTestCase {
         ("late ones, and stopping", "start; settle; lateMonitor 600; add; settle; layout 1; settle; stop; settle"),
         ("late ones, and unplugging", "start; settle; lateMonitor 40; add; wait 450; unplug; plug; settle; answerMac; settle"),
         ("late ones at the start: given up after a minute", "lateMonitor 600; start; settle; wait 65000; settle"),
+        ("a monitor made anew beside a late one stayed where macOS put it", "layout 1; start; settle; wait 3000; wait 3000; lateMonitor 600; shape 1; wait 300; shape; settle; answerMac; settle"),
         ("mirrored monitors", "start; settle; mirrorMonitor; add; settle; mirrorMonitor; shape; settle"),
     ]
     func testFound() throws {

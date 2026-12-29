@@ -885,6 +885,8 @@ final class Session {
                 startTimes.mark("\(monitors.ids.count) monitors", at: CACurrentMediaTime())
             } catch is CancellationError {} catch is VirtualMonitors.NotListed {
                 startTimes.mark("macOS keeps one off", at: CACurrentMediaTime())
+                // One made anew beside it is another display to macOS, though the layout may be the same: `matchArrangement` places it.
+                arranged = [:]
             } catch {
                 // The monitors are as wanted, only not where: `matchArrangement` tries that again.
                 if phase == .running, !Task.isCancelled, monitors.shapes == wanted { return askAgain() }

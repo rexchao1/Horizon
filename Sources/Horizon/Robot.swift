@@ -262,7 +262,7 @@ enum RobotRules {
         if hasTold(s) { return }
         let fits = isWide && scene.trackingMode != .around ? o.shown == 2 ? 2 : 1 : scene.trackingMode == .around ? all : scene.canvas == nil ? 1 : min(2, all)
         // One made anew in another shape keeps its last picture for as long as macOS keeps it off.
-        if let n = o.shown, n != fits, o.isLit, o.waiting.isEmpty || n < fits || n > scene.layout.placements.count { bad.append("\(n) monitors in the picture, not \(fits)") }
+        if let n = o.shown, n != fits, o.isLit, o.waiting.isEmpty || n < (scene.trackingMode == .around ? fits : 1) || n > scene.layout.placements.count { bad.append("\(n) monitors in the picture, not \(fits)") }
         let horizon = scene.trackingMode == .around && scene.usesGlassesMotion
         if o.isMute { return }
         // Said to the wearer, who alone can change it.

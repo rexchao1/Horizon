@@ -135,6 +135,8 @@ final class SimWorld: RobotWorld {
     private func turnMode(_ n: Int) {
         // Away from Horizon's Follow and back to it before Horizon has looked: nobody can tell.
         if n == 1, model.glassesState.borrowed[.spaceMode] != nil { isUncertain = true }
+        // The guardian is just putting back what it was told.
+        if clock.now - killed < 5 { isUncertain = true }
         turn(Self.mode, Float(n))
     }
     private func again(wide: Bool) {
@@ -144,7 +146,7 @@ final class SimWorld: RobotWorld {
     private var isWide: Bool { glasses.value(Self.ultrawide) == 1 || glasses.value(Self.stereo) == 1 }
 
     /// What was chosen in Horizon a moment before the glasses stopped listening may or may not have reached them.
-    private var flatSize: Float = 1
+    private var flatSize: Float = 1, killed = -100.0
     private var justSet: [Int: Double] = [:]
     private static let interrupts: Set<RobotStep.Kind> = [.unplug, .dropLink, .silent, .refuse, .quit, .kill, .ultrawide, .stereo, .sleep, .unnamed]
     /// Cables and lids take their time, however fast someone is.
@@ -248,6 +250,7 @@ final class SimWorld: RobotWorld {
     /// Nothing of the process goes on, except the guardian.
     private func kill() async {
         line.isDying = true
+        killed = clock.now
         glasses.drop()
         mac.processEnded()
         for w in SimWindow.all { w.takeDown() }
