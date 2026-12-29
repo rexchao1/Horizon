@@ -26,6 +26,23 @@ final class GlassesWindow: NSWindow {
         setFrame(screen.frame, display: false)
     }
 
+    /// What decides how macOS brings the pictures to the screen, for `scripts/eval.sh`.
+    var handOver: String {
+        let way = switch surface.compositingStatus {
+        case nil: "way unknown"
+        case 0: "straight to the screen"
+        case UInt64.max: "no screen"
+        case let s?: "drawn by macOS (0x\(String(s, radix: 16)))"
+        }
+        let here = CGDisplayBounds(displayID)
+        let above = (CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, CGWindowID(windowNumber)) as? [[String: Any]] ?? []).filter { w in
+            guard let b = (w[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }) else { return false }
+            return b.intersects(here) && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0
+        }.map { w in "\(w[kCGWindowOwnerName as String] as? String ?? "?") level \(w[kCGWindowLayer as String] as? Int ?? 0)" }
+        let painted = contentView?.superview?.layer?.backgroundColor != nil
+        return way + (painted ? ", window paints a background" : "") + (above.isEmpty ? "" : ", under " + above.joined(separator: " and "))
+    }
+
     /// The Mac's desktop is under it, which would otherwise come and go at once.
     func fade(to alpha: CGFloat, over seconds: Double) {
         NSAnimationContext.runAnimationGroup { c in

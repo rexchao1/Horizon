@@ -47,6 +47,14 @@ public struct FrameStatistics: Sendable {
     public var slip = Timings()
     /// Drawing began this much later than planned, ms.
     public var tardy = Timings()
+    /// Of `missed`, those right after another one: whether lateness lasts or comes singly.
+    public var missedAgain = 0
+    /// Refreshes left out so that a late picture does not make all after it late.
+    public var held = 0
+    /// Waiting for macOS to give back a picture to draw into, ms.
+    public var drawableWait = Timings()
+    /// From reading the head to Metal passing the picture on to macOS, ms.
+    public var handed = Timings()
     /// Consecutive presented frames more than one and a half refreshes apart.
     public var late = 0
 }
@@ -73,6 +81,18 @@ public final class SurfaceView: NSView {
     public override func makeBackingLayer() -> CALayer { driver.layer }
     public var statistics: FrameStatistics { driver.statistics }
     public func resetStatistics() { driver.resetStatistics() }
+
+    /// Saying so makes AppKit leave out the window's background behind it, which can keep macOS from passing the picture straight to
+    /// the screen (found by athei/mtld3d, issue 1123; no code of theirs).
+    public override var isOpaque: Bool { driver.pacing.direct != .off }
+
+    /// Whether macOS passes the pictures straight to the screen or draws the screen itself with them, as the Metal HUD says. For checks only:
+    /// not a public call, so nil when it is not there. 0 is straight, all ones is no screen (athei/mtld3d issue 1123).
+    public var compositingStatus: UInt64? {
+        let ask = NSSelectorFromString("displayCompositingInternalStatus")
+        guard driver.layer.responds(to: ask), let method = driver.layer.method(for: ask) else { return nil }
+        return unsafeBitCast(method, to: (@convention(c) (AnyObject, Selector) -> UInt64).self)(driver.layer, ask)
+    }
 
     /// While true nothing is drawn and the output thread sleeps: for a picture that is black and stays so.
     public var rests: Bool { get { driver.rests } set { driver.rests = newValue } }
@@ -169,6 +189,10 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     /// How long after the refresh pictures appear.
     private var slip = 0.0
     private var adapts = true
+    let pacing: Pacing
+    private var lastMissed = false
+    /// `Pacing.Direct.sync` only: a picture came late, so another waits behind it.
+    private var backedUp = false
     /// Begun this much too late, a picture still makes its refresh more often than not; skipping it never does.
     private static let tolerance = 0.0025
 
@@ -188,6 +212,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
     init(compositor: Compositor, maximumRate: Float, background: MTLClearColor, screen: NSScreen?,
          onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)?, provide: @escaping (CFTimeInterval) -> FrameInput) {
         refresh = screen.map(RefreshClock.init)
+        pacing = screen == nil ? Pacing([:]) : .current
         self.onShown = onShown
         self.compositor = compositor
         self.maximumRate = maximumRate
@@ -200,7 +225,9 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
-        layer.displaySyncEnabled = screen == nil
+        layer.displaySyncEnabled = screen == nil || pacing.direct == .sync
+        // The screen's own colours: nothing left for macOS to convert.
+        if pacing.direct != .off, let own = screen?.colorSpace?.cgColorSpace { layer.colorspace = own }
     }
 
     var statistics: FrameStatistics { lock.withLock { var s = stats; s.margin = margin * 1000; return s } }
@@ -269,7 +296,13 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
         defer { refresh.stop() }
         let fixed = ProcessInfo.processInfo.environment["HORIZON_MARGIN"].flatMap(Double.init).map { $0 / 1000 }
         lock.withLock { margin = fixed ?? 0.005; adapts = fixed == nil }
-        var last = 0.0, drawable: CAMetalDrawable?
+        let warmer = pacing.warm ? Warmer(device: compositor.device) : nil
+        var last = 0.0, drawable: CAMetalDrawable?, realtimeFor = 0.0, drew = false, heldAt = 0.0
+        func wait(until time: Double) {
+            let spare = time - CACurrentMediaTime()
+            guard spare > 0 else { return }
+            if realtimeFor > 0 { Pacing.wait(until: time) } else { Thread.sleep(forTimeInterval: spare) }
+        }
         while lock.withLock({ running }) {
             if rests {
                 _ = wake.wait(timeout: .now() + 0.5)
@@ -279,17 +312,32 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 let (at, period) = refresh.now, now = CACurrentMediaTime()
                 // The screen is gone, asleep or changing.
                 guard at > 0, now - at < 0.25, period > 0.002 else { drawable = nil; Thread.sleep(forTimeInterval: 0.02); return }
+                if pacing.realtime, abs(period - realtimeFor) > 0.001, Pacing.makeRealtime(period: period) { realtimeFor = period }
                 let (margin, slip) = lock.withLock { (self.margin, self.slip) }
                 var next = at + ((now + margin - Self.tolerance - at) / period).rounded(.up) * period
                 if next < last + period / 2 { next += period }
                 last = next
                 // Fetched early: this may wait for a picture to leave the screen.
-                if drawable == nil { drawable = layer.nextDrawable() }
-                let spare = next - margin - CACurrentMediaTime()
-                if spare > 0 { Thread.sleep(forTimeInterval: spare) }
+                if drawable == nil {
+                    let asked = CACurrentMediaTime()
+                    drawable = layer.nextDrawable()
+                    lock.withLock { stats.drawableWait.add((CACurrentMediaTime() - asked) * 1000) }
+                }
+                if drew, let warmer, next - margin - Warmer.lead > CACurrentMediaTime() {
+                    wait(until: next - margin - Warmer.lead)
+                    warmer.run()
+                }
+                wait(until: next - margin)
                 lock.withLock { stats.tardy.add((CACurrentMediaTime() - next + margin) * 1000) }
                 guard let d = drawable else { return }
-                if draw(on: { d }, for: next + slip, refreshAt: next, period: period) { drawable = nil }
+                // One refresh without a new picture lets the late one through. Not again before that can have helped.
+                if lock.withLock({ defer { backedUp = false }; return backedUp }), next - heldAt > 5 * period {
+                    heldAt = next
+                    lock.withLock { stats.held += 1 }
+                    return
+                }
+                drew = draw(on: { d }, for: next + slip, refreshAt: next, period: period)
+                if drew { drawable = nil }
             }
         }
     }
@@ -331,6 +379,10 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
                 parts.wait = b.gpuStartTime - began
             }
         }
+        buffer.addScheduledHandler { [weak self] _ in
+            let t = CACurrentMediaTime()
+            self?.lock.withLock { self?.stats.handed.add((t - began) * 1000) }
+        }
         let head = input.head
         drawable.addPresentedHandler { [weak self] d in
             guard let self else { return }
@@ -341,13 +393,16 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
             }
             self.lock.withLock {
                 self.wasSeen = true
-                if t - expected > period / 2 { self.stats.missed += 1 }
+                let missed = t - expected > period / 2
+                if missed { self.stats.missed += 1; if self.lastMissed { self.stats.missedAgain += 1 } }
+                self.lastMissed = missed
                 if let refreshAt {
-                    // Creeps to the middle of what happens: pictures appearing at the refresh, half of them just after.
                     let off = t - refreshAt
                     self.stats.slip.add(off * 1000)
-                    if abs(off) < period / 2 {
-                        if self.adapts { self.margin = min(max(self.margin + (off > 0.0002 ? 1e-5 : -1e-5), 0.003), period - 0.0005) }
+                    let near = abs(off) < period / 2
+                    if self.pacing.direct == .sync, !near, off > 0 { self.backedUp = true }
+                    if self.adapts, near || self.pacing.waitsForRefresh { self.margin = self.pacing.adapted(self.margin, off: off, period: period) }
+                    if near {
                         // The middle one, not the mean: a few very late ones must not spoil the aim of all others.
                         self.slip += off > self.slip ? 5e-5 : -5e-5
                     }
@@ -367,7 +422,7 @@ private final class Driver: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sen
             }
             self.onShown?(head, t)
         }
-        buffer.present(drawable)
+        if pacing.timed, let refreshAt { buffer.present(drawable, atTime: refreshAt) } else { buffer.present(drawable) }
         buffer.commit()
         let cpu = (CACurrentMediaTime() - began) * 1000
         lock.withLock {

@@ -33,13 +33,20 @@ struct Evaluation {
         }
         if let advice = session.advice { print("advice: \(advice)") }
         print("start: \(session.startTimes)")
+        let tried = ProcessInfo.processInfo.environment.filter { ["HORIZON_DIRECT", "HORIZON_REALTIME", "HORIZON_WARM", "HORIZON_TIMED", "HORIZON_MARGIN", "HORIZON_OUTPUT"].contains($0.key) }
+        print("pacing: \(tried.isEmpty ? "as always" : tried.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " "))")
         if options["busy"] != nil { for id in session.monitorIDs.values { Busy.open(on: id) } }
         try? await Task.sleep(for: .seconds(2))
         _ = session.measure()
         let end = CACurrentMediaTime() + seconds
         var worst = 0.0, n = 0
         while CACurrentMediaTime() < end {
-            try? await Task.sleep(for: .seconds(min(10, end - CACurrentMediaTime())))
+            let part = min(CACurrentMediaTime() + 10, end)
+            var ways: [String: Int] = [:]
+            while CACurrentMediaTime() < part {
+                ways[session.handOver, default: 0] += 1
+                try? await Task.sleep(for: .seconds(max(0.01, min(1, part - CACurrentMediaTime()))))
+            }
             let m = session.measure(), p = m.place
             guard let f = m.frames else { print("FAIL no picture"); break }
             func ms(_ v: Double) -> String { String(format: "%.1f", v) }
@@ -52,6 +59,10 @@ struct Evaluation {
             func at(_ p: Double) -> SIMD3<Double> { SIMD3(f.gpuWait.percentile(p), f.gpu.percentile(p), f.flip.percentile(p)) }
             let slow = f.slow.isEmpty ? .zero : f.slow.reduce(.zero, +) / Double(f.slow.count)
             print("     waiting for the GPU + drawing + flipping, ms: \(three(at(0.5))), p95 \(three(at(0.95))); the \(f.slow.count) late ones \(three(slow))")
+            let share = f.drawn == 0 ? 0 : 100 * Double(f.missed) / Double(f.drawn)
+            print("     LATE \(String(format: "%.2f", share))%, \(f.missedAgain) of \(f.missed) right after another, \(f.held) left out | passed on after \(ms(f.handed.percentile(0.5))) p99 \(ms(f.handed.percentile(0.99))) | "
+                + "waited for a free picture \(ms(f.drawableWait.percentile(0.5))) p99 \(ms(f.drawableWait.percentile(0.99))) ms")
+            print("     handed over: \(ways.sorted { $0.value > $1.value }.map { "\($0.value) x \($0.key)" }.joined(separator: "; "))")
             worst = max(worst, p.stillShake); n += 1
         }
         await session.stopAndWait()
