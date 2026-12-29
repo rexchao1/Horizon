@@ -29,6 +29,7 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |
 | 12c | ⌃⌥Escape when Horizon hangs; ended by force after 2 s, or 7 s for a stop that hangs | **Verified** with the real guardian and a stand-in for Horizon: hanging, slow, dying, guardian killed. macOS grants the shortcut without a permission. **Never live**: a real key press, in Mission Control, and the displays afterwards (`kill -9` alone is verified, row 3) | `EscapeTests`; hardware test 10 |
 | 12d | Horizon's log (`horizon-probe events`), "Something went wrong" (⌃⌥W) | Size, rights, two writers, stalls tested. What a real session writes: **never seen** | `EventLogTests`; hardware test 10 |
+| 12e | Random use, many things at once (`docs/robot.md`) | Thousands of random runs on stand-ins for macOS, the glasses and time; 29 December. What it found and was put right is **tested there only**: arrangements macOS overrides late, refused changes, late and mirrored monitors, the wearer's mode and screen size, the pointer behind the picture. **Never live**: `scripts/robot-live.sh` | `RobotTests`, `scripts/robot.sh` |
 | 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |

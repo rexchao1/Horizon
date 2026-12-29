@@ -215,7 +215,7 @@ enum RobotRules {
         let wanted = m.shown.placements.filter { !isWaiting || s.monitorIDs[$0.slot] != nil }
         if isWaiting, !isToldToWait(s) { bad.append("waits for a monitor, and nobody is told") }
         if isWaiting, s.refusedMonitors == nil, m.shown.placements.count - wanted.count > o.waiting.count { bad.append("does not use a monitor that is there") }
-        if hasTold(s) || s.advice == "This Mac has no screen on." { return }
+        if hasTold(s) || Set(Displays.online()).isSubset(of: o.monitors) { return }
         if Set(s.monitorIDs.keys) != Set(wanted.map(\.slot)) { return bad.append("monitors \(s.monitorIDs.keys.sorted()), layout \(wanted.map(\.slot).sorted())") }
         if Set(s.monitorIDs.values) != o.monitors.subtracting(o.waiting) { bad.append("\(o.monitors.count) displays for \(s.monitorIDs.count) monitors") }
         if s.scene.layout != m.shown { bad.append("shows another layout") }

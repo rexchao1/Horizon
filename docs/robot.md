@@ -38,7 +38,7 @@ Checked once all has come to rest, which may take 20 s.
 | Link lost, silent, refusing | goes on as it was; asked again; put back when they answer, by the guardian if Horizon is gone | the same | the same | the same |
 | Monitor comes late or never | the others are used at once, and the wearer is told; at the start given up after 60 s | the same | the same | |
 | macOS refuses a monitor | said once; tried again after another change, or when the glasses come back | the same | the same | |
-| macOS refuses an arrangement | asked four times over 4 s, then said | the same | the same | |
+| macOS refuses an arrangement | asked four times over 7 s, then said | the same | the same | |
 | macOS moves or resizes monitors | put right for 4 s after each arrangement, and after sleep or when a display came or went | the same | the same | |
 | Pointer on the glasses' own display | after half a second to the monitor being looked at | the same | the same | left alone |
 | Stop, quit, kill, ⌃⌥Escape, at any moment | within 10 s no display of Horizon's is left, the arrangement is the user's, every borrowed setting is given back, the pointer is on a display and free, and Horizon starts again | | | |
@@ -51,6 +51,12 @@ Also always: only messages on the allow-list, nothing changed that only the wear
 - **3D on the glasses** looks to the Mac like Ultrawide, and each eye sees another monitor. Horizon now says so and does nothing more. Pause the picture instead?
 - **Glasses plugged in during a preview** are not used until Horizon is stopped and started. Move over by itself?
 - **The last screen gone** (lid closed, glasses unplugged) leaves only Horizon's monitors until the 30 s are over. Stop at once?
+
+## Found, not put right
+
+- Horizon is killed while the glasses do not answer or are unplugged, and opened again before they do. The guardian of the first still owes them the old mode, cannot tell the second one's Follow
+  from its own, and turns it back; Horizon takes that for the wearer's Anchor and shows one flat monitor. Choosing Follow in the glasses or starting again helps.
+  `scripts/robot.sh "start; settle; silent; mode 2; kill; settle" 12280`. The new Horizon would have to take over what the old guardian owes.
 
 ## What the stand-ins cannot show
 

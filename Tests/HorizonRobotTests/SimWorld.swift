@@ -342,6 +342,7 @@ final class SimWorld: RobotWorld {
         Task { @MainActor in
             var run = RobotRun(world: world)
             run.log = log.map { l in { l(String(format: "%7.2f  ", world.clock.now - began) + $0 + "   " + world.model.session.state) } }
+            if let log { world.glasses.onWrite = { id, v in log(String(format: "%7.2f      glasses: \(id) set to \(v)", world.clock.now - began)) } }
             if let log { world.mac.log = { log(String(format: "%7.2f      macOS ", world.clock.now - began) + $0) } }
             await world.pause(3)
             run.log?("displays \(Displays.facts().map { "\($0.id) \($0.name) \($0.pixelsWide)" }) of \(world.mac.displays.count)")
