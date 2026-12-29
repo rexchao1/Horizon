@@ -75,11 +75,23 @@ What keeps monitors still, each found missing on the glasses once:
 
   So fewer late pictures cannot cure the slices; only output without tearing can. The row correction cannot make slices: it changes evenly from row to row.
 
-  **`HORIZON_OUTPUT=placed` (`PlacedOutput`)**: off until the glasses show it is better. Metal draws the view with 96 pixels more on each side, and Core Animation gets it in one
+  **`PlacedOutput` is what the app uses**; `HORIZON_OUTPUT=direct` is the one before. Metal draws the view with 96 pixels more on each side, and Core Animation gets it in one
   transaction with where it belongs at each of the next refreshes (`PicturePath`). macOS shows it whole, at a refresh, as drawn. If no newer one came in time it moves the old one on.
   - Measured on the glasses on 28 December with plain layers, sent 2 ms before a refresh: they appear 9.9 ms later (4 ms before: 11.9), placed for that moment to 0.5 ms. Placed for the
     refresh before: 1.9% with something moving on the Mac's screen, 7.2% with a still Mac. Not known whether those were seen late or only stamped late by the recorder, nor why
-    a still Mac is worse; perhaps its GPU slows down. `horizon-probe hand-over` compares both with what Metal says. **`PlacedOutput` itself has not run on the glasses.**
+    a still Mac is worse; perhaps its GPU slows down. `horizon-probe hand-over` compares both with what Metal says. 
+  - **`PlacedOutput` on the 1S, 28 December**, replayed head, one monitor, ranges over two times 10 s. Read back, 0 of 1569 pictures were in a wrong place, with 1 to 11% late,
+    so the eval judges a late picture by the refresh that shows it.
+
+    | | Seams in moving pictures | Shake in turns | Still | Head to picture |
+    | --- | --- | --- | --- | --- |
+    | Placed, monitor scrolling | 0% | 0.7 to 1.3 | 0.29 to 0.32 | 12.6, for a while 20.3 ms |
+    | Direct, monitor scrolling | 41 to 45% | 1.4 to 2.5, seams not counted | 0.17 to 0.22 | 4.8 to 5.7 ms |
+    | Placed, still | 0% | 0.6 to 1.2 | 0.26 to 0.29 | 12.5 ms |
+    | Direct, still | 50 to 55% | 1.5 to 1.9, seams not counted | 0.25 to 0.27 | 5.5 ms |
+
+    Still open: 20 to 76% of pictures come one refresh later than meant. Begun 3 ms before a refresh nearly all do while a monitor scrolls, at 6 ms again more than at 4.5.
+    In the probe a still Mac is worse (11 to 32%) than a busy one (0.2 to 1.3%).
   - A `CAMetalLayer` with `presentsWithTransaction`, not surfaces of our own: Core Animation alone knows when one is free again, and writing too early froze the Mac.
   - One place for each refresh, changing halfway between two. On time Core Animation changes no byte (`PlacedTests`), so text is as sharp as before. One refresh late it is filtered
     once more: sharpness 77% instead of 93, for that refresh.

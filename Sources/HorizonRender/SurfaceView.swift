@@ -97,7 +97,7 @@ struct LastFrame {
 /// A Metal layer driven by its display's own refresh on a dedicated thread. It asks for the
 /// scene as late as it can, and does nothing when neither head nor pictures changed.
 public final class SurfaceView: NSView {
-    /// How pictures get to the glasses. `placed` never tears; it stays a choice until the glasses show it is better (docs/decisions.md 1).
+    /// How pictures get to the glasses. `placed` never tears, and is what the app uses (docs/decisions.md 1).
     public enum Way: Sendable { case queued, direct, placed }
     private let driver: GlassesOutput
 

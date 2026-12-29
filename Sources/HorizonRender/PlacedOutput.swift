@@ -16,8 +16,9 @@ final class PlacedOutput: NSObject, GlassesOutput, @unchecked Sendable {
     let metal = CAMetalLayer()
     var isOpaque: Bool { true }
     /// The head is read this long before the refresh at which macOS takes the picture; it appears one refresh later. Measured with
-    /// a hand-over 2 ms before (28 December); drawing it takes the rest.
-    static let lead = 0.003
+    /// a hand-over 2 ms before (28 December); drawing it takes the rest. With monitors scrolling, at 3 ms nearly every picture came one refresh
+    /// later, at 4.5 ms one in ten, at 6 ms more again.
+    static let lead = 0.0045
 
     private let compositor: Compositor, background: MTLClearColor, refresh: RefreshClock
     private let provide: (CFTimeInterval) -> FrameInput, onShown: (@Sendable (simd_quatd, CFTimeInterval) -> Void)?
@@ -203,15 +204,14 @@ final class PlacedOutput: NSObject, GlassesOutput, @unchecked Sendable {
                 }
                 stats.interval.add((t - s.at) * 1000)
             }
-            // Recorded on the glasses, late pictures were still placed for the refresh they were meant for. So they are judged that way,
-            // though Core Animation may have done better.
-            judged.append((path.head(late: 0), t))
+            // macOS places a late picture for the refresh that shows it: read back from the glasses, 0 of 1569 were elsewhere, with 1 to 11% late.
+            judged.append((path.head(late: late), t))
             shown = (path, meant, t)
             if late >= 1 { stats.missed += 1 }
             stats.slip.add(off * 1000)
             stats.poseToGlass.add((t - began) * 1000)
             if late == 0 { slip = min(max(slip + (off > slip ? 5e-5 : -5e-5), -0.004), 0.004) }
-            seams.appeared(path.head(late: 0), at: t, refresh: refreshes, period: period)
+            seams.appeared(path.head(late: late), at: t, refresh: refreshes, period: period)
         }
         for (head, at) in judged { onShown?(head, at) }
     }

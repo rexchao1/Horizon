@@ -2,7 +2,7 @@
 # Judges the real app with nobody wearing the glasses. Build with scripts/build-app.sh first.
 #   scripts/eval.sh --uses-my-displays real [monitors=1] [seconds=30] [busy=1]
 #       On the real glasses: plays back recorded head motion and compares every picture with where the head then was.
-#       HORIZON_OUTPUT=placed is the way without tearing, =queued macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
+#       HORIZON_OUTPUT=direct is the way before, which tears, =queued macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
 #       Against late pictures, one or more: HORIZON_DIRECT=1 or =sync, HORIZON_WARM=1, HORIZON_REALTIME=1, HORIZON_TIMED=1 (docs/decisions.md 1).
 #   scripts/eval.sh --uses-my-displays simulated look=1
 #       On simulated glasses: adds, removes, pauses... while filming, and finds blinks and jumps. Stills in build/look.
