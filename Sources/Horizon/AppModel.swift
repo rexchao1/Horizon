@@ -150,12 +150,15 @@ final class AppModel {
         session.onEnded = { [weak self] in self?.sessionEnded() }
         borrowed = Borrowed(panel)
         recorder = Recorder(self)
-        borrowed.onFollow = { [weak self] in self?.session.followsHead = $0 }
+        borrowed.onFollow = { [weak self] in self?.session.followsHead = $0; Events.note("the wearer chose", ["mode": $0 ? "Follow" : "their own"]) }
         session.onTick = { [weak self] now in
             guard let self else { return }
             self.borrowed.tick(away: self.session.isAway, at: now)
             self.borrowed.track(self.session.wantsToTrack, self.glassesState)
             self.recorder.look()
+            // With Ultrawide or 3D their display goes and comes back. Asked at once, not at the next round, or one flat monitor would stay for five seconds.
+            let shown = self.session.glasses.map { [Int($0.id), $0.pixelsWide] }
+            if shown != self.shownOn { self.shownOn = shown; if shown != nil { self.control?.lookAgain() } }
         }
         session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveBackComfort(); self?.wayOut.stopping() }
         bar.attach(self)
@@ -498,6 +501,8 @@ final class AppModel {
         if sizeAskedOn != panel.losses { sizeAskedOn = panel.losses; panel.set(.screenSize, to: noted) }
     }
     @ObservationIgnored private var sizeAskedOn = -1
+    /// The glasses' display, and how wide it is.
+    @ObservationIgnored private var shownOn: [Int]?
 
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
     private func controlChanged(_ s: GlassesControl.State) {

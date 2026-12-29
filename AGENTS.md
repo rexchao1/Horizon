@@ -14,6 +14,9 @@
 - `scripts/load.sh`: run without arguments to read how GPU time, processor and energy are measured live, by process and without a password.
   `horizon-probe work` does it offscreen. Use them before and after a change to drawing or capture.
 
+- `scripts/robot.sh 1-600`: uses Horizon at random, without displays or glasses, and shortens what fails. Run it after changing the session, the arrangement or the glasses'
+  settings. `docs/robot.md`: read before changing what it checks, or when a stand-in is in the way. `scripts/robot-live.sh` does it on real displays: only with permission.
+
 - `scripts/check-ui.sh`: run without arguments to read how the interface is clicked, dragged and typed in by a script, on simulated glasses.
   Use it after changing a view. Only with permission to use this Mac's displays and mouse.
 

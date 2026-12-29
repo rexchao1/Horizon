@@ -181,6 +181,8 @@ public final class GlassesControl: @unchecked Sendable {
     public func borrow(_ s: ControlWire.Setting, to value: Int) { post(.borrow(s, value)) }
     public func giveBack(_ s: ControlWire.Setting) { post(.giveBack(s)) }
     public func giveBackAll() { post(.giveBack(nil)) }
+    /// Their mode and kind of picture, now rather than at the next round.
+    public func lookAgain() { post(.lookAgain) }
 
     private func post(_ c: ControlSession.Command) { lock.withLock { session?.post(c) } }
 

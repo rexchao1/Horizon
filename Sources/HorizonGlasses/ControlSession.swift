@@ -11,6 +11,7 @@ final class ControlSession: @unchecked Sendable {
         case set(ControlWire.Setting, Int, ticket: Int)
         case borrow(ControlWire.Setting, Int)
         case giveBack(ControlWire.Setting?)
+        case lookAgain
         case stop
     }
 
@@ -303,6 +304,7 @@ final class ControlSession: @unchecked Sendable {
                 if loans[s] == nil, state.settings[s] != nil { unsure.insert(s) }
             case .giveBack(let one):
                 for s in one.map({ [$0] }) ?? Array(Set(wishes.keys).union(loans.keys)) { giveBack(s) }
+            case .lookAgain: for q: ControlWire.Query in [.screenSize, .spaceMode, .stereo, .ultrawide] { queries.removeAll { $0 == q }; queries.insert(q, at: 0) }
             case .stop:
                 stopping = true
                 // Theirs in 2D, which cannot be reached from here.

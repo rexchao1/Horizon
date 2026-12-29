@@ -253,7 +253,8 @@ Horizon could not see it: it took 10404 for Anchor, which is Spatial Anchor or "
   The wearer's press back to Anchor stands for that session. The X1 then holds one monitor. So does Side View, whose picture is too small for monitors around.
 - From their Anchor back to Follow means what it says when there is one monitor: it moves with the head, until ⌃⌥R or a second monitor. With more, Horizon tracks again.
 - If the glasses do not name their mode, every press of their buttons is followed by Follow once more, since it may have brought Anchor unseen.
-- The glasses are believed to keep a screen size for each kind of picture. The size borrowed is that of 2D, so it is put back only there; quitting in Ultrawide leaves 2D at 100%.
+- The glasses are believed to keep a screen size for each kind of picture. The size borrowed is that of 2D, so it is put back only there; after an end in Ultrawide Horizon writes it
+  down and puts it back the next time it sees them in 2D at 100%.
 - 100% is the whole view, pixel for pixel. Smaller has a black border, larger is cut off. At any other size `Optics.shown(percent:)` keeps monitors from swimming.
 - No fade at the view's edge: in Follow that edge is the lens's own, and a fade would take from the 42° there are.
 

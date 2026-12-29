@@ -34,6 +34,7 @@ final class Session {
     @ObservationIgnored private var nextWaitingNote: CFTimeInterval?
     @ObservationIgnored private var strays = Strays()
     @ObservationIgnored private var nextStrays: CFTimeInterval = 0
+    @ObservationIgnored private var strayCount = 0
     private(set) var glasses: DisplayFacts?
     private(set) var monitorIDs: [Int: CGDirectDisplayID] = [:]
     private(set) var isGlassesSession = false
@@ -703,6 +704,7 @@ final class Session {
         Task {
             let apps = await Windows.appsInBackground(on: id)
             guard phase == .running, window?.displayID == id else { return }
+            if apps.count != strayCount { strayCount = apps.count; Events.note("apps behind the picture", ["how many": .init(apps.count)]) }
             switch strays.look(apps, canMove: Windows.isAllowed, isDragging: Displays.isButtonDown) {
             case nil: break
             case .bringBack: if let screen = Displays.screen(for: id), let mac = macScreen(besides: screen) { Windows.moveAll(from: id, to: Self.id(of: mac)) }
@@ -867,7 +869,7 @@ final class Session {
                 for slot in wanted.keys where there[slot] == nil { desk.hold(slot, isNew: true) }
                 startTimes.mark("making others", at: CACurrentMediaTime())
                 // Not waited for longer: `tick` sees when a late one arrives, and meanwhile the others and the glasses are arranged.
-                if step == .adopt { monitors.adopt() } else { try await monitors.create(wantedRequests(wanted), tuning: tuning, limit: 1.5) }
+                if step == .adopt { Events.note("a late monitor is there", ["how many": .init(monitors.arrived.count)]); monitors.adopt() } else { try await monitors.create(wantedRequests(wanted), tuning: tuning, limit: 1.5) }
                 startTimes.mark("made", at: CACurrentMediaTime())
                 try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)
                 earlyContent = nil
@@ -901,6 +903,7 @@ final class Session {
     /// On 29 December macOS asked on the Mac's screen, for nine seconds, whether to mirror or extend, and the wearer saw only black.
     private func tellWaiting(at now: CFTimeInterval) {
         guard now >= nextWaitingNote ?? 0 else { return }
+        if nextWaitingNote == nil { Events.note("macOS keeps a monitor off", ["how many": .init(monitors.keptOff.count)]) }
         nextWaitingNote = now + 12
         advice = Self.waitingAdvice
         compositor.setNote(NoteCard.make(title: "Look at your Mac's screen", detail: "macOS asks about the new monitor: choose to extend. Or choose another layout.", isUrgent: true))
