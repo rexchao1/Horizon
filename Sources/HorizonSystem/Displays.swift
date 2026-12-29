@@ -22,9 +22,9 @@ public enum Displays {
 
     public static func facts() -> [DisplayFacts] {
         online().map { id in
-            let mode = CGDisplayCopyDisplayMode(id), name = screen(for: id)?.localizedName ?? productName(of: id) ?? "Display \(id)"
+            let mode = seen(id), name = screen(for: id)?.localizedName ?? productName(of: id) ?? "Display \(id)"
             return DisplayFacts(id: id, name: name, vendor: CGDisplayVendorNumber(id),
-                                pixelsWide: mode?.pixelWidth ?? 0, pixelsHigh: mode?.pixelHeight ?? 0,
+                                pixelsWide: mode?.pixelWidth ?? 0, pixelsHigh: mode.map { $0.height * $0.pixelWidth / max(1, $0.width) } ?? 0,
                                 refreshRate: mode?.refreshRate ?? 0, isBuiltIn: CGDisplayIsBuiltin(id) != 0,
                                 isHorizon: CGDisplayVendorNumber(id) == horizonVendor && !name.contains("(simulated)"))
         }
@@ -46,7 +46,18 @@ public enum Displays {
         return nil
     }
 
-    public static func refreshRate(_ id: CGDirectDisplayID) -> Int { Int((CGDisplayCopyDisplayMode(id)?.refreshRate ?? 0).rounded()) }
+    public static func refreshRate(_ id: CGDirectDisplayID) -> Int { Int((seen(id)?.refreshRate ?? 0).rounded()) }
+
+    /// The mode a display is in. When a display comes back after another was removed, macOS 27.0.1 stops naming any mode of the last
+    /// one in its list to this process, for as long as it runs, while other processes see them all. Its bounds stay right.
+    public static func seen(_ id: CGDirectDisplayID) -> ModeOffer? {
+        if let m = CGDisplayCopyDisplayMode(id) { return ModeOffer(width: m.width, height: m.height, pixelWidth: m.pixelWidth, refreshRate: m.refreshRate) }
+        let b = CGDisplayBounds(id).size
+        // Of the Mac's own and of strange displays nothing is known then, and nothing is changed.
+        guard b.width >= 16, CGDisplayVendorNumber(id) == horizonVendor || GlassesMatcher.isGlasses(vendor: CGDisplayVendorNumber(id)) else { return nil }
+        let scale = CGDisplayVendorNumber(id) == horizonVendor && CGDisplayModelNumber(id) == 2 ? 2 : 1
+        return ModeOffer(width: Int(b.width), height: Int(b.height), pixelWidth: Int(b.width) * scale, refreshRate: Double(screen(for: id)?.maximumFramesPerSecond ?? 0))
+    }
 
     public static func modes(of id: CGDirectDisplayID) -> [String] {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
@@ -73,9 +84,9 @@ public enum Displays {
 
     public static func snapshot() -> Snapshot {
         Snapshot(main: CGMainDisplayID(), entries: online().sorted().map { id in
-            let m = CGDisplayCopyDisplayMode(id)
+            let m = seen(id)
             return .init(id: id, bounds: CGDisplayBounds(id),
-                         mode: m.map { "\($0.pixelWidth)x\($0.pixelHeight)@\($0.refreshRate)" } ?? "?", mirrors: CGDisplayMirrorsDisplay(id))
+                         mode: m.map { "\($0.pixelWidth)x\($0.height * $0.pixelWidth / max(1, $0.width))@\($0.refreshRate)" } ?? "?", mirrors: CGDisplayMirrorsDisplay(id))
         })
     }
 
@@ -86,11 +97,17 @@ public enum Displays {
         return (modes, modes.map { ModeOffer(width: $0.width, height: $0.height, pixelWidth: $0.pixelWidth, refreshRate: $0.refreshRate) })
     }
 
+    /// A mode to switch to. Without `mode` this process cannot name it, see `seen`, and another one has to.
+    public struct Target {
+        public var offer: ModeOffer
+        var mode: CGDisplayMode?
+    }
+
     /// One change to several displays at once, so the screens blink once. `.forAppOnly` means
     /// WindowServer undoes it when the process ends, including after a crash.
     public struct Change {
         public var origins: [CGDirectDisplayID: CGPoint] = [:]
-        public var modes: [CGDirectDisplayID: CGDisplayMode] = [:]
+        public var modes: [CGDirectDisplayID: Target] = [:]
         public var unmirror: [CGDirectDisplayID] = []
         public init() {}
         public var isEmpty: Bool { origins.isEmpty && modes.isEmpty && unmirror.isEmpty }
@@ -102,25 +119,56 @@ public enum Displays {
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { throw SystemError("macOS would not start arranging displays.") }
         var result = CGError.success
         for id in change.unmirror where result == .success { result = CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay) }
-        for (id, mode) in change.modes where result == .success { result = CGConfigureDisplayWithDisplayMode(config, id, mode, nil) }
-        for (id, p) in change.origins where result == .success { result = CGConfigureDisplayOrigin(config, id, Int32(p.x), Int32(p.y)) }
+        let outside = change.modes.filter { $0.value.mode == nil }
+        for (id, t) in change.modes where result == .success { if let mode = t.mode { result = CGConfigureDisplayWithDisplayMode(config, id, mode, nil) } }
+        for (id, p) in change.origins where result == .success && outside[id] == nil { result = CGConfigureDisplayOrigin(config, id, Int32(p.x), Int32(p.y)) }
         guard result == .success else {
             CGCancelDisplayConfiguration(config)
             throw SystemError("macOS refused the display arrangement (error \(result.rawValue)).")
         }
         result = CGCompleteDisplayConfiguration(config, .forAppOnly)
         guard result == .success else { throw SystemError("macOS refused the display arrangement (error \(result.rawValue)).") }
+        for (id, t) in outside {
+            let p = change.origins[id] ?? CGDisplayBounds(id).origin, o = t.offer
+            let helper = Process()
+            helper.executableURL = Bundle.main.executableURL
+            helper.arguments = [helperFlag] + [Int(id), o.width, o.height, o.pixelWidth, Int(o.refreshRate.rounded()), Int(p.x), Int(p.y)].map(String.init)
+            // Not waited for: whoever arranges looks at what comes of it anyway.
+            try helper.run()
+        }
+    }
+
+    static let helperFlag = "--set-display"
+    /// What the app does instead of being the app when `apply` started it. For the login session, because a change for the app only
+    /// would end with this process; `restoreSaved` takes it back, and a monitor's ends with the monitor.
+    public static func helpIfAsked(_ arguments: [String] = CommandLine.arguments) {
+        guard arguments.count > 1, arguments[1] == helperFlag else { return }
+        let n = arguments.dropFirst(2).compactMap(Int.init)
+        guard n.count == 7, let id = CGDirectDisplayID(exactly: n[0]) else { exit(2) }
+        let (modes, offers) = offers(id)
+        guard let i = offers.firstIndex(where: { $0.width == n[1] && $0.height == n[2] && $0.pixelWidth == n[3] && (n[4] == 0 || abs($0.refreshRate - Double(n[4])) < 1) }) else { exit(3) }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { exit(4) }
+        guard CGConfigureDisplayWithDisplayMode(config, id, modes[i], nil) == .success, CGConfigureDisplayOrigin(config, id, Int32(n[5]), Int32(n[6])) == .success else {
+            CGCancelDisplayConfiguration(config)
+            exit(5)
+        }
+        exit(CGCompleteDisplayConfiguration(config, .forSession) == .success ? 0 : 6)
     }
 
     /// Returns displays to the arrangement the user saved. Changes nothing the user set.
     public static func restoreSaved() { CGRestorePermanentDisplayConfiguration() }
 
     /// The mode the glasses should run in, or nil if they are already in it or do not offer it.
-    public static func glassesMode(_ id: CGDirectDisplayID, calm: Bool = false) -> CGDisplayMode? {
-        let (modes, offers) = offers(id)
+    public static func glassesMode(_ id: CGDirectDisplayID, calm: Bool = false) -> Target? {
+        let (modes, offers) = offers(id), now = seen(id)
+        guard !modes.isEmpty else {
+            // Their own size, which every 1S offers at both rates. An ultrawide picture stays as it is.
+            guard let now, now.width == 1920, now.height == 1200, now.refreshRate != (calm ? 60 : 120) else { return nil }
+            return Target(offer: ModeOffer(width: 1920, height: 1200, pixelWidth: 1920, refreshRate: calm ? 60 : 120))
+        }
         guard let i = ModeChoice.glasses(offers, calm: calm) else { return nil }
-        let now = CGDisplayCopyDisplayMode(id)
-        return now?.width == modes[i].width && now?.height == modes[i].height && now?.refreshRate == modes[i].refreshRate ? nil : modes[i]
+        return now?.width == modes[i].width && now?.height == modes[i].height && now?.refreshRate == modes[i].refreshRate ? nil : Target(offer: offers[i], mode: modes[i])
     }
 }
 
@@ -146,7 +194,7 @@ extension Displays {
         let there = Set(online())
         var places: [UInt32: DisplayPlace] = [:]
         for id in ids where there.contains(id) {
-            if let m = CGDisplayCopyDisplayMode(id), m.width >= 16 { places[id] = DisplayPlace(bounds: CGDisplayBounds(id), pixelsWide: m.pixelWidth) }
+            if let m = seen(id), m.width >= 16 { places[id] = DisplayPlace(bounds: CGDisplayBounds(id), pixelsWide: m.pixelWidth) }
         }
         return places
     }
@@ -211,17 +259,22 @@ public final class ArrangementKeeper {
 public final class VirtualMonitors {
     public struct Request: Sendable {
         public var slot: Int, resolution: Resolution, shape: Shape, sharp: Bool
+        /// Not 0 when another monitor of this slot is still there: macOS shows only one of two with the same serial number.
+        var copy = 0
         public init(slot: Int, resolution: Resolution, shape: Shape = .normal, sharp: Bool) { (self.slot, self.resolution, self.shape, self.sharp) = (slot, resolution, shape, sharp) }
         public init(_ p: Placement, sharp: Bool) { self.init(slot: p.slot, resolution: p.resolution, shape: p.shape, sharp: sharp) }
     }
     private struct Made: @unchecked Sendable {
-        var slot: Int, shape: Shape, token: Int, display: HZVirtualDisplay
+        var slot: Int, shape: Shape, token: Int, copy: Int, display: HZVirtualDisplay
     }
 
     public private(set) var ids: [Int: CGDirectDisplayID] = [:]
     /// How long macOS took to answer for each monitor.
     public private(set) var answerTimes: [Int: String] = [:]
     private var displays: [Int: Made] = [:]
+    /// Still there, but another one has taken their slot.
+    private var retired: [Made] = []
+    public var everyID: Set<CGDirectDisplayID> { Set(ids.values).union(retired.map(\.display.displayID)) }
     private var lastToken = 0
     /// macOS took a monitor away without being asked.
     public var onLost: ((Int) -> Void)?
@@ -243,6 +296,24 @@ public final class VirtualMonitors {
             try await make(tuning.creation == .parallel ? new.map { [$0] } : [new])
             try await waitUntilListed(new.map(\.slot), poll: tuning.poll)
         }
+    }
+
+    /// Another monitor for the slot. The old one stays until `removeRetired`, so that the new one gets another place in macOS's list.
+    public func replace(_ request: Request, tuning: StartTuning = .current) async throws {
+        var r = request
+        if let old = displays[r.slot] {
+            r.copy = (old.copy + 1) % 8
+            retired.append(old)
+            displays[r.slot] = nil
+            ids[r.slot] = nil
+        }
+        try await create([r], tuning: tuning)
+    }
+
+    public func removeRetired(tuning: StartTuning = .current) async {
+        let old = retired
+        retired = []
+        await take(old, tuning)
     }
 
     /// Batches at the same time, the monitors within one after another.
@@ -296,13 +367,13 @@ public final class VirtualMonitors {
     private nonisolated static func make(_ r: Request, _ token: Int, for owner: VirtualMonitors?) throws -> Made {
         let (sizes, hiDPI) = offer(r)
         // An ultrawide one is another monitor to macOS, or it would remember the wrong size for the slot.
-        let serial = UInt32(r.slot + 1 + (r.shape == .ultrawide ? 100 : 0))
+        let serial = UInt32(r.slot + 1 + (r.shape == .ultrawide ? 100 : 0) + r.copy * 1000)
         // The pool, because a reference left in one would keep the monitor on after it was removed.
         return try autoreleasepool {
             let display = try HZVirtualDisplay(name: "Horizon \(r.slot + 1)", serial: serial, sizes: sizes, hiDPI: hiDPI, refreshRates: [60]) { [weak owner] in
                 MainActor.assumeIsolated { owner?.lost(r.slot, token) }
             }
-            return Made(slot: r.slot, shape: r.shape, token: token, display: display)
+            return Made(slot: r.slot, shape: r.shape, token: token, copy: r.copy, display: display)
         }
     }
 
@@ -326,32 +397,43 @@ public final class VirtualMonitors {
     }
 
     /// The mode change a monitor needs, or nil when it already has it.
-    public func modeChange(_ p: Placement, sharp: Bool) -> CGDisplayMode? {
+    public func modeChange(_ p: Placement, sharp: Bool) -> Displays.Target? {
         guard let id = ids[p.slot] else { return nil }
-        let (modes, offers) = Displays.offers(id)
+        let (modes, offers) = Displays.offers(id), now = Displays.seen(id)
+        guard !modes.isEmpty else {
+            guard let now, now.width != p.pointsWide || now.height != p.pointsHigh else { return nil }
+            return .init(offer: ModeOffer(width: p.pointsWide, height: p.pointsHigh, pixelWidth: p.pointsWide * (now.pixelWidth / now.width), refreshRate: 0))
+        }
         // A Mac that refuses the 2x size still gets the monitor, only less sharp. Without the wanted size at all it stays as it
         // opened: text of another size is better than no monitor.
         guard let i = ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: sharp) ?? ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: false) else { return nil }
-        let now = CGDisplayCopyDisplayMode(id)
-        return now?.width == modes[i].width && now?.pixelWidth == modes[i].pixelWidth ? nil : modes[i]
+        return now?.width == modes[i].width && now?.pixelWidth == modes[i].pixelWidth ? nil : .init(offer: offers[i], mode: modes[i])
     }
 
     /// macOS cannot turn one into the other: it has to be removed and made again.
     public func shape(slot: Int) -> Shape? { displays[slot]?.shape }
 
     /// What macOS really made, in pixels.
-    public func pixels(slot: Int) -> (Int, Int)? { ids[slot].flatMap(CGDisplayCopyDisplayMode).map { ($0.pixelWidth, $0.pixelHeight) } }
+    public func pixels(slot: Int) -> (Int, Int)? { ids[slot].flatMap(Displays.seen).map { ($0.pixelWidth, $0.height * $0.pixelWidth / $0.width) } }
 
-    public func removeAll(tuning: StartTuning = .current) async { await remove(Set(displays.keys), tuning: tuning) }
+    public func removeAll(tuning: StartTuning = .current) async {
+        await remove(Set(displays.keys), tuning: tuning)
+        await removeRetired(tuning: tuning)
+    }
 
     public func remove(_ slots: Set<Int>, tuning: StartTuning = .current) async {
-        let old = displays.values.filter { slots.contains($0.slot) }, gone = old.map(\.display.displayID)
+        let old = displays.values.filter { slots.contains($0.slot) }
         for slot in slots {
             displays[slot] = nil
             ids[slot] = nil
             answerTimes[slot] = nil
         }
+        await take(old, tuning)
+    }
+
+    private func take(_ old: [Made], _ tuning: StartTuning) async {
         guard !old.isEmpty else { return }
+        let gone = old.map(\.display.displayID)
         let batches = tuning.removal == .parallel ? old.map { [$0] } : [old]
         try? await limited(3, "macOS") {
             await withTaskGroup(of: Void.self) { group in

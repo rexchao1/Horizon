@@ -104,8 +104,17 @@ monitors are listed, starts the streams meanwhile, and compares with the plan: i
 runs, and for a few seconds afterwards an override is put right. macOS makes monitors one after another, a quarter second each, so only the one
 straight ahead is made before the session runs. The others fade in as they come, while the picture still follows the head and a stall cannot be seen. After three tries what macOS wants is accepted.
 
-macOS has a reported fault (FB17797423) where displays created again in one process confuse capture. The live check
-creates them repeatedly to look for it. If it shows, run each session in a helper process.
+**macOS 27.0.1 mixes displays up after one goes and another comes** (28 December 2026, seen in small programs without Horizon; probably FB17797423).
+Its list is filled by place: after a removal the later displays move down, and the next new one lands in a place a living display once had. Then:
+
+- *In every running process* the last display before the new one has no modes any more (`CGDisplayCopyDisplayMode` is nil); its bounds stay right. New processes
+  see everything. So `Displays.seen` falls back to the bounds, and `Displays.apply` starts the app once more with `--set-display` for such a display.
+- *For screen recording, in new processes too*, a stream of the new display shows a neighbour's picture. No filter or setting helps, `replayd` cannot be
+  restarted, and stopping and starting Horizon does not help. Screenshots are right. So each new stream must show a `Marker` before its monitor is shown; if it
+  does not, another monitor is made for the slot, in the next place, and the wrong one removed after that. The copy needs another serial number: of two with the
+  same one macOS shows only one. A helper process would not help.
+
+It takes unplugged glasses, or a monitor removed and another added. A film of the glasses' own display is wrong then too, which only matters to `scripts/eval.sh`.
 
 **A wrong size crashes the whole Mac session.** WindowServer drops modes it finds too small beside the others; if the first one, in which a display opens,
 is among them, it dies, every app loses its windows' server and only a restart helps. It happened on 28 December 2026 with 3840 × 1080 before 1920 × 1200 at 1×.

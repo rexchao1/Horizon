@@ -5,7 +5,7 @@
 #       HORIZON_OUTPUT=queued compares with macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
 #   scripts/eval.sh --uses-my-displays simulated look=1
 #       On simulated glasses: adds, removes, pauses... while filming, and finds blinks and jumps. Stills in build/look.
-#       look=2: other refresh rate, glasses unplugged and back, another screen beside them, Anchor.
+#       look=2: other refresh rate, glasses unplugged and back, another screen beside them, Anchor. look=3: only unplugged and back.
 #   scripts/eval.sh --uses-my-displays simulated start=2         how long starting takes; HORIZON_TRY="listedQuiet=0;fade=0" compares
 #   scripts/eval.sh --uses-my-displays simulated [monitors=...]   the first one without glasses; its times mean little.
 # Takes over the displays, so runs queue up, and each waits until nobody has touched the Mac for two minutes (NOW=1 does not).

@@ -128,7 +128,7 @@ final class Session {
 
     /// For an evaluation that waits in vain.
     var state: String {
-        "\(phase), glasses \(glasses.map { "\($0.id) \($0.pixelsWide)x\($0.pixelsHigh)" } ?? "none"), window on \(window.map { "\($0.displayID)" } ?? "none"), mode \(scene.trackingMode)"
+        "\(phase), glasses \(glasses.map { "\($0.id) \($0.pixelsWide)x\($0.pixelsHigh)" } ?? "none"), window \(window.map(\.state) ?? "none"), mode \(scene.trackingMode)"
             + "\(resizing != nil ? ", resizing" : "")\(resuming != nil ? ", resuming" : "")\(switches > 0 ? ", switching" : ""), waiting \(scene.waiting.sorted()) \(desk.isWaiting)"
             + ", monitors \(monitors.ids.keys.sorted()), arranged \(arranged == resolutions), motion \(pose.isReady) \(Int(min(pose.age, 99) * 1000)) ms, advice \(advice ?? "none")"
     }
@@ -385,11 +385,11 @@ final class Session {
         remembered.removeAll { monitors.ids[$0.slot] != nil }
     }
 
-    private var ownDisplays: Set<CGDirectDisplayID> { Set(Displays.online()).subtracting(monitors.ids.values).subtracting(glasses.map { [$0.id] } ?? []) }
+    private var ownDisplays: Set<CGDirectDisplayID> { Set(Displays.online()).subtracting(monitors.everyID).subtracting(glasses.map { [$0.id] } ?? []) }
 
     /// The displays the monitors go around, and where they go.
     private func planArrangement() -> (real: [CGDirectDisplayID], anchor: CGDirectDisplayID?, shift: CGPoint, plan: Arrangement.Plan) {
-        let ours = Set(monitors.ids.values)
+        let ours = monitors.everyID
         let real = Displays.online().filter { !ours.contains($0) && $0 != glasses?.id && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
         // The Mac's own screen is the anchor whatever macOS currently calls the main display. There is none with the lid
         // closed: then a monitor becomes the main display.
@@ -403,7 +403,7 @@ final class Session {
 
     private func arrange() async throws {
         let placements = scene.layout.placements.filter { monitors.ids[$0.slot] != nil }
-        let ours = Set(monitors.ids.values)
+        let ours = monitors.everyID
         if let g = glasses?.id {
             // Whichever of the two mirrors the other. Apart first, because until then both report the same place.
             let mirrors = Displays.online().filter { d in !ours.contains(d) && (d == g ? CGDisplayMirrorsDisplay(d) != 0 : CGDisplayMirrorsDisplay(d) == g) }
@@ -421,7 +421,7 @@ final class Session {
         }
         let (real, anchor, shift, plan) = planArrangement()
         if anchor == nil, glasses == nil { throw SystemError("This Mac has no screen on.") }
-        var change = Displays.Change(), modes: [CGDirectDisplayID: CGDisplayMode] = [:]
+        var change = Displays.Change(), modes: [CGDirectDisplayID: Displays.Target] = [:]
         func bounds(_ id: CGDirectDisplayID) -> CGRect { CGDisplayBounds(id).offsetBy(dx: -shift.x, dy: -shift.y) }
         if shift != .zero { for d in real { change.origins[d] = bounds(d).origin } }
         for p in placements {
@@ -441,9 +441,9 @@ final class Session {
         }
         change.modes = modes
         // What it should look like then. The Mac's own displays are to stay where they are.
-        var expected = Displays.places(ours.union(real).union(glasses.map { [$0.id] } ?? []))
+        var expected = Displays.places(Set(monitors.ids.values).union(real).union(glasses.map { [$0.id] } ?? []))
         for id in expected.keys {
-            if let mode = modes[id] { expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: mode.width, height: mode.height), pixelsWide: mode.pixelWidth) }
+            if let mode = modes[id]?.offer { expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: mode.width, height: mode.height), pixelsWide: mode.pixelWidth) }
             expected[id]!.bounds.origin = change.origins[id] ?? bounds(id).origin
         }
         changedDisplays = true
@@ -491,6 +491,7 @@ final class Session {
                         try await group.waitForAll()
                     }
                 } else { for (slot, id) in missing { try await startCapture(slot, id, content) } }
+                try await replaceMistaken()
                 return try Task.checkCancellation()
             } catch {
                 guard !Task.isCancelled, CACurrentMediaTime() < giveUp else { throw error }
@@ -521,7 +522,57 @@ final class Session {
         try await c.start(displayID: id, content: content)
         captures[slot] = c
         policy.forget(slot)
+        mistaken.remove(slot)
+        if !(await shows(slot, id, c, pixels)), captures[slot] === c { mistaken.insert(slot) }
     }
+
+    /// Whether the stream shows its own monitor, see `Marker`. Yes also when that cannot be told.
+    private func shows(_ slot: Int, _ id: CGDirectDisplayID, _ c: MonitorCapture, _ pixels: (Int, Int)) async -> Bool {
+        let marker = Marker(on: id)
+        desk.ask(slot, for: marker.colours, pixels)
+        defer { marker.close(); desk.stopAsking(slot) }
+        let end = CACurrentMediaTime() + 2
+        var first: Double?
+        while !desk.answer(slot).seen {
+            let now = CACurrentMediaTime()
+            if first == nil, c.statistics.frames > 0 { first = now }
+            if let first, now - first > 0.6 { return false }
+            guard now < end, !Task.isCancelled, !c.hasEnded else { return true }
+            marker.follow()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        marker.close()
+        let gone = CACurrentMediaTime() + 0.5
+        while !desk.answer(slot).clean, CACurrentMediaTime() < gone, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        return true
+    }
+
+    /// Another monitor in place of each whose stream shows a wrong one. It gets a later place in macOS's list, because the wrong one
+    /// stays until the new one is seen to be right.
+    private func replaceMistaken() async throws {
+        guard !mistaken.isEmpty else { return }
+        for slot in mistaken.sorted() {
+            guard let p = scene.layout.placements.first(where: { $0.slot == slot }), let old = monitors.ids[slot] else { mistaken.remove(slot); continue }
+            startTimes.mark("macOS recorded another monitor for \(slot + 1)", at: CACurrentMediaTime())
+            remembered += await Windows.remember(on: [slot: old])
+            for _ in 0..<3 where mistaken.contains(slot) {
+                if let c = captures.removeValue(forKey: slot) { await c.stop() }
+                try await monitors.replace(.init(p, sharp: sharp), tuning: tuning)
+                guard let id = monitors.ids[slot] else { break }
+                try await startCapture(slot, id, SCShareable.content())
+            }
+            if mistaken.remove(slot) != nil { advice = "macOS shows the picture of another monitor for monitor \(slot + 1). Unplug the glasses and start again." }
+        }
+        await monitors.removeRetired(tuning: tuning)
+        monitorIDs = monitors.ids
+        watch?.monitors = Set(monitors.ids.values)
+        try await arrange()
+        matchPixels()
+        putWindowsBack()
+        startTimes.mark("right ones instead", at: CACurrentMediaTime())
+    }
+    /// Slots whose stream was seen to show something else.
+    private var mistaken: Set<Int> = []
 
     /// The monitors' real sizes, after macOS changed them.
     private func matchPixels() { for (slot, c) in captures { if let p = monitors.pixels(slot: slot) { c.setPixels(p); desk.expect(slot, p) } } }
@@ -665,6 +716,11 @@ final class Session {
                 await window?.appear(over: 0.15)
                 try await arrange()
                 try await Displays.waitUntilQuiet(500, limit: 3000, poll: 20)
+                // macOS puts the monitors back to their first size when the glasses go, and may do it again as they return.
+                for _ in 0..<2 where scene.layout.placements.contains(where: { monitors.modeChange($0, sharp: sharp) != nil }) && !isMissingGlasses {
+                    try await arrange()
+                    try await Displays.waitUntilQuiet(300, limit: 2000, poll: 20)
+                }
                 // AppKit hears of it last.
                 let listed = CACurrentMediaTime() + 2
                 while !isMissingGlasses, Displays.screen(for: glasses!.id) == nil, CACurrentMediaTime() < listed { try await Task.sleep(for: .milliseconds(20)) }
@@ -878,6 +934,7 @@ final class Session {
                 defer { revivals[slot] = nil }
                 guard let content = try? await SCShareable.content(), !Task.isCancelled else { return }
                 try? await startCapture(slot, id, content)
+                if mistaken.contains(slot) { try? await replaceMistaken() }
                 if n >= 5, captures[slot] != nil { advice = nil }
             }
         }
@@ -1075,6 +1132,7 @@ final class Session {
     var arrangementHolds: Bool { keeper.isAsPlanned }
     var tuningDescription: String { tuning.description }
 
+    func brightness(of slot: Int) -> Double? { desk.brightness(of: slot) }
     var captureStatistics: [Int: MonitorCapture.Statistics] { captures.mapValues(\.statistics) }
 
     /// `onlyNew`: those whose monitor has another shape now.

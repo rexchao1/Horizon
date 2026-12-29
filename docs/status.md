@@ -10,17 +10,17 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 1 | One real virtual monitor: created, captured, removed | **Verified** | Live |
 | 2 | Four at once, 1920 × 1200 at 2×; each stream shows its own monitor | **Verified** | Live, by colour |
 | 3 | Displays exactly as before after stop, stop during start, quit, `kill`, `kill -9` | **Verified** | Live |
-| 4 | Started again in the same process | **Verified** | Live. macOS fault FB17797423 did not appear |
+| 4 | Started again in the same process | **Verified** | Live |
 | 5 | Focus, pointer jump, shortcuts, changing resolution while running | **Verified** | Live |
 | 6 | Drawing: sharp focus, right places, one-point lines intact | **Verified** offscreen | Render tests, stills viewed |
 | 7 | Head tracking maths | **Verified** on about half a minute of recorded motion from another One-series unit, and simulation | Tests |
 | 8 | Glasses found, 1920 × 1200 signal, output window | **Verified** | Worn |
 | 9 | Motion from the 1S; monitors stay put | Shake with a still head 0.2 to 0.3 pixels, was 0.8; head to picture 5 to 6 ms, was 33. **Measured on the 1S with a replayed head; not yet worn since.** Worn before that: no arcs, but small fast shakes | `scripts/eval.sh`; decisions.md 1 |
-| 9a | Adding, removing, resizing, other text size, ultrawide monitor, other layout while running | **Live on simulated glasses** without blinks or jumps; the layout change and focus still had jumps | `scripts/eval.sh` with `look=1` |
-| 9b | Fades, pause, looking away, low heat, starting with the lid closed | Most ran live on simulated glasses on 28 December. Start, focus and low heat each cut in one picture, and glasses that came back were never seen; all rewritten since, offline. **The new versions have never run live** | `look=1`, `look=2`; `FilmTests`, `LookAwayTests`, `WatchTests` |
+| 9a | Adding, removing, resizing, other text size, ultrawide monitor, other layout while running | **Live on simulated glasses** without blinks or jumps. What `look=1` still reports was looked at: another app's black pill at the top of new monitors, and the simulated head's first quick step | `scripts/eval.sh` with `look=1` |
+| 9b | Fades, pause, looking away, low heat, starting with the lid closed | **Live on simulated glasses**, 28 December: fades, pause, glance, looking away, low heat, unplugged and back, Anchor, stop. Lid closed: never live | `look=1`, `look=2`; `FilmTests`, `LookAwayTests`, `WatchTests` |
 | 9c | The pointer's way follows a layout change; opening the lid; glasses that come back mirrored; ending when macOS's display service hangs | Rules tested, the session's part **never run** | `SessionRulesTests`, `WatchTests` |
 | 10 | Held by the X1's own anchor: one monitor, or two in Ultrawide | Drawing tested; **not tested on the glasses** | Tests; hardware test 5 |
-| 11 | Unplugging and plugging in, sleep and wake | Unplugging ran on simulated glasses, coming back failed there and was changed since; sleep never live | Hardware test 7 |
+| 11 | Unplugging and plugging in, sleep and wake | **Live on simulated glasses**: all monitors keep their size and show themselves, also when one is removed and added, or Horizon started again, after that. On the 1S and sleep: never | `look=3`; decisions.md 4 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
 | 12a | The glasses' settings: read, set, borrow, put back after stop, lost connection and `kill -9`; without a session too | Tested against a simulated 1S. On the 1S only reading, and writing the switch-off time. **Screen size and distance never seen on a 1S** | `scripts/test.sh`; `horizon-probe settings` |
 | 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |
@@ -30,7 +30,7 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 16 | Text enhancement (⌃⌥E) | New filter, measured offscreen, light and dark. Not yet judged in the glasses | `horizon-probe text --out DIR` |
 | 17 | Interface: layouts, map, glasses controls, menu bar panel | Every state drawn and viewed; layouts, snapping, making room, old files and undo tested. With real mouse and key events, glasses idle: layout tiles, adding, removing, dragging, snapping, corners, Size, text size and undo **verified**. **Not run yet**: anything while a session runs, glasses controls, sound, the menu bar panel, Settings, the smallest window, Tab | `--render-ui`; tests; `scripts/check-ui.sh` (parts `tiles` to `size` have run, the others never) |
 | 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen. On by default, a guess: whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
-| 19 | Softer white pages, large text as the default | Drawing **verified** offscreen. **Monitors opening at 1920 and switching to 1440 points never run live** | Render tests |
+| 19 | Softer white pages, large text as the default | Drawing **verified** offscreen. Opening at 1920 and switching to 1440 points **verified** live | Render tests; `scripts/check-displays.sh` |
 
 ## Measured
 
@@ -40,7 +40,8 @@ the app. The tool redraws at up to 120 a second even when nothing changes; the a
 | | Result | Goal |
 | --- | --- | --- |
 | Memory, tool with four monitors | 236 to 245 MB, was about 585 | Half: **met** |
-| Start, four monitors, app | 1.96 to 2.32 s, was 3.8 to 4.1 | Under 1.0 s: **not met** |
+| Start, app: first monitor, without glasses | 0.89 to 1.11 s | Under 1.0 s: about met |
+| Start, app: first monitor, simulated glasses; all four | 1.6 s; 3.7 to 4.1 s | Under 1.0 s: **not met** |
 | Start, one monitor, tool | 0.39 s | |
 | One monitor in view | 58 to 59 pictures a second | 55: **met** |
 | All four moving at once | Five of eight readings 58 to 59 or 54; the others 30, 37 and 39 | 55 each: **not met** |

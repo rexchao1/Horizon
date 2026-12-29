@@ -7,6 +7,8 @@ import SwiftUI
 struct HorizonApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
+    init() { Displays.helpIfAsked() }
+
     var body: some Scene {
         Window("Horizon", id: "main") {
             if let model = delegate.model { MainView(model: model) } else { Text(delegate.failure ?? "").padding(40) }

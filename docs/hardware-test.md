@@ -12,8 +12,7 @@ probe=build/Horizon.app/Contents/MacOS/horizon-probe
 These use the Mac's displays, so ask first and have open work saved. Each films and judges itself; stop at the first crash.
 
 1. `scripts/check-displays.sh --changes-my-displays`
-2. `scripts/eval.sh --uses-my-displays simulated start=2`, then the same with `look=1`, then `look=2`.
-   Never run before: the start's fade, "one above the other", a glance, the return after unplugging, and the Anchor steps.
+2. `scripts/eval.sh --uses-my-displays simulated start=2`, then the same with `look=1`, `look=2`, `look=3`. All done on 28 December.
 3. `scripts/check-ui.sh`, the parts after `size`.
 4. With the glasses: `scripts/eval.sh --uses-my-displays real`; plug them out and in, extended and mirrored; leave them out for over 30 s; close and open the
    lid; Pause while starting; Stop while paused; `kill -9` with Low heat on, then compare `horizon-probe settings` with before.

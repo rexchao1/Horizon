@@ -50,9 +50,12 @@ final class GlassesWindow: NSWindow {
         }
         alphaValue = 1
     }
-    private var isOnScreen: Bool {
-        let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowNumber)) as? [[String: Any]]
-        return list?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
+    private var isOnScreen: Bool { known[kCGWindowIsOnscreen as String] as? Bool ?? false }
+    /// What macOS itself knows of the window, which can differ from what AppKit believes.
+    private var known: [String: Any] { (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowNumber)) as? [[String: Any]])?.first ?? [:] }
+    var state: String {
+        let b = (known[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        return "on \(displayID) at \(b.map { "\($0)" } ?? "?") for AppKit \(frame) alpha \(alphaValue) for macOS \(known[kCGWindowAlpha as String] ?? "?") on screen \(isOnScreen)"
     }
 
     /// Where the display now is, counted from the top left of the main one as macOS itself does.

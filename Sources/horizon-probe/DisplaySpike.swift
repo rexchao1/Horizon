@@ -58,7 +58,7 @@ final class DisplaySpike {
                 if let m = monitors.modeChange(Placement(slot: slot, yaw: 0, pitch: 0), sharp: hiDPI) {
                     change.modes[id] = m
                     modesChanged = true
-                    expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: m.width, height: m.height), pixelsWide: m.pixelWidth)
+                    expected[id] = DisplayPlace(bounds: CGRect(x: 0, y: 0, width: m.offer.width, height: m.offer.height), pixelsWide: m.offer.pixelWidth)
                     print("  Monitor \(slot + 1) opened in another mode; changing it")
                 }
                 expected[id]?.bounds.origin = plan.origins[slot]!

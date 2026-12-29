@@ -84,6 +84,7 @@ struct Evaluation {
     /// Stills go to build/look. Needs the simulated glasses: filming real ones changes how macOS drives them.
     /// Steps where the picture as a whole moves or fades are judged by its pace, the others place by place.
     /// 1: everything the user does. 2: what happens to the glasses: other refresh rate, unplugged, a screen beside them, Anchor.
+    /// 3: only from unplugged on.
     private func look(_ before: Displays.Snapshot, _ kind: String) async {
         let folder = URL(fileURLWithPath: "build/look", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -101,9 +102,10 @@ struct Evaluation {
             return true
         }
         guard await point() else { print("FAIL cannot film"); exit(1) }
+        let firstFilmed = filmed
         func say(_ ok: Bool, _ what: String) {
             print("\(ok ? "PASS" : "FAIL") \(what)")
-            if !ok { failed += 1; print("     \(session.state)") }
+            if !ok { failed += 1; print("     \(session.state)\n\(Displays.snapshot())") }
         }
         func step(_ name: String, _ seconds: Double = 1.5, black: Bool? = false, moving: Bool = false, _ act: () -> Void, _ done: () -> Bool = { true }) async {
             film.startOver(moving: moving)
@@ -120,13 +122,16 @@ struct Evaluation {
             say(ok, "\(name): \(blinks.count) blinks, \(jumps.count) jumps"
                 + (events.first.map { " (first after \(Int(($0.time - film.began) * 1000)) ms, \($0.cells) of 160 places)" } ?? "")
                 + (arrived ? "" : ", NEVER GOT THERE") + ", light \(String(format: "%.3f", light)), \(frames) new pictures, cpu \(Int(cpu))%")
-            if let e = events.first { print("     " + film.pace(around: e.time)) }
+            if let e = events.first {
+                print("     " + film.pace(around: e.time))
+                film.saveStrip(around: e.time, folder.appendingPathComponent(kind + "-" + name.replacingOccurrences(of: " ", with: "-") + "-event.png"))
+            }
             film.save(folder.appendingPathComponent(kind + "-" + name.replacingOccurrences(of: " ", with: "-") + ".png"))
         }
         func change(_ slot: Int, _ edit: (inout Placement) -> Void) { var p = model.layout.placements.first { $0.slot == slot }!; edit(&p); model.update(p) }
         func all() -> Bool { session.isSettled && session.monitorIDs.count == model.layout.placements.count }
 
-        if kind == "2" { model.selectLayout(MonitorLayout.threeAndTop.id) }
+        if kind != "1" { model.selectLayout(MonitorLayout.threeAndTop.id) }
         await step("start", 3, moving: true) { model.start() } _: { session.phase == .running && !session.scene.isPlacing && all() }
         guard session.phase == .running else { print("FAIL did not start: \(session.phase) \(session.advice ?? "")"); await session.stopAndWait(); exit(1) }
         print("     \(session.startTimes) | made in \(session.monitorAnswerTimes)")
@@ -136,6 +141,7 @@ struct Evaluation {
             await step("add another") { model.addMonitor() } _: { all() }
             await step("remove one") { model.removeMonitor(model.layout.placements.last!.slot) } _: { all() }
             await step("remove and add at once", 2) { model.addMonitor(); model.removeMonitor(1); model.addMonitor() } _: { all() }
+            await monitorsShowTheirOwn(say)
             await step("bigger", 1, moving: true) { change(0) { $0.width *= 1.2 } }
             await step("other resolution") { change(0) { $0.resolution = .comfortable } } _: { all() }
             await step("ultrawide", moving: true) { change(0) { $0.reshape(.ultrawide) } } _: { all() }
@@ -174,6 +180,7 @@ struct Evaluation {
             session.link.nod(to: 0)
             try? await Task.sleep(for: .seconds(1))
         } else {
+          if kind == "2" {
             // What the simulated glasses say of themselves, not what the interface shows.
             func inGlasses(_ s: ControlWire.Setting) -> Int? { model.glassesState.settings[s] }
             _ = await until(5) { inGlasses(.brightness) != nil && inGlasses(.tint) != nil }
@@ -194,20 +201,73 @@ struct Evaluation {
             }
             await step("a screen beside them comes and goes", 2) { Simulator.say("screen 4") } _: { true }
             _ = await until(8) { all() && Displays.online().count == before.entries.count + session.monitorIDs.count }
+          }
             await step("glasses unplugged", 0.2, black: nil) { Simulator.say("unplug 3") } _: { if case .waitingForGlasses = session.phase { true } else { false } }
             let kept = session.monitorIDs
             say(await until(15) { session.phase == .running && session.isShowing }, "and back, with a picture")
             say(session.monitorIDs == kept, "the monitors stayed meanwhile")
+            // A film begun at once shows the desktop under Horizon's window for good, unlike a screenshot by another process.
+            try? await Task.sleep(for: .seconds(1.5))
             say(await point(), "filming the new display")
+            for p in model.layout.placements {
+                let size = session.monitorIDs[p.slot].map { CGDisplayBounds($0).size }
+                say(size == CGSize(width: p.pointsWide, height: p.pointsHigh), "monitor \(p.slot + 1) has its size again")
+            }
+            await monitorsShowTheirOwn(say)
+            for id in session.monitorIDs.values { Busy.open(on: id) }
+            try? await Task.sleep(for: .seconds(0.5))
+            let had = session.captureStatistics.mapValues(\.frames)
+            try? await Task.sleep(for: .seconds(1))
+            let has = session.captureStatistics.mapValues(\.frames)
+            print("     pictures of each monitor in a second: \(has.map { "\($0.key + 1): \($0.value - (had[$0.key] ?? 0))" }.sorted())")
             await step("after that", 1.5) {}
             await step("anchor on in the glasses", 1.5) { Simulator.say("set 10404 1") } _: { session.scene.trackingMode == .steady && session.isSettled }
             await step("next monitor held", 1) { session.focus(1) }
             await step("anchor off", 1.5) { Simulator.say("set 10404 0") } _: { session.scene.trackingMode == .around && session.isSettled }
+            await step("remove one after that") { model.removeMonitor(3) } _: { all() }
+            await step("add one after that") { model.addMonitor() } _: { all() }
+            print("     \(session.startTimes)")
+            await monitorsShowTheirOwn(say)
+            print("     again, as after unplugging and starting once more")
+            await session.stopAndWait()
+            model.start()
+            say(await until(15, all), "starts again: \(session.startTimes)")
+            await monitorsShowTheirOwn(say)
         }
         await step("stop", 0, black: nil, moving: true) { model.stop() } _: { !session.isActive }
         await camera?.stop()
-        say(await until(5) { Displays.snapshot() == before }, "displays exactly as before")
+        // Simulated glasses that were unplugged come back as another display to macOS.
+        func same() -> Bool {
+            var now = Displays.snapshot()
+            for i in now.entries.indices where now.entries[i].id == filmed { now.entries[i].id = firstFilmed ?? 0 }
+            return now == before
+        }
+        say(await until(5, same), "displays exactly as before")
         exit(failed == 0 ? 0 : 1)
+    }
+
+    /// Whether what the session shows for each monitor is that monitor: each gets another grey.
+    private func monitorsShowTheirOwn(_ say: (Bool, String) -> Void) async {
+        let ids = session.monitorIDs.sorted { $0.key < $1.key }
+        var windows: [NSWindow] = []
+        func grey(_ slot: Int) -> Double { 0.2 + 0.2 * Double(slot) }
+        for (slot, id) in ids {
+            let b = CGDisplayBounds(id), g = grey(slot)
+            let w = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+            w.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
+            w.isReleasedWhenClosed = false
+            w.backgroundColor = NSColor(srgbRed: g, green: g, blue: g, alpha: 1)
+            w.setFrame(NSRect(x: b.minX, y: CGDisplayBounds(CGMainDisplayID()).height - b.maxY, width: b.width, height: b.height), display: true)
+            w.orderFrontRegardless()
+            windows.append(w)
+        }
+        try? await Task.sleep(for: .milliseconds(700))
+        for (slot, id) in ids {
+            let seen = session.brightness(of: slot)
+            say(seen.map { abs($0 - grey(slot)) < 0.05 } ?? false, "monitor \(slot + 1) shows itself (\(id)): \(seen.map { String(format: "%.2f", $0) } ?? "nothing"), is \(String(format: "%.2f", grey(slot)))")
+        }
+        for w in windows { w.orderOut(nil) }
+        try? await Task.sleep(for: .milliseconds(300))
     }
 
     private func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
@@ -234,12 +294,15 @@ private final class Film: @unchecked Sendable {
     var result: ([BlinkFinder.Event], Int) { lock.withLock { (finder.events, frames) } }
     /// How bright the last picture is on the whole.
     var light: Double { lock.withLock { brightness } }
+    /// Every picture, small, so that a fault can be looked at.
+    private var small: [(time: Double, picture: [UInt8])] = []
+    private static let smallSize = (240, 150)
     private var brightness = 0.0, means: [(time: Double, light: Float)] = []
     /// When each picture near that time was shown and how bright it was, to see what kind of fault it is.
     func pace(around time: Double) -> String {
         lock.withLock { means.filter { abs($0.time - time) < 0.12 }.map { String(format: "%.0f:%.3f", ($0.time - began) * 1000, $0.light) }.joined(separator: " ") }
     }
-    func startOver(moving: Bool) { lock.withLock { finder = BlinkFinder(moving: moving); means = []; frames = 0; began = CACurrentMediaTime() } }
+    func startOver(moving: Bool) { lock.withLock { finder = BlinkFinder(moving: moving); means = []; small = []; frames = 0; began = CACurrentMediaTime() } }
 
     func add(_ b: CVPixelBuffer, at time: Double) {
         CVPixelBufferLockBaseAddress(b, .readOnly)
@@ -257,7 +320,22 @@ private final class Film: @unchecked Sendable {
             }
         }
         let mean = cells.reduce(0, +) / 160
-        lock.withLock { brightness = Double(mean); finder.add(cells, at: time); means.append((time, mean)); frames += 1; last = b }
+        let (sw, sh) = Self.smallSize
+        var tiny = [UInt8](repeating: 0, count: sw * sh)
+        for y in 0..<sh { for x in 0..<sw { tiny[y * sw + x] = p[y * h / sh * row + x * w / sw * 4 + 1] } }
+        lock.withLock { brightness = Double(mean); finder.add(cells, at: time); means.append((time, mean)); small.append((time, tiny)); frames += 1; last = b }
+    }
+
+    /// The two pictures before that time and the six from it on, below each other in two columns.
+    func saveStrip(around time: Double, _ url: URL) {
+        let all = lock.withLock { small }
+        guard let i = all.firstIndex(where: { $0.time >= time }) else { return }
+        let some = Array(all[max(0, i - 2)..<min(all.count, i + 6)]), (w, h) = Self.smallSize
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w * 2, pixelsHigh: h * 4, bitsPerSample: 8, samplesPerPixel: 1, hasAlpha: false,
+                                         isPlanar: false, colorSpaceName: .deviceWhite, bytesPerRow: w * 2, bitsPerPixel: 8), let to = rep.bitmapData else { return }
+        memset(to, 90, w * 2 * h * 4)
+        for (k, s) in some.enumerated() { for y in 0..<h { for x in 0..<w { to[(k / 2 * h + y) * w * 2 + k % 2 * w + x] = s.picture[y * w + x] } } }
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
     func save(_ url: URL) {

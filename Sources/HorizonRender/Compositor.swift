@@ -40,7 +40,7 @@ private final class Picture: @unchecked Sendable {
     let full: MTLTexture
     let smaller: Smaller
     private let wrapper: CVMetalTexture
-    private let surface: CVPixelBuffer
+    fileprivate let surface: CVPixelBuffer
     private let spares: Spares
 
     init(full: MTLTexture, wrapper: CVMetalTexture, surface: CVPixelBuffer, smaller: Smaller, spares: Spares) {
@@ -261,6 +261,14 @@ public final class Compositor: @unchecked Sendable {
     /// Shows a small picture low in the view, one of its pixels to one glasses pixel.
     public func setNote(_ image: CGImage?) {
         if let image { update(slot: Self.noteSlot, image: image) } else { removePicture(slot: Self.noteSlot) }
+    }
+
+    /// How bright the middle of a picture is, 0 to 1. For checks.
+    public func brightness(slot: Int) -> Double? {
+        guard let b = lock.withLock({ pictures[slot] })?.surface, CVPixelBufferLockBaseAddress(b, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let row = CVPixelBufferGetBytesPerRow(b), at = CVPixelBufferGetHeight(b) / 2 * row + CVPixelBufferGetWidth(b) / 2 * 4
+        return CVPixelBufferGetBaseAddress(b).map { Double($0.assumingMemoryBound(to: UInt8.self)[at + 1]) / 255 }
     }
 
     public func removePicture(slot: Int) {
