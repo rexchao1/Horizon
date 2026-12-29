@@ -5,13 +5,15 @@ import ScreenCaptureKit
 
 /// When macOS takes a picture for the glasses, and how surely, for ways of handing it over without tearing. Uses the glasses' display, not the app.
 ///
-///     horizon-probe hand-over path|latch|sync|look --uses-my-displays [--on NAME]
+///     horizon-probe hand-over path|sync --uses-my-displays [--on NAME]
 ///     horizon-probe hand-over check       whether the test pictures are read back rightly; offscreen
 ///
-/// `path` and `latch` cover the glasses with a test picture and read back what macOS made of it by recording that display, as Horizon itself records
+/// `path` covers the glasses with a test picture and reads back what macOS made of it by recording that display, as Horizon itself records
 /// others; so the recording dot is there, as in the app. `sync` records the Mac's screen for the same reason. In the second half something moves there.
-/// `look` is for a wearer: nothing is recorded and every part shows the same moving bar, which is broken where the output tears.
 /// Windows only, nothing to put back, and it ends by itself within a minute.
+///
+/// Two parts are gone for good: they let the GPU write into surfaces on screen or queued for it, which froze both displays (docs/decisions.md 1).
+/// A surface is written once, before it is handed over, and never again.
 @MainActor enum HandOver {
     nonisolated static let wide = 1920, high = 1200
 
@@ -20,8 +22,8 @@ import ScreenCaptureKit
         // The moving window, in a process of its own, as another app would be.
         if what == "mover" { return mover() }
         if what == "check" { return check() }
-        guard ["path", "latch", "sync", "look"].contains(what), flag("uses-my-displays") else {
-            print("horizon-probe hand-over path|latch|sync|look --uses-my-displays    Covers the glasses for up to a minute.")
+        guard ["path", "sync"].contains(what), flag("uses-my-displays") else {
+            print("horizon-probe hand-over path|sync --uses-my-displays    Covers the glasses for up to a minute.")
             exit(2)
         }
         // Whatever happens below.
@@ -32,16 +34,14 @@ import ScreenCaptureKit
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
         let name = option("on") ?? "XREAL"
         guard let screen = NSScreen.screens.first(where: { $0.localizedName.contains(name) }) else { print("No display called \(name)."); exit(1) }
-        if what != "look", !CGPreflightScreenCaptureAccess() { print("Not allowed to record the screen: run it from where Horizon's checks run."); exit(1) }
+        if !CGPreflightScreenCaptureAccess() { print("Not allowed to record the screen: run it from where Horizon's checks run."); exit(1) }
         print("\(screen.localizedName), \(screen.maximumFramesPerSecond) refreshes a second\(screen.maximumFramesPerSecond == 120 ? "" : ": NOT 120, so this says little about the app")")
         let stage = Stage(screen)
         Task { @MainActor in
             do {
                 switch what {
                 case "path": try await path(stage)
-                case "latch": try await latch(stage)
-                case "sync": try await sync(stage)
-                default: await look(stage)
+                default: try await sync(stage)
                 }
             } catch { print("FAILED: \(error.localizedDescription)") }
             stage.end()
@@ -200,33 +200,6 @@ import ScreenCaptureKit
         await reader.stop()
     }
 
-    /// Pictures queued with display sync, and written into again and again until long after. Read back: the last write that still counted.
-    private static func latch(_ stage: Stage) async throws {
-        let reader = Reader(), writer = try Writer(stage.metal(sync: true))
-        stage.pace.each = { refresh, _ in writer.present(refresh) }
-        writer.keepWriting()
-        try await reader.start(stage.id)
-        for (i, name) in ["Mac still", "Mac's screen moving"].enumerated() {
-            let other = i == 1 ? try stage.startMover() : nil
-            await pause(1.5)
-            reader.reset()
-            writer.reset()
-            await pause(12)
-            let seen = reader.take()
-            var age: [Double] = [], split = 0
-            for s in seen {
-                // Two codes, at the top and the bottom, written together: apart, the picture was read while being written.
-                if s.code != s.codeBelow { split += 1 }
-                if let at = writer.time(of: s.code) { age.append((s.shown - at) * 1000) }
-            }
-            say("late writing, \(name)", seen, stage.period, [("last write that counted, before shown", age), ("shown, after the refresh it was sent before", writer.offs)])
-            print("    top and bottom from different writes: \(split) of \(seen.count)")
-            other?.terminate()
-        }
-        writer.stop()
-        await reader.stop()
-    }
-
     /// Display sync, handed over a fixed time before a refresh; no reading back, only when Metal says pictures appeared.
     private static func sync(_ stage: Stage) async throws {
         let writer = try Writer(stage.metal(sync: true)), other = Reader()
@@ -251,41 +224,6 @@ import ScreenCaptureKit
             mover?.terminate()
         }
         await other.stop()
-        writer.stop()
-    }
-
-    /// Four ways, eight seconds each, a number in the corner. The bar crosses the picture in two seconds.
-    private static func look(_ stage: Stage) async {
-        for (n, way) in ["as the app does now", "display sync", "one surface, never handed over again", "path"].enumerated() {
-            print("\(n + 1): \(way)")
-            stage.pace.each = nil
-            await pause(0.1)
-            stage.clear()
-            let began = CACurrentMediaTime()
-            @Sendable func place(_ t: Double) -> Double { 60 + 1800 * ((t - began) / 2).truncatingRemainder(dividingBy: 1) }
-            stage.pace.early = 0.004
-            var writer: Writer?
-            if n == 3 {
-                nonisolated(unsafe) let bar = CALayer()
-                bar.backgroundColor = .white
-                bar.bounds = CGRect(x: 0, y: 0, width: 30, height: high)
-                bar.position = CGPoint(x: 60, y: high / 2)
-                stage.view.layer!.addSublayer(bar)
-                stage.pace.each = { _, _ in let now = CACurrentMediaTime(); send(bar, from: place(now), speed: 900, at: now) }
-            } else if let w = try? Writer(stage.metal(sync: n == 1)) {
-                writer = w
-                stage.pace.each = { refresh, _ in if n == 2 { w.rewrite(bar: place(refresh)) } else { w.present(refresh, bar: place(refresh)) } }
-            }
-            let number = CATextLayer()
-            number.frame = CGRect(x: 60, y: 60, width: 200, height: 160)
-            number.fontSize = 120
-            number.foregroundColor = .white
-            number.string = "\(n + 1)"
-            number.zPosition = 1
-            stage.view.layer!.addSublayer(number)
-            await pause(8)
-            writer?.stop()
-        }
     }
 
     private static func say(_ name: String, _ seen: [Reader.Seen], _ period: Double, _ values: [(String, [Double])]) {
@@ -406,54 +344,38 @@ private final class Log: @unchecked Sendable {
     }
 }
 
-/// Pictures through Metal, with a number in them, that can still be written after they were handed over.
+/// Pictures through Metal, with a number in them. Each is written before it is handed over and never after.
 private final class Writer: @unchecked Sendable {
     /// 16 squares of 40 pixels, one bit each, at the top and again at the bottom.
     static let bits = 16, square = 40, top = 100, bottom = 1060, left = 640
     private static let slots = 256, row = bits * square
-    private let layer: CAMetalLayer, queue: MTLCommandQueue, strip: MTLBuffer, white: MTLBuffer, lock = NSLock()
-    private var number = 0, ended: [Int: Double] = [:], recent: [MTLTexture] = [], shown: [Double] = [], running = true
+    private let layer: CAMetalLayer, queue: MTLCommandQueue, strip: MTLBuffer, lock = NSLock()
+    private var number = 0, ended: [Int: Double] = [:], shown: [Double] = []
 
     init(_ l: CAMetalLayer) throws {
         layer = l
-        guard let q = l.device?.makeCommandQueue(), let s = l.device?.makeBuffer(length: Self.slots * Self.row * Self.square * 4, options: .storageModeShared),
-              let w = l.device?.makeBuffer(length: 30 * HandOver.high * 4, options: .storageModeShared) else { throw CocoaError(.featureUnsupported) }
-        (queue, strip, white) = (q, s, w)
-        memset(w.contents(), 255, w.length)
+        guard let q = l.device?.makeCommandQueue(), let s = l.device?.makeBuffer(length: Self.slots * Self.row * Self.square * 4, options: .storageModeShared) else { throw CocoaError(.featureUnsupported) }
+        (queue, strip) = (q, s)
     }
     var offs: [Double] { lock.withLock { shown } }
     func reset() { lock.withLock { shown = [] } }
-    func stop() { lock.withLock { running = false } }
     func time(of n: Int) -> Double? { lock.withLock { ended[n] } }
 
-    func present(_ refresh: Double, bar: Double? = nil) {
+    func present(_ refresh: Double) {
         guard let d = layer.nextDrawable(), let b = queue.makeCommandBuffer() else { return }
-        clear(d.texture, b, bar)
-        if bar == nil { stamp([d.texture], b) }
+        clear(d.texture, b)
+        stamp([d.texture], b)
         d.addPresentedHandler { [weak self] d in if d.presentedTime > 0 { self?.lock.withLock { self?.shown.append((d.presentedTime - refresh) * 1000) } } }
         b.present(d)
         b.commit()
-        lock.withLock { recent.append(d.texture); if recent.count > 3 { recent.removeFirst() } }
     }
 
-    /// The surface handed over once, drawn into for good.
-    func rewrite(bar: Double) {
-        guard let t = lock.withLock({ recent.first }) else { return present(CACurrentMediaTime(), bar: bar) }
-        guard let b = queue.makeCommandBuffer() else { return }
-        clear(t, b, bar)
-        b.commit()
-    }
-
-    private func clear(_ t: MTLTexture, _ b: MTLCommandBuffer, _ bar: Double?) {
+    private func clear(_ t: MTLTexture, _ b: MTLCommandBuffer) {
         let p = MTLRenderPassDescriptor()
         p.colorAttachments[0].texture = t
         p.colorAttachments[0].loadAction = .clear
         p.colorAttachments[0].storeAction = .store
         b.makeRenderCommandEncoder(descriptor: p)?.endEncoding()
-        guard let bar, let e = b.makeBlitCommandEncoder() else { return }
-        e.copy(from: white, sourceOffset: 0, sourceBytesPerRow: 120, sourceBytesPerImage: white.length, sourceSize: MTLSize(width: 30, height: HandOver.high, depth: 1),
-               to: t, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: Int(bar) - 15, y: 0, z: 0))
-        e.endEncoding()
     }
 
     func stamp(_ textures: [MTLTexture], _ b: MTLCommandBuffer) {
@@ -467,21 +389,6 @@ private final class Writer: @unchecked Sendable {
         } }
         e.endEncoding()
         b.addCompletedHandler { [weak self] b in self?.lock.withLock { self?.ended[n] = b.gpuEndTime } }
-    }
-
-    /// Every half millisecond a new number into all pictures that may be waiting.
-    func keepWriting() {
-        let t = Thread { [self] in
-            while lock.withLock({ running }) {
-                autoreleasepool {
-                    let now = lock.withLock { recent }
-                    if !now.isEmpty, let b = queue.makeCommandBuffer() { stamp(now, b); b.commit() }
-                }
-                Thread.sleep(forTimeInterval: 0.0004)
-            }
-        }
-        t.qualityOfService = .userInteractive
-        t.start()
     }
 }
 

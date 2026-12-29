@@ -59,7 +59,7 @@ What keeps monitors still, each found missing on the glasses once:
     with a moving 1000 x 600 window there, 46% with that screen at 60 Hz. In the app: monitors scrolling 10 to 15%, something moving on the Mac's screen
     22% as always and 29% with WARM and REALTIME. So judge with `busy=1` and with motion on the Mac's screen; a still Mac flatters.
 
-  **The slices Rex saw while wearing it are most likely tearing, and lateness is not the main cause.** Not proven until someone looks (`hand-over look`). A picture that
+  **The slices Rex saw while wearing it are most likely tearing, and lateness is not the main cause.** Not proven: nobody has compared closely yet. A picture that
   appears 2 ms after its refresh counts as on time above, but the top quarter of the glasses still shows the one before. `horizon-probe slices RECORDING` judges five rows
   apart. Simulated on Rex's recording, 12 ms in the glasses; how pictures scatter around the refresh is made up to match what was measured:
 
@@ -74,14 +74,13 @@ What keeps monitors still, each found missing on the glasses once:
 
   So fewer late pictures cannot cure the slices; only output without tearing can. With 4 or 20 ms in the glasses the order in turns stays the same, except that 3 refreshes are then
   no better than now at 20. The row correction cannot make slices: it changes evenly from row to row. The cost: a still head shakes more, 0.5 against 0.4 pixels at 2 refreshes.
-  Candidates, none run on the glasses yet; `horizon-probe hand-over` measures them (its reading back is checked offscreen by `hand-over check`):
+  Candidates; `horizon-probe hand-over` measures them (its reading back is checked offscreen by `hand-over check`):
   - **A path** (`hand-over path`). The picture is an ordinary layer, and each hand-over brings where it belongs for the next 60 ms. macOS places it for the refresh it draws, so a late
     hand-over means older data, not the wrong moment. On time it is drawn unmoved, so text stays as sharp. Offscreen, macOS's own renderer (`CARenderer`) follows a path of
     perspective turns given every 1 ms to 0.01 pixels, 0.03 at worst; steps without interpolation are off by 1.6. Not known: which time WindowServer uses, and how old hand-overs are.
-  - **Writing late** (`hand-over latch`). Pictures queued with display sync and drawn again just before macOS reads them.
+  - **Writing late** into pictures already queued. **Dead**: see the freeze below.
   - **Plain display sync** (`hand-over sync`), the simplest, if it stays at 2 refreshes with something moving on the Mac's screen.
-  - **One surface, never handed over again** (`hand-over look`, part 3). Only possible where macOS passes the picture straight on, so not while the recording dot is there, that is, never
-    while Horizon captures. Chromium's developers report the same for a canvas that keeps its surface: no refresh when macOS draws the screen, writes seen at once when it does not.
+  - **One surface, never handed over again. Dead**: tried on 28 December, and it froze both displays.
   - **The X1 holds it** (step 5 of the hardware test) needs none of this, but only for one monitor, or two in Ultrawide.
 
   `scripts/eval.sh` prints the share of late pictures, whether they come in runs, and whether macOS passes the picture straight to the screen.
@@ -90,8 +89,8 @@ What keeps monitors still, each found missing on the glasses once:
   (`HORIZON_RECORD_MOTION`) should decide any further filter.
 - **Never let the GPU write into a surface that is on a screen or queued for one.** Done on the glasses on 28 December (`horizon-probe hand-over look`,
   part 3): both displays stuck about 3 s in, and macOS restarted WindowServer, ending every open app. The GPU report says "blocked by IOFence": writers
-  waiting for a surface whose reader never let go. `hand-over latch` writes the same way, so do not run it as it is. Untried: copying in with the CPU,
-  which takes no such fence. While recording it would not help anyway, because macOS then shows its own copy.
+  waiting for a surface whose reader never let go. The part that did it, and `latch`, which wrote the same way, are
+  gone from the probe; do not bring them back, also not with the CPU copying. While recording it would not help anyway, because macOS then shows its own copy.
 
 - **Gravity averaged over 3 s in the world**, so the head's own accelerations do not tilt the room.
 
