@@ -69,7 +69,7 @@ func need(_ name: String, role: String? = nil, in root: Element? = nil) -> Eleme
 }
 
 /// What the app wrote down, which is what counts.
-struct Monitor: Decodable, Equatable { var slot: Int, yaw, pitch, distance, width: Double, resolution: String, shape: String }
+struct Monitor: Decodable, Equatable { var slot: Int, yaw, pitch, distance, width: Double, resolution: String, shape: String, curve: Double? }
 struct Layout: Decodable { var id: UUID, name: String, placements: [Monitor] }
 struct Saved: Decodable { var selected: UUID, layouts: [Layout] }
 func saved() -> Saved? { (try? Data(contentsOf: URL(fileURLWithPath: dataFolder + "/layouts.json"))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } }
@@ -212,12 +212,13 @@ func bystanders(_ what: String, _ file: String) -> Never {
 
 // MARK: What is tried
 
-func monitors() -> [Int: CGRect] {
+func monitors(in root: Element? = nil) -> [Int: CGRect] {
     var all: [Int: CGRect] = [:]
-    for e in find("Your monitors around you")?.children ?? [] { if e.name.hasPrefix("Monitor "), let n = Int(e.name.dropFirst(8)) { all[n] = e.frame } }
+    for e in find("Your monitors around you", in: root)?.children ?? [] { if e.name.hasPrefix("Monitor "), let n = Int(e.name.dropFirst(8)) { all[n] = e.frame } }
     return all
 }
-func monitor(_ n: Int) -> Element { need("Monitor \(n)", role: "AXButton") }
+/// In the map, not the number that chooses it.
+func monitor(_ n: Int, in root: Element? = nil) -> Element { need("Monitor \(n)", role: "AXButton", in: need("Your monitors around you", in: root)) }
 func place(_ n: Int) -> Monitor? { saved().flatMap { s in s.layouts.first { $0.id == s.selected } }?.placements.first { $0.slot == n - 1 } }
 func layout(_ name: String) { click(need(name + ",", role: "AXButton")); pause(0.45) }
 /// A built-in layout as it came, whatever was done to it before.
@@ -525,8 +526,8 @@ let parts: [(String, () -> Void)] = [
         shot("panel")
         print("     size \(p.frame.size)")
         click(need("Two,", in: p)); check("a layout chosen in the panel", until { monitors().count == 2 && panel() != nil })
-        click(need("Add a monitor", in: panel())); check("plus", until { monitors().count == 3 })
-        click(need("Remove a monitor", in: panel())); check("minus", until { monitors().count == 2 })
+        click(need("Add monitor", in: panel())); check("plus in its map", until { monitors(in: panel()).count == 3 })
+        click(need("Remove monitor 3", in: panel())); check("cross in its map", until { monitors(in: panel()).count == 2 })
         slide(need("Brightness", in: panel()), 0.5, 1); check("brightness", until { setting(10012) == 9 }, "\(setting(10012) as Any)")
         let had = displays()
         click(need("Start", in: panel()))
@@ -546,6 +547,32 @@ let parts: [(String, () -> Void)] = [
         click(need("Quit", in: openPanel()))
         let gone = until(9) { kill(pid, 0) != 0 }
         print("\(gone ? "PASS" : "FAIL") Quit ends it"); if !gone { failures += 1 }
+    }),
+    ("menu", {
+        // Wearing the glasses: everything from the menu, which must stay open.
+        fresh("Three")
+        key("b", .maskCommand)
+        guard until(12, { says("On, in the glasses") }) else { return check("starts", false) }
+        pause(4); front(); pointer = CGEvent(source: nil)!.location
+        let n = count()
+        var p = openPanel(); shot("menu-open")
+        print("     size \(p.frame.size)")
+        func isOpen(_ what: String) { pause(1.5); pointer = CGEvent(source: nil)!.location; check("the menu is still open after \(what)", panel() != nil); if panel() == nil { front(); _ = openPanel() }; p = panel()! }
+        let size = p.frame.size
+        click(monitor(3, in: p)); check("a click in its map chooses", until { need("Monitor 3", role: "AXButton", in: p).isSelected }); shot("menu-chosen")
+        slide(need("Curve", role: "AXSlider", in: p), 0, 0.5); check("bends that one only", until { near(place(3)?.curve ?? 0, 0.5, 0.01) && place(1)?.curve == 0 }, "\(place(3) as Any)")
+        click(need("All monitors", role: "AXButton", in: p)); check("choosing all moves nothing in it", panel()?.frame.size == size)
+        let a = monitor(3, in: p).centre, was = displays()
+        drag(a, CGPoint(x: a.x, y: a.y - 70), seconds: 1) { pause(0.7); check("displays wait while the hand is down", displays() == was) }
+        check("dragged", until { (place(3)?.pitch ?? 0) > 15 }, "\(place(3) as Any)")
+        isOpen("a drag"); check("and displays wait while it is open", displays() == was)
+        click(need("Add monitor", role: "AXButton", in: p)); check("one more, for real", until(8) { count() == n + 1 }); isOpen("a new display")
+        click(need("Remove monitor 4", in: p)); check("and gone", until(8) { count() == n }); isOpen("a display going")
+        click(need("Tidy up", in: p)); isOpen("Tidy up"); shot("menu-tidied")
+        key("z", .maskCommand, anywhere: true); isOpen("⌘Z")
+        key("escape", anywhere: true); check("Escape closes it", until { panel() == nil })
+        check("then the displays follow", until(5) { displays() != was }, displays())
+        front(); key(".", .maskCommand); _ = until(8) { says("XREAL") }
     }),
     ("running", {
         fresh("One")
@@ -573,13 +600,35 @@ let parts: [(String, () -> Void)] = [
     ("bend", {
         // Without a session: the sliders in the main window.
         fresh("Ultrawide")
+        click(monitor(1))
         slide(need("Transparency"), 0, 1); check("transparency to its end is 70%", until { near(level("Transparency"), 0.7) }, "\(level("Transparency"))")
         key("z", .maskCommand); check("undo", until { level("Transparency") == 0 }, "\(level("Transparency"))")
-        click(need("Curve the ultrawide")); check("the suggested curve", until { near(level("Curve"), 0.85) }, "\(level("Curve"))")
-        check("and the suggestion goes", until { find("Curve the ultrawide") == nil })
+        slide(need("Curve"), 0, 0.845); check("the mark catches the suggested curve", until { near(level("Curve"), 0.85, 0.001) }, "\(level("Curve"))")
         key("z", .maskCommand); check("undo is flat", until { level("Curve") == 0 })
-        click(monitor(1)); slide(need("Size"), 0.3, 0.8); click(need("Fit to view")); check("Fit", until { near(level("Size"), 41.1, 0.3) }, "\(level("Size"))")
+        slide(need("Size"), 0.33, 0.8); slide(need("Size"), 0.8, (41.1 - 20) / 65 + 0.005); check("the mark catches the size that fits", until { near(level("Size"), 41.1, 0.1) }, "\(level("Size"))")
         for _ in 0..<2 { key("z", .maskCommand) }
+    }),
+    ("curves", {
+        // One monitor bent, the others flat; then all.
+        fresh("Three"); click(monitor(3))
+        slide(need("Curve"), 0, 1); check("only the chosen one is bent", until { place(3)?.curve == 1 && place(1)?.curve == 0 && place(2)?.curve == 0 }, "\(place(3) as Any)")
+        click(need("All monitors", role: "AXButton")); check("all: the value says mixed", until { near(level("Curve"), 0.33, 0.01) }, "\(level("Curve"))")
+        slide(need("Curve"), 1.0 / 3, 0.5); check("then all are bent alike", until { (1...3).allSatisfy { near(place($0)?.curve ?? -1, 0.5, 0.01) } })
+        key("z", .maskCommand); check("undo bends only the third", until { place(3)?.curve == 1 && place(1)?.curve == 0 })
+        key("z", .maskCommand); check("and undo is flat", until { find("Put back") == nil })
+        let m = need("Your monitors around you").frame
+        click(monitor(1)); click(CGPoint(x: m.midX, y: m.maxY - 40)); check("a click on the empty sky chooses all", until { need("All monitors", role: "AXButton").isSelected })
+        click(monitor(1))
+    }),
+    ("tidy", {
+        fresh("Three"); pause(0.3)
+        click(need("Tidy up")); pause(0.5); check("a built-in layout stays", find("Put back") == nil); shot("tidy-nothing")
+        let a = monitor(3).centre
+        drag(a, CGPoint(x: a.x + 14, y: a.y - 12), flags: .maskCommand)
+        check("crooked", abs(place(3)?.pitch ?? 0) > 0.5, "\(place(3) as Any)"); shot("tidy-before")
+        click(need("Tidy up")); check("level again", until { near(place(3)?.pitch ?? 9, 0) && near((place(3)?.yaw ?? 0) + (place(2)?.yaw ?? 9), 0) }, "\(place(3) as Any)"); pause(0.5); shot("tidy-after")
+        key("z", .maskCommand); check("one undo is crooked again", until { abs(place(3)?.pitch ?? 0) > 0.5 })
+        key("z", .maskCommand); check("and one more as it came", until { find("Put back") == nil })
     }),
     ("bar", {
         fresh("One")
@@ -596,15 +645,22 @@ let parts: [(String, () -> Void)] = [
         slide(need("Curve", role: "AXSlider", in: b), 0, 1)
         check("its slider bends", until { near(level("Curve", in: b), 1) }, "\(level("Curve", in: b))")
         if let id = windowIDs().first { shot("bar", of: id) }
+        click(need("Add monitor", role: "AXButton")); pause(3); pointer = CGEvent(source: nil)!.location
+        key("b", [.maskControl, .maskAlternate], anywhere: true); if bar() == nil { key("b", [.maskControl, .maskAlternate], anywhere: true) }
+        if let b = bar() {
+            click(need("Monitor 2", role: "AXButton", in: b)); check("another monitor in one click, the bar stays", until { need("Monitor 2", role: "AXButton", in: b).isSelected } && bar() != nil)
+            click(need("Monitor 1", role: "AXButton", in: b))
+        }
+        guard let b = bar() else { return check("the bar is there", false) }
         click(need("Height", role: "AXButton", in: b)); pause(0.3)
         slide(need("Height", role: "AXSlider", in: b), 0.5, 0.6); check("height", until { (place(1)?.pitch ?? 0) > 3 }, "\(place(1) as Any)")
-        click(need("Fit to view", role: "AXButton", in: b))
+        slide(need("Height", role: "AXSlider", in: b), 0.6, 0.5)
         check("the app in front is still the same", NSWorkspace.shared.frontmostApplication?.processIdentifier == inFront)
         move(CGPoint(x: b.frame.midX, y: b.frame.maxY + 200))
         check("goes by itself", until(8) { bar() == nil })
         key("b", [.maskControl, .maskAlternate]); check("and comes again", until { bar() != nil })
         key("b", [.maskControl, .maskAlternate]); check("and the same keys close it", until { bar() == nil })
-        front(); for _ in 0..<3 { key("z", .maskCommand) }
+        front(); for _ in 0..<4 { key("z", .maskCommand) }
         key(".", .maskCommand); _ = until(8) { says("XREAL") }
     }),
     ("film", {
