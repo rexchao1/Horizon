@@ -29,6 +29,8 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 15 | Moving windows to a monitor and back | Not tested; needs Accessibility | Hardware test 6 |
 | 16 | Text enhancement (⌃⌥E) | New filter, measured offscreen, light and dark. Not yet judged in the glasses | `horizon-probe text --out DIR` |
 | 17 | Interface: layouts, map, glasses controls, menu bar panel | Every state drawn and viewed; layouts, snapping, making room, old files and undo tested. With real mouse and key events, glasses idle: layout tiles, adding, removing, dragging, snapping, corners, Size, text size and undo **verified**. **Not run yet**: anything while a session runs, glasses controls, sound, the menu bar panel, Settings, the smallest window, Tab | `--render-ui`; tests; `scripts/check-ui.sh` (parts `tiles` to `size` have run, the others never) |
+| 17a | Curve and Transparency | Drawing **verified** offscreen: bent pictures against the geometry, also row by row; flat pictures the same to the byte; no overlaps in any built-in layout, also with one monitor enlarged; kept, undone, old files. **Never run live, never worn** | `CurveTests`, `RenderTests`, `PanelTests`; `horizon-probe text --curved`, `render` |
+| 17b | Quick bar on the monitor (⌃⌥B) | Its views drawn and viewed. **The bar as a window has never run**: opening, hover and clicks with another app in front, keeping the keyboard there, Escape, closing by itself, following its monitor | `--render-ui`; written but not run: `look=1`, `check-ui.sh` parts `bend` and `bar` |
 | 18 | Rows drawn for their own time (`ScanOut`), against the warp in the bottom corners | Drawing **verified** offscreen. On by default, a guess: whether the 1S lights row by row is **not known** | Render tests; `horizon-probe text --scan` |
 | 19 | Softer white pages, large text as the default | Drawing **verified** offscreen. Opening at 1920 and switching to 1440 points **verified** live | Render tests; `scripts/check-displays.sh` |
 
@@ -64,6 +66,16 @@ Text enhancement, offscreen, 11 to 14 pt at the standard size, under the recorde
 
 Two monitors in view at 120 pictures a second: 1.13 ms of GPU time, before 1.56. The 99th percentile was 1.2 on a quiet Mac, before 2.6;
 with other work on the Mac it ran from 1.5 to 4.8, and from 2.1 to 4.2 for the plain picture. Under 3 is therefore **not proven** on a busy Mac. A monitor's edge flickers by 0.5% of white, before 1.0.
+
+Curve, offscreen, small light text at 2×, someone turned to the monitor's right edge (`horizon-probe text --curved`). The middle is the same at every curve
+(sharpness 93%, error 2.3%, flicker 2.90%). Letters are against those in the middle, flicker is in a slow pan:
+
+| | Letters wide | Sharpness | Error | Flicker | Flicker of level lines |
+| --- | --- | --- | --- | --- | --- |
+| Ordinary monitor: flat, half, full | 92, 97, 100% | 89, 92, 93% | 3.3, 2.7, 2.3% | 3.07, 2.98, 2.91% | 2.54, 2.44, 2.35% |
+| Ultrawide: flat, half, full | 69, 87, 100% | 71, 85, 94% | 7.0, 4.1, 2.2% | 3.25, 3.06, 2.79% | 2.73, 2.67, 2.35% |
+
+GPU time for two monitors: 1.17 ms flat, 1.18 bent. The gap between neighbours in Three goes from 2.9° to 1.0°, equally wide from top to bottom.
 
 Memory at 2×, from an offline stand-in for the live run: a second process owns the surfaces, as macOS does, and never
 rewrites one in use. It gave 579 MB for the old code, so it can be trusted to a few megabytes. Now 230 MB:
