@@ -286,7 +286,7 @@ final class SimWorld: RobotWorld {
         o.looksAway = mac.goal.pitch < -20
         o.isMute = isSilent || isRefusing || !isLinked || mac.glasses == nil
         o.glassesTurn = glasses.value(Self.ultrawide) == 1 || glasses.value(Self.mode) == 0
-        o.screenSize = Int((glasses.value(Self.size) * 100).rounded())
+        o.screenSize = glasses.value(Self.size).map { Int(($0 * 100).rounded()) }
         o.isSideView = glasses.value(Self.mode) == 2
         if SimWindow.all.count > 1 { o.broken.append("\(SimWindow.all.count) windows on the glasses") }
         if let w = SimWindow.all.last {
