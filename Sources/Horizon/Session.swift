@@ -31,7 +31,7 @@ final class Session {
     /// One flat picture, held by the glasses or fixed to the head, instead of monitors around the wearer.
     private(set) var isHeld = false
     /// The order of the displays may wait, see `matchArrangement`.
-    @ObservationIgnored var waitsToArrange = false
+    @ObservationIgnored var waitsToArrange: () -> Bool = { false }
     var needsScreenRecording = false
 
     @ObservationIgnored let compositor: Compositor
@@ -827,7 +827,7 @@ final class Session {
         let wanted = resolutions, there = scene.layout.placements.filter { monitors.ids[$0.slot] != nil }
         guard resizing == nil, resuming == nil, switches == 0, !scene.isAnimating else { return }
         if wanted == arranged {
-            guard there != arrangedFor, !waitsToArrange, now - lastDrag > 0.5, NSEvent.pressedMouseButtons == 0 else { return }
+            guard there != arrangedFor, !waitsToArrange(), now - lastDrag > 0.5, NSEvent.pressedMouseButtons == 0 else { return }
             guard planArrangement().plan != arrangedPlan else { arrangedFor = there; return }
         }
         // Also when it fails: once refused, asking again would only make the screens blink.

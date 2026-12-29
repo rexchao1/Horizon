@@ -44,8 +44,8 @@ struct MainView: View {
         .tint(Dusk.light)
         .environment(\.colorScheme, .dark)
         .frame(minWidth: 920, minHeight: 640)
-        .onAppear { model.undo = undo }
-        .onChange(of: undo) { _, new in model.undo = new }
+        .onAppear { if let undo { model.undo = undo } }
+        .onChange(of: undo) { _, new in if let new { model.undo = new } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in looks += 1 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in looks += 1 }
         .alert("Save these monitors as", isPresented: $isNaming) {
@@ -64,7 +64,7 @@ struct MainView: View {
             Spacer(minLength: 12)
             if look.isRunning {
                 Button { model.run(.bar) } label: { Label("Quick bar", systemImage: "slider.horizontal.3") }.buttonStyle(QuietButton(isOn: model.bar.isOpen)).disabled(look.isPaused)
-                    .help("Size, height, curve and more, on the monitor you use. ⌃⌥B")
+                    .help("Size, height, curve and more, in the glasses themselves. ⌃⌥B")
                 Button { model.run(.recenter) } label: { Label("Recenter", systemImage: "scope") }.buttonStyle(QuietButton())
                     .help("Brings the monitors to where you look")
                 Button { model.run(.pause) } label: { Label(look.isPaused ? "Show picture" : "Pause", systemImage: look.isPaused ? "play.fill" : "pause.fill") }
@@ -118,6 +118,7 @@ struct MainView: View {
         .onGeometryChange(for: CGFloat.self) { g in g.frame(in: .named("window")).minY + g.size.height * SkyMap.horizon } action: { horizon = $0 }
         .overlay(alignment: .topLeading) { if !model.showsPreview { title } }
         .overlay(alignment: .bottomLeading) { if !model.showsPreview { legend(look) } }
+        .overlay(alignment: .bottomTrailing) { if !model.showsPreview { TidyButton(model: model, height: 28) } }
         .overlay(alignment: .topTrailing) {
             Button { model.showsPreview.toggle() } label: { Label(model.showsPreview ? "Back to the map" : "Preview", systemImage: model.showsPreview ? "map" : "eye") }
                 .buttonStyle(QuietButton(height: 28)).help("Shows what the glasses show").padding(.top, 2)
@@ -147,68 +148,73 @@ struct MainView: View {
         .padding(.top, 2)
     }
 
-    // MARK: The chosen monitor
+    // MARK: What is chosen
 
-    @ViewBuilder private func bar(_ look: Look) -> some View {
-        if let p = model.shown.placements.first(where: { $0.slot == model.selected }) {
+    private func bar(_ look: Look) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
-                barContent(p, look, isTight: false)
-                barContent(p, look, isTight: true)
+                chosen(look, isTight: false)
+                chosen(look, isTight: true)
             }
-            .padding(.horizontal, 14).frame(maxWidth: .infinity).frame(height: 56).shelf()
+            HStack(spacing: 24) {
+                ForEach([QuickControl.size, .curve]) { c in
+                    HStack(spacing: 10) {
+                        Text(c.title).font(.label).foregroundStyle(Dusk.soft).fixedSize().accessibilityHidden(true)
+                        QuickSlider(model: model, control: c)
+                        Text(model.words(c)).font(.detail.monospacedDigit()).foregroundStyle(Dusk.soft).lineLimit(1).fixedSize().frame(width: 68, alignment: .trailing).accessibilityHidden(true)
+                    }
+                }
+            }
         }
+        .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity).shelf()
     }
 
-    private func barContent(_ p: Placement, _ look: Look, isTight: Bool) -> some View {
-        HStack(spacing: isTight ? 10 : 14) {
-            Text(isTight ? "\(p.slot + 1)" : "Monitor \(p.slot + 1)").font(.heading).accessibilityLabel("Monitor \(p.slot + 1)")
-            HStack(spacing: 8) {
-                Text("Size").font(.label).foregroundStyle(Dusk.soft).accessibilityHidden(true)
-                Image(systemName: "rectangle").font(.system(size: 10)).foregroundStyle(Dusk.soft).accessibilityHidden(true)
-                QuickSlider(model: model, control: .size, slot: p.slot).frame(minWidth: isTight ? 90 : 130, idealWidth: isTight ? 90 : 150, maxWidth: 260)
-                Image(systemName: "rectangle").font(.system(size: 17)).foregroundStyle(Dusk.soft).accessibilityHidden(true)
-            }
-            Button { model.press(.fit, p.slot) } label: { Image(systemName: QuickControl.fit.symbol) }.buttonStyle(QuietButton(height: 30)).disabled(abs(p.size - Placement.fittingSize(curve: model.curve)) < 0.1)
-                .help(QuickControl.fit.help).accessibilityLabel(QuickControl.fit.title)
-            TextSizeMenu(model: model, placement: p, optics: model.session.scene.optics)
+    private func chosen(_ look: Look, isTight: Bool) -> some View {
+        HStack(spacing: isTight ? 8 : 12) {
+            Text("Monitor").font(.label).foregroundStyle(Dusk.soft).fixedSize().accessibilityHidden(true)
+            MonitorChoice(model: model)
             Spacer(minLength: 0)
-            if look.isRunning { AppsMenu(session: model.session, slot: p.slot, isTight: isTight) }
-            if model.layout.placements.count > 1 {
-                Button { model.removeMonitor(p.slot) } label: { if isTight { Image(systemName: "trash") } else { Label("Remove", systemImage: "trash") } }
-                    .buttonStyle(QuietButton(height: 30)).help("Remove this monitor").accessibilityLabel("Remove monitor \(p.slot + 1)")
+            TextSizeMenu(model: model, placements: model.chosen, optics: model.session.scene.optics)
+            if let slot = model.selected {
+                if look.isRunning { AppsMenu(session: model.session, slot: slot, isTight: isTight) }
+                if model.layout.placements.count > 1 {
+                    Button { model.removeMonitor(slot) } label: { if isTight { Image(systemName: "trash") } else { Label("Remove", systemImage: "trash") } }
+                        .buttonStyle(QuietButton(height: 30)).help("Remove this monitor").accessibilityLabel("Remove monitor \(slot + 1)")
+                }
             }
         }
+        .frame(height: 30)
     }
 }
 
 private struct TextSizeMenu: View {
     let model: AppModel
-    let placement: Placement
+    let placements: [Placement]
     let optics: Optics
-    private func with(_ r: Resolution) {
-        var p = placement
-        p.resolution = r
-        model.update(p)
+    private func with(_ r: Resolution?) {
+        guard let r else { return }
+        for var p in placements { p.resolution = r; model.update(p) }
         model.commit("Change text size")
     }
+    /// Nil while they differ.
+    private var resolution: Resolution? { placements.first.flatMap { f in placements.allSatisfy { $0.resolution == f.resolution } ? f.resolution : nil } }
     static let names: [(Resolution, String)] = [(.large, "Large text"), (.comfortable, "Medium text"), (.standard, "Small text"), (.spacious, "Tiny text")]
 
     var body: some View {
-        let isSmall = placement.pixelsPerPoint(optics) < 0.8
+        let isSmall = placements.contains { $0.pixelsPerPoint(optics) < 0.8 }
         HStack(spacing: 8) {
             Menu {
-                Picker("Text size", selection: Binding(get: { placement.resolution }, set: { with($0) })) {
+                Picker("Text size", selection: Binding(get: { resolution }, set: { with($0) })) {
                     ForEach(Self.names, id: \.0) { r, name in
-                        var p = placement
-                        let _ = p.resolution = r
-                        // Verbatim, or it would read 1,920 × 1,200.
-                        Text(verbatim: "\(name), \(p.pointsWide) × \(p.pointsHigh)").tag(r)
+                        // Of an ultrawide one twice as wide. Verbatim, or it would read 1,920 × 1,200.
+                        let wide = placements.count == 1 && placements[0].shape == .ultrawide ? r.pointsWide * 2 : r.pointsWide
+                        Text(verbatim: "\(name), \(wide) × \(r.pointsHigh)").tag(Resolution?.some(r))
                     }
                 }.pickerStyle(.inline).labelsHidden()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "textformat.size")
-                    Text(Self.names.first { $0.0 == placement.resolution }?.1 ?? "")
+                    Text(Self.names.first { $0.0 == resolution }?.1 ?? "Mixed text")
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 10)).foregroundStyle(Dusk.soft)
                 }.accessibilityElement(children: .combine)
             }
@@ -257,20 +263,6 @@ private struct Notice<Action: View>: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10).shelf(12)
         .accessibilityElement(children: .contain)
-    }
-}
-
-/// Follows the head at a gentle rate, and only while there is a head to follow.
-private struct LiveMap: View {
-    @Bindable var model: AppModel
-    var isDimmed: Bool
-    var body: some View {
-        let live = model.look.isShown
-        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !live)) { _ in
-            let scene = model.session.scene
-            SkyMap(layout: model.shown, selected: $model.selected, head: scene.headInLayout(at: CACurrentMediaTime()), optics: scene.optics, isLive: live, curve: model.curve, isDimmed: isDimmed,
-                   onChange: { model.update($0) }, onCommit: { model.commit($0) }, onAdd: { model.addMonitor() }, onRemove: { model.removeMonitor($0) })
-        }
     }
 }
 

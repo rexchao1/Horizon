@@ -43,6 +43,8 @@ final class SceneState: @unchecked Sendable {
     private var veil = Glide(1), noteVeil = Glide(1)
     /// The edge light of each monitor that has or had one.
     private var glows: [Int: Glide] = [:]
+    /// Lit brightly for a moment, because someone chose them elsewhere.
+    private var marked: (slots: Set<Int>, until: CFTimeInterval)?
     /// Takes the head's lean out when the monitors are let go in front of it, and gives it back slowly.
     private var lean = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), leaning = Glide(1)
     /// What the glasses' own chip held before, while the next is dissolving over it.
@@ -130,8 +132,6 @@ final class SceneState: @unchecked Sendable {
         get { lock.withLock { ease } }
         set { lock.withLock { ease = newValue } }
     }
-    /// Bends the monitors around the wearer; not those the glasses hold, which hang on a flat picture.
-    func setCurve(_ v: Double) { lock.withLock { scene.setCurve(v, at: CACurrentMediaTime()) } }
     /// See `Comfort.transparency`.
     func setTransparency(_ v: Double) { lock.withLock { clearing.follow(v, at: CACurrentMediaTime()) } }
     /// See `ScanOut.strength`.
@@ -213,6 +213,8 @@ final class SceneState: @unchecked Sendable {
         }
     }
 
+    func mark(_ slots: Set<Int>) { lock.withLock { marked = (slots, CACurrentMediaTime() + 1.2) } }
+
     func clearFocus() { lock.withLock { scene.clearFocus(at: CACurrentMediaTime()) } }
 
     func gazedSlot() -> Int? {
@@ -260,7 +262,11 @@ final class SceneState: @unchecked Sendable {
             let h = lockedHead(at: time), panels = scene.panels(at: time)
             let gazed = scene.focusedSlot == nil ? scene.gazedSlot(head: h, at: time) : nil
             if let gazed, glows[gazed] == nil { glows[gazed] = Glide(glows.isEmpty ? 1 : 0) }
-            for slot in glows.keys { glows[slot]!.go(to: slot == gazed ? 1 : 0, at: time, over: 0.2) }
+            if let m = marked, time >= m.until { marked = nil }
+            let lights = marked?.slots ?? []
+            for slot in lights where glows[slot] == nil { glows[slot] = Glide(0) }
+            // Many times the light of the one looked at, which is faint because it is always there.
+            for slot in glows.keys { glows[slot]!.go(to: lights.contains(slot) ? 10 : slot == gazed ? 1 : 0, at: time, over: 0.2) }
             let lit = panels.map { var p = $0; p.glow = glows[p.slot]?.value(at: time) ?? 0; return p }
             var input = FrameInput(panels: finish(lit), head: h, optics: scene.optics, highlighted: nil,
                               animating: fading, noteOpacity: opacity, enhance: enhances ? 1 : 0)

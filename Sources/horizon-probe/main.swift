@@ -161,8 +161,7 @@ func renderStills() throws {
         for (name, layout, looks) in [("three", MonitorLayout.three, [("ahead", 0.0, 0.0), ("between", 22, 0)]), ("four", .four, [("between", 0, 6)]),
                                       ("ultrawide", MonitorLayout(name: "", placements: [wide]), [("ahead", 0, 0), ("edge", 30, 0)])] {
             for slot in 0..<4 where name == "four" { compositor.update(slot: slot, image: TextPage.make(light: slot % 3 == 1, scale: 2)) }
-            scene = SpatialScene(layout: layout.hung(curve: curve), optics: .xreal1S)
-            scene.curve = curve
+            scene = SpatialScene(layout: layout.bent(curve).hung(), optics: .xreal1S)
             for (place, yaw, pitch) in looks { try still("curve-\(Int(curve * 100))-\(name)-\(place)", yaw, pitch) }
             if name == "four" { compositor.update(slot: 3, image: TextPage.make(light: false, scale: 2, points: (3840, 1200))) }
         }

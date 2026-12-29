@@ -20,6 +20,7 @@ struct Look {
     var volume: Double?
     /// Why monitors cannot be bent or moved now: the picture is fixed, and Horizon hangs nothing around the wearer.
     var heldBecause: String?
+    var hasAgents = false
     /// Said by the parts below, one sentence or two each.
     var remarks: [String] = []
 
@@ -51,6 +52,15 @@ struct Look {
         }
     }
 
+    /// For the menu bar panel, where Pause and Stop stand beside it.
+    var shortStatus: String {
+        switch phase {
+        case .running where isPaused: "Paused"
+        case .waitingForGlasses: "Glasses unplugged"
+        default: status
+        }
+    }
+
     var statusColour: Color {
         switch phase {
         case .running where !isPaused: Dusk.light
@@ -74,7 +84,7 @@ extension AppModel {
         if s.isActive, !s.glassesHold, let c = glassesState.trackingConflict { remarks.insert(c, at: 0) }
         return Look(phase: s.phase, glasses: s.glasses?.name, isGlassesSession: s.isGlassesSession, mayRecord: ScreenRecording.isAllowed && !s.needsScreenRecording,
                     isLidClosed: Lid.isClosed, isPaused: isPaused, settings: p.values, chip: p.chipTemperature, outputs: p.outputs, outputID: p.outputID, volume: p.volume,
-                    heldBecause: !s.isHeld ? nil : s.glassesHold || s.scene.canvas != nil ? "Anchor or Ultrawide is on in the glasses, so the picture stays flat." : "Without motion from the glasses the picture stays flat.", remarks: remarks)
+                    heldBecause: !s.isHeld ? nil : s.glassesHold || s.scene.canvas != nil ? "Anchor or Ultrawide is on in the glasses, so the picture stays flat." : "Without motion from the glasses the picture stays flat.", hasAgents: !companion.machines.isEmpty, remarks: remarks)
     }
 }
 

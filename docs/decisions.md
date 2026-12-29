@@ -259,6 +259,15 @@ The warm colour means "here": what is chosen, or the one thing to press.
 - **Views read `AppModel.look`**, plain values, so `--render-ui` can draw every state without glasses. Add a drawing for each new state.
   SwiftUI passes no clicks or drags to a window that is not on screen, so those need a person or a visible window.
 
+### Menu bar panel and Tidy up
+
+- **The panel never changes height when something is chosen**, and asks no questions: a dialog would close it. What concerns all monitors at once (Transparency) stands
+  with brightness, not with the chosen monitor.
+- **While the panel or the quick bar is open, macOS's displays are not rearranged** (`waitsToArrange`); only the pictures move. Rearranging may close a menu. Adding and removing still change displays.
+- **`MonitorLayout.tidied` must give the same again when pressed twice**, and leave every built-in layout alone. It repeats its rules until nothing moves and otherwise returns
+  what it got. After changing a limit in it run `TidyTests`: each limit alone looks right and they disturb each other.
+- **What is chosen is `AppModel.selected`, nil for all**, shared by map, menu, window and quick bar.
+
 ### Curve, Transparency and the quick bar
 
 - **Bent by length, not by angle** (`Curve`). Strength is distance divided by radius; a monitor keeps its middle, height and length along the arc. Keeping the
@@ -266,7 +275,9 @@ The warm colour means "here": what is chosen, or the one thing to press.
 - **Each arc is around the monitor's own upright axis**, so above the horizon it faces the wearer, tilted, and gaps between raised neighbours are wedges, as they are when
   flat. One upright wall for all would close them, but squeeze or stretch letters up there by 13 to 24%.
 - **`AppModel.layout` is what is saved, `AppModel.shown` is what hangs.** Bent monitors reach further round and sag to the sides, so `MonitorLayout.hung` moves them apart.
-  Give views and the session `shown`, and pass the curve to `footprint`, `makingRoom`, `snapped` and `dropped`. An edit takes over what hangs.
+  Give views and the session `shown`. An edit takes over what hangs.
+- **Each monitor has its own curve** (`Placement.curve`); "all" only sets every one. A bent monitor beside a flat one needs a gap of its own, so in a row of three or
+  more `hung` makes the gaps equal again and keeps the monitor nearest straight ahead where it is. It does so only if the gaps were equal before: uneven ones are the user's.
 - **The mark is where edge letters are 95% as wide as in the middle**: half for an ordinary monitor, 85% for an ultrawide one.
 - **Transparency takes light after toning** and never touches opacity, or monitors behind would shine through. At most 70%, which leaves 9% of the light.
 - **The quick bar is a panel on the virtual monitor**, not drawn by Horizon, so the ordinary pointer works on it. It must never become key. Plain Escape is taken from all

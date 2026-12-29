@@ -5,16 +5,15 @@ import SwiftUI
 struct LayoutPicture: View {
     let layout: MonitorLayout
     var isSelected: Bool
-    var curve = 0.0
     var body: some View {
         Canvas { c, size in
-            let feet = layout.placements.map { (p: $0, w: $0.apparentWidthDegrees(curve: curve) / 2, h: $0.apparentHeightDegrees / 2) }
+            let feet = layout.placements.map { (p: $0, w: $0.widthInView / 2, h: $0.apparentHeightDegrees / 2) }
             let left = feet.map { $0.p.yaw - $0.w }.min() ?? 0, right = feet.map { $0.p.yaw + $0.w }.max() ?? 1
             let top = feet.map { $0.p.pitch + $0.h }.max() ?? 1, bottom = feet.map { $0.p.pitch - $0.h }.min() ?? 0
             let scale = min(size.width / 134, size.width / (right - left), size.height / (top - bottom))
             for f in feet {
                 let x = size.width / 2 + (f.p.yaw - f.w - (left + right) / 2) * scale, y = size.height / 2 - (f.p.pitch + f.h - (top + bottom) / 2) * scale
-                let r = Path(roundedRect: CGRect(x: x, y: y, width: 2 * f.w * scale, height: 2 * f.h * scale), cornerRadius: 2.5)
+                let r = MonitorShape(curve: f.p.curve, radius: 2.5).path(in: CGRect(x: x, y: y, width: 2 * f.w * scale, height: 2 * f.h * scale))
                 c.fill(r, with: .color(isSelected ? Dusk.light.opacity(0.9) : Dusk.soft.opacity(0.55)))
             }
         }
@@ -38,12 +37,12 @@ struct LayoutTile: View {
     private var isRecommended: Bool { layout.id == MonitorLayout.recommended.id }
     private var count: String { layout.placements.count == 1 ? "1 monitor" : "\(layout.placements.count) monitors" }
     /// While dragging, the picture follows.
-    private var shown: MonitorLayout { isSelected ? model.shown : layout.hung(curve: model.curve) }
+    private var shown: MonitorLayout { isSelected ? model.shown : layout.hung() }
 
     var body: some View {
         Button { model.selectLayout(layout.id) } label: {
             VStack(spacing: 5) {
-                LayoutPicture(layout: shown, isSelected: isSelected, curve: model.curve).frame(height: pictureHeight).padding(.horizontal, 8).padding(.top, 8)
+                LayoutPicture(layout: shown, isSelected: isSelected).frame(height: pictureHeight).padding(.horizontal, 8).padding(.top, 8)
                 Text(layout.name).font(.detail.weight(isSelected ? .semibold : .regular)).foregroundStyle(isSelected ? Dusk.text : Dusk.soft)
                     .lineLimit(1).frame(height: 15).padding(.horizontal, 2).padding(.bottom, 7)
             }
@@ -87,30 +86,29 @@ struct LayoutTile: View {
 /// Always in sight above the map: the built-in layouts, then the user's own, then a place to save this one.
 struct LayoutStrip: View {
     @Bindable var model: AppModel
-    var onSave: () -> Void
-    @State private var shown: UUID?
+    /// Nil in the menu bar panel, where a question would close it. The tiles are smaller there.
+    var onSave: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { g in
             let built = MonitorLayout.gallery.count
             // Narrower while that shows them all, down to where the names still fit. Then it scrolls.
-            let all = CGFloat(model.layouts.count + 1), tile = min(94, max(69, (g.size.width - 8 * all - 10) / all))
+            let all = CGFloat(model.layouts.count + 1), tile = onSave == nil ? 74 : min(94, max(69, (g.size.width - 8 * all - 10) / all))
             HStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollViewReader { way in ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(model.layouts) { l in
                             if l.id == model.layouts.dropFirst(built).first?.id { Rectangle().fill(Dusk.line).frame(width: 1, height: 44).accessibilityHidden(true) }
-                            LayoutTile(model: model, layout: l).frame(width: tile).id(l.id)
+                            LayoutTile(model: model, layout: l, pictureHeight: onSave == nil ? 26 : 40, isFull: onSave != nil).frame(width: tile).id(l.id)
                         }
                     }
-                    .scrollTargetLayout()
-                    .padding(.top, 10).padding(.bottom, 2)
+                    .padding(.top, onSave == nil ? 1 : 10).padding(.bottom, onSave == nil ? 1 : 2)
                 }
                 // Starts at the chosen one and follows it.
-                .scrollPosition(id: $shown, anchor: .center)
-                .onAppear { shown = model.layout.id }
-                .onChange(of: model.layout.id) { _, id in withAnimation(reduceMotion ? nil : .settle) { shown = id } }
+                .defaultScrollAnchor(UnitPoint(x: start(tile: tile, built: built, width: g.size.width), y: 0), for: .initialOffset)
+                .onChange(of: model.layout.id) { _, id in withAnimation(reduceMotion ? nil : .settle) { way.scrollTo(id, anchor: .center) } }
+                }
                 .mask {
                     // A soft end says that there is more to scroll to.
                     let isLong = (tile + 8) * all > g.size.width + 8
@@ -118,7 +116,7 @@ struct LayoutStrip: View {
                 }
                 // As wide as its tiles, so that saving sits right after the last one while there is room.
                 .frame(maxWidth: CGFloat(model.layouts.count) * (tile + 8) + (model.layouts.count > built ? 9 : 0) - 8)
-                Button(action: onSave) {
+                if let onSave { Button(action: onSave) {
                     VStack(spacing: 5) {
                         Image(systemName: "plus").font(.system(size: 16)).frame(height: 40).padding(.top, 8)
                         Text("Save mine").font(.detail).lineLimit(1).frame(height: 15).padding(.bottom, 7)
@@ -127,10 +125,18 @@ struct LayoutStrip: View {
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Dusk.soft.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 4])))
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain).padding(.top, 8).help("Keep these monitors under a name of your own").accessibilityLabel("Save as a layout of my own")
+                .buttonStyle(.plain).padding(.top, 8).help("Keep these monitors under a name of your own").accessibilityLabel("Save as a layout of my own") }
                 Spacer(minLength: 0)
             }
         }
-        .frame(height: 88)
+        .frame(height: onSave == nil ? 64 : 88)
+    }
+
+    /// How far along it opens, 0 to 1, for the chosen layout to stand in the middle.
+    private func start(tile: CGFloat, built: Int, width: CGFloat) -> CGFloat {
+        let i = CGFloat(model.layouts.firstIndex { $0.id == model.layout.id } ?? 0), line: CGFloat = model.layouts.count > built ? 9 : 0
+        let view = onSave == nil ? width : width - tile - 8, hidden = CGFloat(model.layouts.count) * (tile + 8) + line - 8 - view
+        let middle = i * (tile + 8) + tile / 2 + (i >= CGFloat(built) ? line : 0)
+        return hidden > 0 ? min(1, max(0, (middle - view / 2) / hidden)) : 0
     }
 }

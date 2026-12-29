@@ -75,43 +75,111 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(SoundOutput.symbol(name: "Someone's AirPods Pro", transport: 0x626C_7565, source: 0), "airpodspro")
     }
 
-    func testCurveAndTransparencyAreKeptAndUndoneAndLeaveTheLayoutAlone() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), suite = "app.horizon.test.curve.\(getpid())"
+    private func fresh(_ name: String) -> (URL, UserDefaults, () -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), suite = "app.horizon.test.\(name).\(getpid())"
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        return (folder, defaults, { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) })
+    }
+
+    func testCurveIsKeptForEachMonitorAndUndone() throws {
+        let (folder, defaults, clean) = fresh("curve")
+        defer { clean() }
         let model = try AppModel(directory: folder, defaults: defaults), undo = UndoManager()
-        XCTAssertEqual([model.curve, model.transparency], [0, 0])
         undo.groupsByEvent = false
         model.undo = undo
         func step(_ act: () -> Void) { undo.beginUndoGrouping(); act(); undo.endUndoGrouping() }
-        model.selectLayout(MonitorLayout.four.id)
+        func curves() -> [Double] { model.layout.placements.map(\.curve) }
+        model.selectLayout(MonitorLayout.three.id)
         let saved = model.layout
-        step { for v in [0.2, 0.6, 1] { model.set(.curve, to: v, 0) }; model.settle(.curve) }
-        step { model.set(.transparency, to: 5, 0); model.settle(.transparency) }
-        XCTAssertEqual(model.transparency, 0.7)
-        XCTAssertEqual(model.layout, saved)
-        XCTAssertGreaterThan(model.shown.placements.map(\.yaw).max()!, saved.placements.map(\.yaw).max()!)
+        model.choose(2)
+        step { for v in [0.2, 0.6, 1] { model.set(.curve, to: v) }; model.settle(.curve) }
+        XCTAssertEqual(curves(), [0, 0, 1])
+        XCTAssertEqual(model.layout.placements.map(\.yaw), saved.placements.map(\.yaw), "only its curve is written down")
         XCTAssertEqual(model.session.scene.layout, model.shown)
+        model.choose(nil)
+        XCTAssertEqual(model.words(.curve), "Mixed")
+        step { model.set(.transparency, to: 5); model.settle(.transparency) }
+        XCTAssertEqual(model.transparency, 0.7)
         let again = try AppModel(directory: folder, defaults: defaults)
-        XCTAssertEqual([again.curve, again.transparency], [1, 0.7])
-        undo.undo()
-        XCTAssertEqual([model.curve, model.transparency], [1, 0])
-        undo.undo()
-        XCTAssertEqual(model.curve, 0)
+        XCTAssertEqual(again.layout.placements.map(\.curve), [0, 0, 1])
+        XCTAssertEqual(again.transparency, 0.7)
+        step { model.set(.curve, to: 0.5); model.settle(.curve) }
+        XCTAssertEqual(curves(), [0.5, 0.5, 0.5])
+        undo.undo(); XCTAssertEqual(curves(), [0, 0, 1])
+        undo.undo(); XCTAssertEqual(model.transparency, 0)
+        undo.undo(); XCTAssertEqual(model.layout, saved)
         XCTAssertEqual(model.session.scene.layout, saved)
-        undo.redo()
-        XCTAssertEqual(model.curve, 1)
+        undo.redo(); XCTAssertEqual(curves(), [0, 0, 1])
 
         // Grown and back in one drag: those pushed aside come back.
+        model.choose(0)
         let before = model.shown
-        step { for v in [50.0, 80, before.placements[0].size] { model.set(.size, to: v, before.placements[0].slot) }; model.settle(.size) }
+        step { for v in [50.0, 80, before.placements[0].size] { model.set(.size, to: v) }; model.settle(.size) }
         for (a, b) in zip(model.shown.placements, before.placements) { XCTAssertEqual(a.yaw, b.yaw, accuracy: 1.6) }
-        step { model.set(.height, to: 12, 0); model.settle(.height) }
-        XCTAssertEqual(model.words(.height, 0), "12° up")
+        step { model.set(.height, to: 12); model.settle(.height) }
+        XCTAssertEqual(model.words(.height), "12° up")
         XCTAssertEqual(model.session.scene.layout, model.shown)
-        step { model.press(.fit, 0) }
-        XCTAssertEqual(model.words(.size, 0), "100%")
+        step { model.set(.size, to: model.mark(.size)!); model.settle(.size) }
+        XCTAssertEqual(model.words(.size), "100%")
+        // All together, and back.
+        model.choose(nil)
+        let sizes = model.shown.placements.map(\.size)
+        step { for v in [60.0, 30, sizes.max()!] { model.set(.size, to: v) }; model.settle(.size) }
+        for (a, b) in zip(model.shown.placements.map(\.size), sizes) { XCTAssertEqual(a, b, accuracy: 0.01) }
+    }
+
+    func testTheOldCurveForAllGoesOverToEveryMonitorOnce() throws {
+        let (folder, defaults, clean) = fresh("oldcurve")
+        defer { clean() }
+        defaults.set(0.5, forKey: "curve")
+        let model = try AppModel(directory: folder, defaults: defaults)
+        XCTAssertTrue(model.layouts.allSatisfy { $0.placements.allSatisfy { $0.curve == 0.5 } })
+        XCTAssertEqual(model.session.scene.layout, model.shown)
+        XCTAssertNil(defaults.object(forKey: "curve"))
+        model.choose(nil)
+        model.set(.curve, to: 0); model.settle(.curve)
+        XCTAssertEqual(try AppModel(directory: folder, defaults: defaults).layout.placements.map(\.curve).max(), 0)
         defaults.set(Double.nan, forKey: "curve")
-        XCTAssertEqual(try AppModel(directory: folder, defaults: defaults).curve, 0)
+        XCTAssertEqual(try AppModel(directory: folder, defaults: defaults).layout.placements.map(\.curve).max(), 0)
+    }
+
+    func testTidyUpIsOneUndoAndSaysWhenThereIsNothing() throws {
+        let (folder, defaults, clean) = fresh("tidy")
+        defer { clean() }
+        let model = try AppModel(directory: folder, defaults: defaults), undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undo = undo
+        model.selectLayout(MonitorLayout.three.id)
+        model.tidyUp()
+        XCTAssertEqual(model.tidying, .nothing)
+        XCTAssertFalse(undo.canUndo)
+        undo.beginUndoGrouping()
+        var p = model.layout.placements[1]
+        (p.yaw, p.pitch) = (-46.5, 2)
+        model.update(p); model.commit()
+        undo.endUndoGrouping()
+        let crooked = model.layout
+        undo.beginUndoGrouping(); model.tidyUp(); undo.endUndoGrouping()
+        XCTAssertEqual(model.tidying, .done)
+        XCTAssertEqual(model.layout.placements[1].pitch, 0, accuracy: 1e-9)
+        XCTAssertEqual(model.session.scene.layout, model.shown)
+        XCTAssertTrue(model.canUndo)
+        undo.undo()
+        XCTAssertEqual(model.layout, crooked)
+    }
+
+    func testWhatIsChosen() throws {
+        let (folder, defaults, clean) = fresh("chosen")
+        defer { clean() }
+        let model = try AppModel(directory: folder, defaults: defaults)
+        model.selectLayout(MonitorLayout.three.id)
+        model.choose(2)
+        model.removeMonitor(2)
+        XCTAssertEqual(model.selected, 0)
+        model.choose(nil)
+        model.removeMonitor(1)
+        XCTAssertNil(model.selected, "all stay all")
+        model.addMonitor()
+        XCTAssertNotNil(model.selected, "a new one is chosen")
     }
 }

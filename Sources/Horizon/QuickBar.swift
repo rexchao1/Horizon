@@ -5,24 +5,27 @@ import SwiftUI
 /// Round buttons at the top of a monitor. Pressing one with a value opens its slider below.
 struct QuickBarView: View {
     let model: AppModel
-    let slot: Int
+    /// All that is changed here is for `model.selected`, whichever monitor the bar itself hangs on.
     @Binding var open: QuickControl?
     /// Where the pointer is in this view. SwiftUI's own hovering counts on an app in front, which Horizon is not here.
     var pointer: CGPoint?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let size = CGSize(width: 520, height: 160)
+    static let size = CGSize(width: 520, height: 200)
 
     var body: some View {
         let look = model.look
         VStack(spacing: 10) {
+            if model.layout.placements.count > 1 {
+                MonitorChoice(model: model, size: CGSize(width: 56, height: 30), pointer: pointer).disabled(look.heldBecause != nil)
+            }
             HStack(spacing: 4) {
                 ForEach(QuickControl.allCases) { c in button(c).disabled(look.heldBecause != nil && !c.worksWhenHeld) }
             }
             if let c = open {
                 HStack(spacing: 12) {
-                    QuickSlider(model: model, control: c, slot: slot).disabled(look.heldBecause != nil && !c.worksWhenHeld)
-                    Text(model.words(c, slot)).font(.label.monospacedDigit()).frame(width: 62, alignment: .trailing).accessibilityHidden(true)
+                    QuickSlider(model: model, control: c)
+                    Text(model.words(c)).font(.label.monospacedDigit()).lineLimit(1).fixedSize().frame(width: 74, alignment: .trailing).accessibilityHidden(true)
                 }
                 .padding(.horizontal, 8).padding(.bottom, 2)
             } else if let why = look.heldBecause {
@@ -35,18 +38,20 @@ struct QuickBarView: View {
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .coordinateSpace(.named("bar"))
         .foregroundStyle(Dusk.text).tint(Dusk.light).environment(\.colorScheme, .dark)
-        .accessibilityElement(children: .contain).accessibilityLabel("Quick bar, monitor \(slot + 1)")
+        .accessibilityElement(children: .contain).accessibilityLabel("Quick bar")
     }
 
     private func button(_ c: QuickControl) -> some View {
-        RoundButton(control: c, words: model.words(c, slot), isOpen: open == c, pointer: pointer) {
-            if c.hasValue { open = open == c ? nil : c } else { model.press(c, slot) }
+        let said = c == .tidy ? model.tidying : nil
+        return RoundButton(title: said?.title ?? c.title, symbol: said == nil ? c.symbol : "checkmark", help: c.help, words: c.hasValue ? model.words(c) : "", isOpen: open == c, pointer: pointer) {
+            if c.hasValue { open = open == c ? nil : c } else { model.press(c) }
         }
+        .disabled(c == .tidy && model.layout.placements.count < 2)
     }
 }
 
 private struct RoundButton: View {
-    let control: QuickControl
+    let title: String, symbol: String, help: String
     let words: String
     var isOpen: Bool
     var pointer: CGPoint?
@@ -58,17 +63,17 @@ private struct RoundButton: View {
         let isOver = isEnabled && pointer.map(place.contains) ?? false
         Button(action: act) {
             VStack(spacing: 5) {
-                Image(systemName: control.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(isOpen ? Dusk.ink : Dusk.text)
+                Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(isOpen ? Dusk.ink : Dusk.text)
                     .frame(width: 42, height: 42)
                     .background(isOpen ? AnyShapeStyle(Dusk.light) : AnyShapeStyle(Dusk.pane.opacity(isOver ? 0.7 : 0.36)), in: .circle)
-                Text(control.title).font(.detail).foregroundStyle(isOpen || isOver ? Dusk.text : Dusk.soft).lineLimit(1).fixedSize()
+                Text(title).font(.detail).foregroundStyle(isOpen || isOver ? Dusk.text : Dusk.soft).lineLimit(1).fixedSize()
             }
             .frame(width: 80).contentShape(.rect).opacity(isEnabled ? 1 : 0.45)
         }
         .buttonStyle(.plain)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("bar")) } action: { place = $0 }
-        .help(control.help)
-        .accessibilityLabel(control.title).accessibilityValue(control.hasValue ? words : "")
+        .help(help)
+        .accessibilityLabel(title).accessibilityValue(words)
         .accessibilityAddTraits(isOpen ? .isSelected : [])
     }
 }
@@ -108,8 +113,6 @@ final class QuickBar {
         p.alphaValue = isCalm ? 1 : 0
         p.orderFrontRegardless()
         if !isCalm { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; p.animator().alphaValue = 1 } }
-        // Every picture stops for a moment when displays are arranged anew, so that waits until all is set.
-        model.session.waitsToArrange = true
         onOpen?(true)
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         RunLoop.main.add(t, forMode: .common)
@@ -125,7 +128,6 @@ final class QuickBar {
         panel?.orderOut(nil)
         panel = nil
         (slot, open, pointer) = (nil, nil, nil)
-        model?.session.waitsToArrange = false
         onOpen?(false)
     }
 
@@ -152,7 +154,7 @@ final class QuickBar {
 private struct BarRoot: View {
     let model: AppModel
     @Bindable var bar: QuickBar
-    var body: some View { QuickBarView(model: model, slot: bar.slot ?? 0, open: $bar.open, pointer: bar.pointer) }
+    var body: some View { QuickBarView(model: model, open: $bar.open, pointer: bar.pointer) }
 }
 
 /// Never takes the keyboard from the app being used, nor brings Horizon to the front.

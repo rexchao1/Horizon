@@ -47,8 +47,8 @@ extension Optics {
 }
 
 extension Placement {
-    /// How wide it looks from where the wearer sits.
-    public func apparentWidthDegrees(curve: Double) -> Double {
+    /// How wide it looks from where the wearer sits, bent as it is.
+    public var widthInView: Double {
         let edge = Curve.place(width / 2, distance: distance, curve: curve)
         return atan2(edge.aside, edge.ahead) * 360 / .pi
     }
@@ -60,37 +60,55 @@ extension Placement {
         p.width *= o.fillingWidth(distance: d, curve: curve) / o.fillingWidth(distance: d)
         return p.size
     }
+
+    public var suggestedCurve: Double { Curve.suggested(width: width, distance: distance) }
+    var flat: Placement { var p = self; p.curve = 0; return p }
 }
 
 extension MonitorLayout {
     /// What the widest monitor asks for.
-    public var suggestedCurve: Double { placements.map { Curve.suggested(width: $0.width, distance: $0.distance) }.max() ?? 0 }
+    public var suggestedCurve: Double { placements.map(\.suggestedCurve).max() ?? 0 }
+    public var isBent: Bool { placements.contains { $0.curve > Curve.least } }
+
+    /// Every monitor bent this much.
+    public func bent(_ curve: Double) -> MonitorLayout {
+        var copy = self
+        for i in placements.indices { copy.placements[i].curve = curve }
+        return copy
+    }
 
     /// As it hangs when bent. Bent monitors reach a little further round, 1° each side for an ordinary one and 6° for an ultrawide one, and large
     /// ones above each other come together at the corners. Where that would close the gap to a neighbour, all move apart in proportion, so the
     /// one ahead stays and no gap differs from another. Never saved: flat again, all hang where they were.
-    public func hung(curve: Double) -> MonitorLayout {
-        guard curve > Curve.least, placements.count > 1 else { return self }
+    public func hung() -> MonitorLayout {
+        guard isBent, placements.count > 1 else { return self }
+        let apart = apart(as: bent(0))
+        return placements.allSatisfy { $0.curve == placements[0].curve } ? apart : evened(or: apart)
+    }
+
+    /// Moves all apart in proportion until those that were free of each other in `before` are so again. It holds the same monitors in the same order.
+    func apart(as before: MonitorLayout) -> MonitorLayout {
         var copy = self
+        let was = before.placements
         func pairs(_ act: (Int, Int) -> Void) { for a in placements.indices { for b in placements.indices where b > a { act(a, b) } } }
         // Again and again, because each depends on the other: a higher one sags more and reaches further to the sides. It settles in a few rounds.
         for _ in 0..<12 {
             var higher = 1.0, wider = 1.0
             pairs { a, b in
-                let (low, high) = placements[a].pitch < placements[b].pitch ? (a, b) : (b, a), p = placements[high].footprint, q = placements[low].footprint
-                // Without a flat clearance they were diagonal, and may meet once they reach further round.
-                let flat = placements[high].clearance(over: placements[low], curve: 0) ?? Self.cornerGap
-                guard p.pitch - q.pitch >= p.halfHeight + q.halfHeight, flat >= 0, let bent = copy.placements[high].clearance(over: copy.placements[low], curve: curve) else { return }
-                higher = max(higher, 1 + (min(flat, Self.cornerGap) - bent) / (copy.placements[high].pitch - copy.placements[low].pitch))
+                let (low, high) = was[a].pitch < was[b].pitch ? (a, b) : (b, a), p = was[high].footprint, q = was[low].footprint
+                // Without a clearance before they were diagonal, and may meet once they reach further round.
+                let free = was[high].clearance(over: was[low]) ?? Self.cornerGap
+                guard p.pitch - q.pitch >= p.halfHeight + q.halfHeight, free >= 0, let now = copy.placements[high].clearance(over: copy.placements[low]) else { return }
+                higher = max(higher, 1 + (min(free, Self.cornerGap) - now) / (copy.placements[high].pitch - copy.placements[low].pitch))
             }
             let highest = copy.placements.map { abs($0.pitch) }.max() ?? 0
             if highest > 0 { higher = min(higher, max(1, 60 / highest)) }
             for i in placements.indices { copy.placements[i].pitch *= higher }
             pairs { a, b in
-                let p = placements[a].footprint, q = placements[b].footprint, gap = abs(p.yaw - q.yaw) - p.halfWidth - q.halfWidth
+                let p = was[a].footprint, q = was[b].footprint, gap = abs(p.yaw - q.yaw) - p.halfWidth - q.halfWidth
                 guard gap >= 0, abs(p.pitch - q.pitch) < p.halfHeight + q.halfHeight else { return }
-                let reach = copy.placements[a].footprint(curve: curve).halfWidth + copy.placements[b].footprint(curve: curve).halfWidth
-                wider = max(wider, (reach + min(gap, 1)) / abs(copy.placements[a].yaw - copy.placements[b].yaw))
+                let reach = copy.placements[a].footprint.halfWidth + copy.placements[b].footprint.halfWidth
+                wider = max(wider, (reach + min(gap, Self.bentGap)) / abs(copy.placements[a].yaw - copy.placements[b].yaw))
             }
             let furthest = copy.placements.map { abs($0.yaw) }.max() ?? 0
             if furthest > 0 { wider = min(wider, max(1, 175 / furthest)) }
@@ -100,6 +118,47 @@ extension MonitorLayout {
         return copy
     }
 
+    /// Of a flat and a bent monitor only one reaches further, so three in a row that hung evenly would have two different gaps. The one nearest to
+    /// straight ahead stays and the others share the difference. Gaps that were uneven are the wearer's own and stay so.
+    private func evened(or apart: MonitorLayout) -> MonitorLayout {
+        var copy = apart
+        for i in placements.indices { copy.placements[i].yaw = placements[i].yaw }
+        var isEvened = false
+        for row in Self.rows(placements) where row.count > 2 {
+            func gaps(_ p: [Placement]) -> [Double] { zip(row, row.dropFirst()).map { a, b in p[b].yaw - p[a].yaw - p[a].footprint.halfWidth - p[b].footprint.halfWidth } }
+            func areEven(_ g: [Double]) -> Bool { g.max()! - g.min()! < 0.05 }
+            let flat = gaps(bent(0).placements), now = gaps(copy.placements)
+            // What was evened before is even as it hangs, not as it would be flat.
+            guard flat.min()! >= 0, areEven(flat) || areEven(now) else { continue }
+            let gap = max(now.reduce(0, +) / Double(now.count), min(flat.min()!, Self.bentGap))
+            copy.space(row, Array(repeating: gap, count: now.count))
+            isEvened = true
+        }
+        return isEvened && !copy.hasCovered && copy.placements.allSatisfy { abs($0.yaw) < 175 } ? copy : apart
+    }
+
+    /// Hangs a row with these gaps; the one nearest to straight ahead stays.
+    mutating func space(_ row: [Int], _ gaps: [Double]) {
+        let middle = row.indices.min { abs(placements[row[$0]].yaw) < abs(placements[row[$1]].yaw) }!
+        func step(_ i: Int) -> Double { placements[row[i]].footprint.halfWidth + placements[row[i + 1]].footprint.halfWidth + gaps[i] }
+        for i in stride(from: middle + 1, to: row.count, by: 1) { placements[row[i]].yaw = placements[row[i - 1]].yaw + step(i - 1) }
+        for i in stride(from: middle - 1, through: 0, by: -1) { placements[row[i]].yaw = placements[row[i + 1]].yaw - step(i) }
+    }
+
+    /// Which hang at about the same height, each row from left to right.
+    static func rows(_ all: [Placement], within degrees: Double = 3) -> [[Int]] {
+        var rows: [[Int]] = []
+        for i in all.indices.sorted(by: { (all[$0].pitch, $0) < (all[$1].pitch, $1) }) {
+            if let first = rows.last?.first, all[i].pitch - all[first].pitch < degrees { rows[rows.count - 1].append(i) } else { rows.append([i]) }
+        }
+        return rows.map { $0.sorted { (all[$0].yaw, $0) < (all[$1].yaw, $1) } }
+    }
+
+    /// Whether any monitor covers part of another.
+    var hasCovered: Bool { placements.indices.contains { a in placements.indices.contains { b in b > a && placements[a].covers(placements[b]) } } }
+
+    /// Bent monitors side by side keep at least this much between them, or what there was.
+    static let bentGap = 1.0
     /// The least left between a monitor and one above it where it is closest, at the sides.
     static let cornerGap = 0.5
 }
@@ -107,11 +166,11 @@ extension MonitorLayout {
 extension Placement {
     /// Degrees free between this monitor's lower edge and the upper edge of one below it, where they are closest. Below zero they cover each other.
     /// Nil when they are not above each other. The edges are not level: one that hangs high sags to its sides.
-    func clearance(over low: Placement, curve: Double) -> Double? {
+    func clearance(over low: Placement) -> Double? {
         func edge(_ p: Placement, _ side: Double) -> [(yaw: Double, pitch: Double)] {
             let up = p.pitch * .pi / 180, y = side * p.height / 2
             return (-12...12).map { i in
-                let q = Curve.place(Double(i) / 24 * p.width, distance: p.distance, curve: curve)
+                let q = Curve.place(Double(i) / 24 * p.width, distance: p.distance, curve: p.curve)
                 let ahead = q.ahead * cos(up) - y * sin(up), high = q.ahead * sin(up) + y * cos(up)
                 return (p.yaw + atan2(q.aside, ahead) * 180 / .pi, atan2(high, hypot(q.aside, ahead)) * 180 / .pi)
             }
@@ -123,6 +182,12 @@ extension Placement {
         }
         let mine = edge(self, -1), other = edge(low, 1)
         return (mine.compactMap { m in pitch(other, at: m.yaw).map { m.pitch - $0 } } + other.compactMap { o in pitch(mine, at: o.yaw).map { $0 - o.pitch } }).min()
+    }
+
+    func covers(_ o: Placement) -> Bool {
+        guard abs(yaw - o.yaw) < footprint.halfWidth + o.footprint.halfWidth - 1e-6 else { return false }
+        if let free = pitch > o.pitch ? clearance(over: o) : o.clearance(over: self) { return free < -1e-6 }
+        return footprint.overlaps(o.footprint)
     }
 }
 
