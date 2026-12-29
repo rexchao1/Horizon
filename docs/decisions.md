@@ -50,6 +50,21 @@ motion (one-xr, 28 s, an XREAL One, unknown whether worn), if the glasses add 8 
 2.4 when it is 4 ms off: the look-ahead is the value that matters most, and 12 ms is still a guess. Pocket XR's whole chain, with its still lock and
 smoothing, came out at 11 to 19 pixels in turns and 5 near still on the same recording, which is why those two stages are not here.
 
+On Rex's own recording (151 s worn, 17.5 ms from reading the head to light; chosen on the first half, checked on the second), simulated:
+
+| | Shake in turns, first / second half | Still head |
+| --- | --- | --- |
+| Rate and acceleration filters of 3 and 10 ms, as before | 1.08 / 0.74 pixels | 0.26 / 0.19 |
+| 1.5 and 3 ms, now | 0.90 / 0.53 | 0.27 / 0.16 |
+| Now, and 4% of pictures one refresh late | 2.90 / 2.58 | 0.32 / 0.23 |
+| Now, and 10% late | 4.44 / 3.95 | 0.38 / 0.30 |
+
+So **late pictures, not prediction, make nearly all of the shake in turns** (about nine tenths of its square at 4%), and no filter can take it away: under
+1 pixel needs well under 1% late. A look-ahead that is 4 ms wrong gives about 2 pixels with either pair of filters.
+Tried on the same recording and no better: a least-squares fit over the last 12 to 84 ms of motion, and the ways of Monado `94c0001` (constant rate, averaged rate, One Euro on the
+rate), Breezy Desktop `5775d63` (constant rate from two poses) and ILLIXR `153fc6b` (Runge-Kutta over the last two rates). None of these three uses
+acceleration, which costs them 1.07 to 1.56 pixels in the second half. No code was taken.
+
 Recentring moves the layout, never the sensor's calibration. After Start the monitors stay in front of the head until it rests, because Start
 is pressed while looking down at the Mac.
 

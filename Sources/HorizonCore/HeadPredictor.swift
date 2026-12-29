@@ -40,9 +40,10 @@ public struct SampleClock: Sendable {
 /// [predict] turns the newest orientation on by the rate, plus the acceleration's share, to the target time, never
 /// further than [maxAheadMs].
 public struct HeadPredictor: Sendable {
-    /// The rate filter when the head moves, ms (a 53 Hz low pass).
-    static let rateTauMs: Double = 3
-    static let accelTauMs: Double = 10
+    /// The rate filter when the head moves, ms (a 106 Hz low pass). This and the next were 3 and 10, chosen for a 30 ms
+    /// prediction; at 17 ms their own delay costs more than the noise they take away.
+    static let rateTauMs: Double = 1.5
+    static let accelTauMs: Double = 3
     static let maxAheadMs: Double = 80
     /// Angular acceleration above this (rad/s^2) is noise or a knock, not a head.
     static let maxAccel: Double = 400
@@ -143,7 +144,7 @@ public struct HeadPredictor: Sendable {
             turnSpeed = speed
             blendClear()
         } else {
-            // The rate through the 3 ms filter and its change, which open the One Euro filter.
+            // The rate through the open filter and its change, which open the One Euro filter.
             let kf: Double = dtMs / (HeadPredictor.rateTauMs + dtMs)
             let nextFast: SIMD3<Double> = toward(fastRate, omega, kf)
             let fastChange: Double = simd_length(nextFast - fastRate) * (1000 / dtMs)
@@ -206,7 +207,7 @@ public struct HeadPredictor: Sendable {
     }
 
     /// The still head weight. The filtered rate decides with hysteresis whether the head is still; the weight slides
-    /// toward that over stillRiseMs (in) or stillFallMs (out), and a move on the 3 ms rate takes it down at once,
+    /// toward that over stillRiseMs (in) or stillFallMs (out), and a move on the fast rate takes it down at once,
     /// smoothly from stillEnter to none left at stillExit.
     private mutating func stillStep(_ dtMs: Double) {
         let slow: Double = simd_length(rate)
