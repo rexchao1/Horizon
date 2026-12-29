@@ -20,10 +20,8 @@ extension Placement {
 
     /// A monitor above or below the horizon reaches further to the sides than its width says: its edge away from the horizon is
     /// closer to the pole. Two that would just fit side by side at the horizon cover each other 29° up.
-    public var footprint: Footprint { footprint(curve: 0) }
-
     /// Bent, its edges reach further round.
-    public func footprint(curve: Double) -> Footprint {
+    public var footprint: Footprint {
         let up = abs(pitch) * .pi / 180
         let edge = Curve.place(width / 2, distance: distance, curve: curve), nearest = edge.ahead * cos(up) - height / 2 * sin(up)
         return Footprint(yaw: yaw, pitch: pitch, halfWidth: nearest > 0.01 || curve > Curve.least ? atan2(edge.aside, nearest) * 180 / .pi : 90, halfHeight: atan(height / 2 / distance) * 180 / .pi)
@@ -50,8 +48,8 @@ extension MonitorLayout {
 
     /// Level with the horizon, straight ahead, in line with another monitor's middle or edges, or beside it with the gap the
     /// others have. Only within `reach` degrees, so it never fights the hand.
-    public func snapped(_ p: Placement, reach: Double, curve: Double = 0) -> (placement: Placement, guides: [SnapGuide]) {
-        let others = placements.filter { $0.slot != p.slot }.map { $0.footprint(curve: curve) }
+    public func snapped(_ p: Placement, reach: Double) -> (placement: Placement, guides: [SnapGuide]) {
+        let others = placements.filter { $0.slot != p.slot }.map(\.footprint)
         var q = p, guides: [SnapGuide] = []
         func nearest(_ value: Double, _ choices: [(to: Double, guide: Double)]) -> (to: Double, guide: Double)? {
             choices.filter { abs($0.to - value) <= reach }.min { abs($0.to - value) < abs($1.to - value) }
@@ -64,7 +62,7 @@ extension MonitorLayout {
         }
         if let s = nearest(p.pitch, pitches) { q.pitch = s.to; guides.append(.pitch(s.guide)) }
         // After the height is known, because that decides how far it reaches to the sides.
-        let wide = q.footprint(curve: curve).halfWidth
+        let wide = q.footprint.halfWidth
         var yaws = [(to: 0.0, guide: 0.0)]
         for o in others {
             let right = o.yaw + o.halfWidth, left = o.yaw - o.halfWidth
@@ -82,19 +80,19 @@ extension MonitorLayout {
     }
 
     /// Moves the others aside where `slot` now covers them, the shortest way and no further than needed.
-    public func makingRoom(for slot: Int, curve: Double = 0) -> MonitorLayout {
+    public func makingRoom(for slot: Int) -> MonitorLayout {
         guard let fixed = placements.first(where: { $0.slot == slot }) else { return self }
         var settled = [fixed]
         func far(_ p: Placement) -> Double { hypot(p.yaw - fixed.yaw, p.pitch - fixed.pitch) }
         for var p in placements.filter({ $0.slot != slot }).sorted(by: { far($0) < far($1) }) {
             for _ in 0..<8 {
-                let me = p.footprint(curve: curve)
-                guard let hit = settled.map({ $0.footprint(curve: curve) }).first(where: { me.overlaps($0, gap: 1.5) }) else {
+                let me = p.footprint
+                guard let hit = settled.map({ $0.footprint }).first(where: { me.overlaps($0, gap: 1.5) }) else {
                     // Bent ones above each other come together at the corners.
-                    guard curve > Curve.least else { break }
+                    guard isBent else { break }
                     let short = settled.compactMap { o -> Double? in
                         let isAbove = p.pitch > o.pitch
-                        guard abs(p.pitch - o.pitch) > 1, let free = isAbove ? p.clearance(over: o, curve: curve) : o.clearance(over: p, curve: curve), free < Self.cornerGap else { return nil }
+                        guard abs(p.pitch - o.pitch) > 1, let free = isAbove ? p.clearance(over: o) : o.clearance(over: p), free < Self.cornerGap else { return nil }
                         return (isAbove ? 1 : -1) * (Self.cornerGap - free)
                     }.max { abs($0) < abs($1) }
                     guard let short, abs(short) > 1e-9 else { break }
@@ -111,20 +109,45 @@ extension MonitorLayout {
         return copy
     }
 
+    /// All larger or smaller together, as if one came nearer: sizes keep their proportion, and so do places and gaps as far as that covers nothing.
+    /// `degrees` is for the largest. It stops where one of them has reached the smallest or largest size there is.
+    public func zoomed(to degrees: Double) -> MonitorLayout {
+        let sizes = placements.map(\.size), furthest = placements.map { abs($0.yaw) + $0.footprint.halfWidth }.max() ?? 0
+        guard let small = sizes.min(), let large = sizes.max() else { return self }
+        // Never so far round that the outermost meet behind the wearer.
+        let most = min(Placement.sizes.upperBound / large, max(1, 170 / furthest)), wanted = max(min(degrees / large, most), min(1, Placement.sizes.lowerBound / small))
+        // Rows above each other may not have room up there: then as far as they do.
+        for part in stride(from: 1, to: 0, by: -0.05) {
+            let copy = scaled(by: 1 + (wanted - 1) * part).apart(as: self)
+            if hasCovered || (!copy.hasCovered && copy.placements.allSatisfy { abs($0.yaw) + $0.footprint.halfWidth < 180 }) { return copy }
+        }
+        return self
+    }
+
+    private func scaled(by k: Double) -> MonitorLayout {
+        var copy = self
+        for i in placements.indices {
+            copy.placements[i] = placements[i].sized(placements[i].size * k)
+            copy.placements[i].yaw *= k
+            copy.placements[i].pitch = min(max(placements[i].pitch * k, -60), 60)
+        }
+        return copy
+    }
+
     /// Lets go of a dragged monitor: on top of another they change places, and nothing ends up covered.
-    public func dropped(_ slot: Int, from start: Placement, curve: Double = 0) -> MonitorLayout {
+    public func dropped(_ slot: Int, from start: Placement) -> MonitorLayout {
         var copy = self
         guard let i = placements.firstIndex(where: { $0.slot == slot }) else { return self }
         let p = placements[i]
         if let j = placements.firstIndex(where: { q in
-            q.slot != slot && abs(q.yaw - p.yaw) < q.footprint.halfWidth / 2 && abs(q.pitch - p.pitch) < q.footprint.halfHeight / 2
+            q.slot != slot && abs(q.yaw - p.yaw) < q.flat.footprint.halfWidth / 2 && abs(q.pitch - p.pitch) < q.footprint.halfHeight / 2
         }) {
             copy.placements[i].yaw = placements[j].yaw
             copy.placements[i].pitch = placements[j].pitch
             copy.placements[j].yaw = start.yaw
             copy.placements[j].pitch = start.pitch
         }
-        return copy.makingRoom(for: slot, curve: curve)
+        return copy.makingRoom(for: slot)
     }
 
     /// Where one more monitor goes: beside those there are, else above them. Nil when there are four.
@@ -136,7 +159,7 @@ extension MonitorLayout {
             var q = o
             q.slot = slot
             q.reshape(.normal)
-            let f = o.footprint, mine = q.footprint.halfWidth, offRow = abs(o.pitch - level.pitch) > 14 ? 40.0 : 0
+            let f = o.flat.footprint, mine = q.flat.footprint.halfWidth, offRow = abs(o.pitch - level.pitch) > 14 ? 40.0 : 0
             // To the right unless that is much further to turn.
             for (side, extra) in [(1.0, 0.0), (-1.0, 10.0)] {
                 q.yaw = o.yaw + side * (f.halfWidth + mine + Self.sideGap)
@@ -146,7 +169,7 @@ extension MonitorLayout {
             q.pitch = o.pitch + 2 * f.halfHeight + Self.stackGap
             choices.append((q, abs(q.yaw) + 65 + offRow))
         }
-        func isFree(_ q: Placement) -> Bool { placements.allSatisfy { !$0.footprint.overlaps(q.footprint, gap: 0.5) } }
+        func isFree(_ q: Placement) -> Bool { placements.allSatisfy { !$0.flat.footprint.overlaps(q.flat.footprint, gap: 0.5) } }
         let free = choices.filter { isFree($0.p) }
         let near = free.filter { abs($0.p.yaw) < 100 && $0.p.pitch < 50 }
         return ((near.isEmpty ? free : near).min { $0.cost < $1.cost } ?? choices[0]).p.clamped()

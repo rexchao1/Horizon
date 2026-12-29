@@ -93,8 +93,7 @@ final class TextJudge {
     func pixelsPerPoint(_ width: Double) -> Double { width / optics.pixelExactWidth(distance: 1.6, pointsWide: Int(wide)) }
 
     func panel(_ width: Double) -> PanelState {
-        var s = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width, shape: shape)]), optics: optics)
-        s.curve = curve
+        let s = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width, shape: shape, curve: curve)]), optics: optics)
         return s.panels(at: 0)[0]
     }
     /// A place on the page, on the monitor.

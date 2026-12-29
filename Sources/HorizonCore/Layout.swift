@@ -40,10 +40,12 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     public var resolution: Resolution
     /// Setting it alone leaves the width; `reshape` keeps the monitor as high as it was.
     public var shape: Shape
+    /// 0 is flat, 1 bent around the wearer: see `Curve`.
+    public var curve: Double
     public var id: Int { slot }
 
     /// Without a width: as wide as its shape is at the height of a standard monitor.
-    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double? = nil, resolution: Resolution = .standard, shape: Shape = .normal) {
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double? = nil, resolution: Resolution = .standard, shape: Shape = .normal, curve: Double = 0) {
         self.slot = slot
         self.yaw = yaw
         self.pitch = pitch
@@ -51,6 +53,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         self.width = width ?? 0.75 * shape.aspect
         self.resolution = resolution
         self.shape = shape
+        self.curve = curve
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +67,8 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         resolution = (try? c.decode(Resolution.self, forKey: .resolution)) ?? .standard
         // Not in files from before there were ultrawide ones.
         shape = (try? c.decode(Shape.self, forKey: .shape)) ?? .normal
+        // Nor in files from when one curve held for all monitors: see `LayoutStore.bendAll`.
+        curve = (try? c.decode(Double.self, forKey: .curve)) ?? 0
     }
 
     public var height: Double { width / shape.aspect }
@@ -92,6 +97,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         p.pitch = fit(pitch, -60...60, 0)
         p.distance = fit(distance, 0.5...6, 1.6)
         p.width = fit(width, 0.3...6, 1.2)
+        p.curve = fit(curve, 0...1, 0)
         return p
     }
 }
@@ -257,6 +263,9 @@ public final class LayoutStore {
     public func putBack() {
         if let i = layouts.firstIndex(where: { $0.id == selectedID }), let original = MonitorLayout.gallery.first(where: { $0.id == selectedID }) { layouts[i] = original }
     }
+
+    /// Files from when one curve held for all monitors know nothing of it; it goes over to every one of them.
+    public func bendAll(_ curve: Double) { layouts = layouts.map { $0.bent(curve) } }
 
     public func rename(_ id: UUID, to name: String) {
         if !Self.isBuiltIn(id), !name.isEmpty, let i = layouts.firstIndex(where: { $0.id == id }) { layouts[i].name = name }

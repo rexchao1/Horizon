@@ -7,8 +7,7 @@ final class CurveTests: XCTestCase {
     let strengths = [0.0, 0.25, 0.5, 0.85, 1]
 
     private func panels(_ l: MonitorLayout, _ curve: Double, focus: Int? = nil) -> [PanelState] {
-        var s = SpatialScene(layout: l, optics: optics)
-        s.curve = curve
+        var s = SpatialScene(layout: l.bent(curve), optics: optics)
         if let focus { s.setFocus(focus, head: Angles.orientation(yawDegrees: 0, pitchDegrees: 0), at: 0) }
         return s.panels(at: 5)
     }
@@ -52,21 +51,21 @@ final class CurveTests: XCTestCase {
 
     func testBentMonitorsNeverCoverEachOther() {
         for l in MonitorLayout.gallery { for c in strengths {
-            let hung = l.hung(curve: c)
+            let hung = l.bent(c).hung()
             XCTAssertFalse(coverEachOther(hung, c), "\(l.name) at \(c)")
             // Hanging again what hangs changes nothing, or every edit would push them further.
-            for (a, b) in zip(hung.placements, hung.hung(curve: c).placements) { XCTAssertEqual(a.yaw, b.yaw, accuracy: 1e-5, l.name); XCTAssertEqual(a.pitch, b.pitch, accuracy: 1e-5, l.name) }
-            for p in l.placements { for size in [20.0, 41, 70] {
+            for (a, b) in zip(hung.placements, hung.hung().placements) { XCTAssertEqual(a.yaw, b.yaw, accuracy: 1e-5, l.name); XCTAssertEqual(a.pitch, b.pitch, accuracy: 1e-5, l.name) }
+            for p in l.bent(c).placements { for size in [20.0, 41, 70] {
                 var m = hung
                 m.placements[m.placements.firstIndex { $0.slot == p.slot }!] = p.sized(size)
-                XCTAssertFalse(coverEachOther(m.makingRoom(for: p.slot, curve: c), c), "\(l.name), monitor \(p.slot + 1) at \(size), curve \(c)")
+                XCTAssertFalse(coverEachOther(m.makingRoom(for: p.slot), c), "\(l.name), monitor \(p.slot + 1) at \(size), curve \(c)")
                 // Made while flat, then bent.
                 var f = l
-                f.placements[f.placements.firstIndex { $0.slot == p.slot }!] = p.sized(size)
-                XCTAssertFalse(coverEachOther(f.makingRoom(for: p.slot).hung(curve: c), c), "\(l.name), monitor \(p.slot + 1) at \(size), then curve \(c)")
+                f.placements[f.placements.firstIndex { $0.slot == p.slot }!] = p.flat.sized(size)
+                XCTAssertFalse(coverEachOther(f.makingRoom(for: p.slot).bent(c).hung(), c), "\(l.name), monitor \(p.slot + 1) at \(size), then curve \(c)")
             } }
         } }
-        for l in MonitorLayout.gallery { XCTAssertEqual(l.hung(curve: 0), l) }
+        for l in MonitorLayout.gallery { XCTAssertEqual(l.hung(), l) }
     }
 
     func testNothingInViewIsCalledHidden() {
