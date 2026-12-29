@@ -27,5 +27,5 @@ part() {
 export -f run part; export out to part
 seq "$from" $part "$to" | xargs -P "$jobs" -n 1 bash -c 'part $0'
 grep -hE -A2 "^SEED|^DIED" $out/part-*.log | grep -vE "^--|^RUNS|^Test|^SEED .* DONE"
-echo "$(cat $out/part-*.log | sed -nE 's/^RUNS ([0-9]+).*/\1/p' | paste -sd+ - | bc) runs"
+echo "$(cat $out/part-*.log | awk '/^RUNS/ {n += $2; m += $3} END {printf "%d runs, %d hours of use", n, m / 60}')"
 ! grep -qE "^SEED|^DIED" $out/part-*.log

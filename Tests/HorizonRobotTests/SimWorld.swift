@@ -231,9 +231,12 @@ final class SimWorld: RobotWorld {
         case .lateMonitor: mac.lateness = Double(n)
         case .mirrorMonitor: mac.mirrorsNext = true
         case .answerMac: mac.answer()
-        case .unnamed: isUnnamed = true; glasses.on(10421, .refuse); glasses.drop()
+        case .unnamed:
+            // Other glasses, so not in the middle of a session.
+            if model.session.isActive { return }
+            isUnnamed = true; glasses.on(10421, .refuse); glasses.drop()
         case .pointer:
-            let all = mac.monitors.sorted()
+            let all = mac.monitors.subtracting(mac.waiting).sorted()
             if n == 0 { mac.move(to: mac.main) } else if n == 5 { if let g = mac.glasses { mac.move(to: g.id) } } else if n <= all.count { mac.move(to: all[n - 1]) }
         case .recording: mac.mayRecord = n == 0
         // What macOS does then is not known well enough to be stood in for: only live.
@@ -326,6 +329,8 @@ final class SimWorld: RobotWorld {
     // MARK: A whole run
 
     /// The steps, and then always the same end: stops within ten seconds, all is as before, and it starts and stops once more.
+    /// Seconds that passed in there.
+    static var lived = 0.0
     static func run(_ steps: [RobotStep], seed: UInt64, calm: Bool = false, log: ((String) -> Void)? = nil) -> RobotRun.Failure? {
         let world = SimWorld(seed: seed, calm: calm)
         defer { world.cleanUp() }
@@ -360,6 +365,7 @@ final class SimWorld: RobotWorld {
             isOver = true
         }
         world.clock.run(until: { isOver }, limit: 4000)
+        lived += world.clock.now - began
         if !isOver { return .init(step: steps.count, what: ["the run never ended"]) }
         world.clock.run(until: { world.clock.threads == 0 }, limit: 700)
         if failure == nil, world.clock.threads > 0 { failure = .init(step: steps.count, what: ["\(world.clock.threads) threads left"]) }

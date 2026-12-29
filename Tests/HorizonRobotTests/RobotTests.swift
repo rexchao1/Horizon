@@ -72,6 +72,6 @@ final class RobotTests: XCTestCase {
             let short = RobotShortener.shorten(steps, tries: 150) { SimWorld.run($0, seed: seed)?.kind == f.kind }
             print("SEED \(seed) \(f)\n     \(RobotStep.write(short))\n     \(SimWorld.run(short, seed: seed)?.description ?? "?")")
         }
-        print("RUNS \(range[1] - range[0] + 1) in \(Int(Date().timeIntervalSince(began))) s, failures: \(kinds.sorted { $0.value > $1.value }.map { "\($0.value) x \($0.key)" })")
+        print("RUNS \(range[1] - range[0] + 1), \(Int(SimWorld.lived / 60)) minutes of use, in \(Int(Date().timeIntervalSince(began))) s, failures: \(kinds.sorted { $0.value > $1.value }.map { "\($0.value) x \($0.key)" })")
     }
 }
