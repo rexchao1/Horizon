@@ -10,6 +10,8 @@ struct SkyMap: View {
     var head: (yaw: Double, pitch: Double)
     var optics: Optics
     var isLive: Bool
+    /// How far the monitors are bent, which makes them reach a little further round.
+    var curve = 0.0
     var isDimmed = false
     /// Every change while the hand is down, then once when it lets go.
     var onChange: (MonitorLayout) -> Void
@@ -37,7 +39,7 @@ struct SkyMap: View {
         if let hold { return hold.space }
         let all = layout.placements + [layout.next].compactMap { $0 }
         // Fits every monitor and the place for one more, and never less than a comfortable turn of the head.
-        let side = max(70, all.map { abs($0.yaw) + $0.apparentWidthDegrees / 2 }.max() ?? 0) + 5
+        let side = max(70, all.map { abs($0.yaw) + $0.apparentWidthDegrees(curve: curve) / 2 }.max() ?? 0) + 5
         let up = max(28, all.map { $0.pitch + $0.apparentHeightDegrees / 2 }.max() ?? 0) + 5, down = max(16, all.map { $0.apparentHeightDegrees / 2 - $0.pitch }.max() ?? 0) + 4
         return Space(scale: min(size.width / 2 / side, size.height * Self.horizon / up, size.height * (1 - Self.horizon) / down), size: size)
     }
@@ -75,7 +77,7 @@ struct SkyMap: View {
 
     /// Where one more monitor would go.
     private func empty(_ p: Placement, _ s: Space) -> some View {
-        let w = p.apparentWidthDegrees * s.scale, h = p.apparentHeightDegrees * s.scale
+        let w = p.apparentWidthDegrees(curve: curve) * s.scale, h = p.apparentHeightDegrees * s.scale
         return Button(action: onAdd) {
             VStack(spacing: 7) {
                 Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(Dusk.ink).frame(width: 34, height: 34).background(Dusk.light, in: .circle)
@@ -107,10 +109,10 @@ struct SkyMap: View {
     // MARK: One monitor
 
     private func monitor(_ p: Placement, _ s: Space) -> some View {
-        let w = p.apparentWidthDegrees * s.scale, h = p.apparentHeightDegrees * s.scale
+        let w = p.apparentWidthDegrees(curve: curve) * s.scale, h = p.apparentHeightDegrees * s.scale
         let isSelected = p.slot == selected, isHeld = hold?.start.slot == p.slot
         // Being looked at right now.
-        let isSeen = isLive && abs(p.yaw - head.yaw) < p.apparentWidthDegrees / 2 && abs(p.pitch - head.pitch) < p.apparentHeightDegrees / 2
+        let isSeen = isLive && abs(p.yaw - head.yaw) < p.apparentWidthDegrees(curve: curve) / 2 && abs(p.pitch - head.pitch) < p.apparentHeightDegrees / 2
         return ZStack {
             RoundedRectangle(cornerRadius: 8).fill(Dusk.shelf.opacity(0.75))
             RoundedRectangle(cornerRadius: 8).fill(LinearGradient(colors: [Dusk.pane.opacity(isSelected ? 0.85 : 0.50), Dusk.pane.opacity(isSelected ? 0.50 : 0.26)], startPoint: .top, endPoint: .bottom))
@@ -172,7 +174,7 @@ struct SkyMap: View {
         guard let i = layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
         var l = layout
         l.placements[i] = p.clamped()
-        onChange(l.makingRoom(for: p.slot))
+        onChange(l.makingRoom(for: p.slot, curve: curve))
         onCommit(name)
     }
 
@@ -185,7 +187,7 @@ struct SkyMap: View {
             q.pitch -= d.translation.height / hold.space.scale
             // Command places it freely, as in other apps.
             let free = NSEvent.modifierFlags.contains(.command)
-            let snapped = free ? (q, []) : hold.layout.snapped(q.clamped(), reach: 7 / hold.space.scale)
+            let snapped = free ? (q, []) : hold.layout.snapped(q.clamped(), reach: 7 / hold.space.scale, curve: curve)
             guides = snapped.1
             var l = hold.layout
             l.placements[i] = snapped.0.clamped()
@@ -195,7 +197,7 @@ struct SkyMap: View {
             guard let held = hold else { return }
             hold = nil
             guides = []
-            onChange(held.now.dropped(p.slot, from: held.start))
+            onChange(held.now.dropped(p.slot, from: held.start, curve: curve))
             onCommit("Move monitor")
         }
     }
@@ -221,11 +223,11 @@ struct SkyMap: View {
                 if hold == nil { hold = Hold(layout: layout, start: p, space: s, now: layout); selected = p.slot; focused = p.slot }
                 guard let hold, let i = hold.layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
                 // Along the diagonal, from the centre, which stays where it is.
-                let w = hold.start.apparentWidthDegrees * hold.space.scale / 2, h = hold.start.apparentHeightDegrees * hold.space.scale / 2
+                let w = hold.start.apparentWidthDegrees(curve: curve) * hold.space.scale / 2, h = hold.start.apparentHeightDegrees * hold.space.scale / 2
                 let further = (d.translation.width * x * w + d.translation.height * y * h) / (w * w + h * h)
                 var l = hold.layout
-                l.placements[i] = hold.start.resized(hold.start.size * (1 + further), among: hold.layout, reach: 5 / hold.space.scale)
-                onChange(l.makingRoom(for: p.slot))
+                l.placements[i] = hold.start.resized(hold.start.size * (1 + further), among: hold.layout, reach: 5 / hold.space.scale, curve: curve)
+                onChange(l.makingRoom(for: p.slot, curve: curve))
             }.onEnded { _ in
                 hold = nil
                 onCommit("Resize monitor")
@@ -236,12 +238,9 @@ struct SkyMap: View {
 }
 
 extension Placement {
-    /// As large as fits in the view with a little sky around it, and there text is sharpest.
-    static let fitting = Placement(slot: 0, yaw: 0, pitch: 0).size
-
     /// Caught gently at the size that fits the view and at the size of another monitor.
-    func resized(_ degrees: Double, among l: MonitorLayout, reach: Double) -> Placement {
-        let others = l.placements.filter { $0.slot != slot }.map(\.size) + [Self.fitting]
+    func resized(_ degrees: Double, among l: MonitorLayout, reach: Double, curve: Double) -> Placement {
+        let others = l.placements.filter { $0.slot != slot }.map(\.size) + [Self.fittingSize(curve: curve)]
         return sized(others.filter { abs($0 - degrees) < reach }.min { abs($0 - degrees) < abs($1 - degrees) } ?? degrees)
     }
 }

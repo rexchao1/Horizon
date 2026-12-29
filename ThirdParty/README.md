@@ -5,6 +5,7 @@ Horizon as a whole is **GPL-3.0** (see `../LICENSE`), because it adapts parts of
 | Project | Licence | What Horizon uses |
 | --- | --- | --- |
 | [Pocket XR for Mac](https://github.com/pocket-xr/pocket-xr-mac) `1231572` | GPL-3.0 | Adapted code: glasses control protocol, USB ids, motion prediction. Adapted know-how: virtual display and output window workarounds. Files that adapt its code say so at the top. |
+| Pocket XR for Mac, the same commit; [Breezy Desktop](https://github.com/wheaney/breezy-desktop) `5775d63` | GPL-3.0 | **Ideas only** for curved monitors, written anew: curve strength as distance divided by radius (Pocket XR), neighbours on one shared circle (Breezy Desktop). |
 | [one-xr](https://github.com/Skarian/one-xr) | MIT | Motion stream facts, and two seconds of its recorded stream as a test fixture (`Tests/HorizonCoreTests/Fixtures`). |
 | [xr-tools](https://github.com/0xcaff/xr-tools), [xreal-one-cli](https://github.com/georgehorrell/xreal-one-cli), [xreal_one_driver](https://github.com/rohitsangwan01/xreal_one_driver) | MIT | Protocol facts (buttons, axes). |
 | [xreal-spatial-desk](https://github.com/jerryfane/xreal-spatial-desk) | MIT | Facts only: the command that reads the factory calibration, and what its fields mean. |

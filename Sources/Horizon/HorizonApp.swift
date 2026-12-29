@@ -32,6 +32,7 @@ private struct MonitorCommands: Commands {
             Button("Stop") { model.stop() }.keyboardShortcut(".").disabled(!model.session.isActive)
             Button(model.isPaused ? "Show Picture" : "Pause") { model.run(.pause) }.keyboardShortcut("p").disabled(!model.session.isActive)
             Button("Recenter") { model.run(.recenter) }.keyboardShortcut("r").disabled(!model.session.isActive)
+            Button("Quick Bar") { model.run(.bar) }.disabled(model.session.phase != .running || model.isPaused)
             Divider()
             Button("Add Monitor") { model.addMonitor() }.keyboardShortcut("n").disabled(model.layout.next == nil)
             Button("Remove Monitor \(model.selected + 1)") { model.removeMonitor(model.selected) }.disabled(model.layout.placements.count < 2)

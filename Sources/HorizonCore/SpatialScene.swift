@@ -17,9 +17,11 @@ public struct PanelState: Equatable, Sendable {
     public var opacity = 1.0
     /// 0 to 1, the light around the edge of the one being looked at.
     public var glow = 0.0
+    /// 0 is flat, 1 bent around the wearer: see `Curve`.
+    public var curve = 0.0
     public var height: Double { width / aspect }
 
-    /// Panel space (unit square centred on zero) to world.
+    /// Panel space (unit square centred on zero) to world. For a bent monitor of the plane that touches its middle.
     public var model: simd_double4x4 {
         let scale = simd_double4x4(diagonal: SIMD4(width, height, 1, 1))
         var translate = matrix_identity_double4x4
@@ -28,10 +30,7 @@ public struct PanelState: Equatable, Sendable {
     }
 
     public var corners: [SIMD3<Double>] {
-        [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map { x, y in
-            let p = model * SIMD4(x, y, 0, 1)
-            return SIMD3(p.x, p.y, p.z)
-        }
+        [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map { point($0, $1) }
     }
 }
 
@@ -97,6 +96,11 @@ public struct Glide: Equatable, Sendable {
     public mutating func go(to new: Double, at time: Double, over seconds: Double, hurried: Bool = false) {
         guard new != target else { return }
         (from, target, began, over, isHurried) = (value(at: time), new, time, seconds, hurried)
+    }
+    /// For a slider: its small steps count at once, and a click far away glides there.
+    public mutating func follow(_ new: Double, at time: Double) {
+        let wasMoving = isMoving(at: time)
+        if abs(new - target) < 0.04, !wasMoving { self = Glide(new) } else { go(to: new, at: time, over: wasMoving ? 0.2 : 0.3, hurried: wasMoving) }
     }
     public mutating func restart(from old: Double, to new: Double, at time: Double, over seconds: Double, hurried: Bool = false) {
         (from, target, began, over, isHurried) = (old, new, time, seconds, hurried)
@@ -168,6 +172,10 @@ public struct SpatialScene: Sendable {
 
     /// Where the layout's own zero hangs in the world: set by recentring, in degrees.
     public private(set) var origin = (yaw: 0.0, pitch: 0.0)
+    /// How much every monitor is bent.
+    private var curving = Glide(0)
+    public var curve: Double { get { curving.target } set { curving = Glide(newValue) } }
+    public mutating func setCurve(_ new: Double, at time: TimeInterval) { curving.follow(min(max(new, 0), 1), at: time) }
     private var formerOrigin = (yaw: 0.0, pitch: 0.0), settling = Glide(1)
 
     public init(layout: MonitorLayout, optics: Optics) {
@@ -339,15 +347,16 @@ public struct SpatialScene: Sendable {
         }
     }
 
-    public func isAnimating(at time: TimeInterval) -> Bool { settling.isMoving(at: time) || tracks.values.contains { $0.isMoving(at: time) } }
+    public func isAnimating(at time: TimeInterval) -> Bool { settling.isMoving(at: time) || curving.isMoving(at: time) || tracks.values.contains { $0.isMoving(at: time) } }
 
     private func panel(_ slot: Int, _ t: Track, _ origin: (yaw: Double, pitch: Double), at time: TimeInterval, place: Place? = nil) -> PanelState {
         let p = place ?? t.place(at: time), k = t.focus.value(at: time)
         var state = PanelState(slot: slot, orientation: Angles.orientation(yawDegrees: p.yaw + origin.yaw, pitchDegrees: p.pitch + origin.pitch),
                                distance: p.distance, width: p.width, brightness: t.light.value(at: time), aspect: p.aspect)
+        state.curve = curving.value(at: time)
         if k > 0 {
             state.orientation = simd_slerp(state.orientation, t.focusOrientation(at: time), k)
-            state.width += (optics.fillingWidth(distance: p.distance) * p.aspect / Slots.aspect - state.width) * k
+            state.width += (optics.fillingWidth(distance: p.distance, curve: state.curve) * p.aspect / Slots.aspect - state.width) * k
         }
         return state
     }
@@ -411,9 +420,10 @@ public struct SpatialScene: Sendable {
     /// Where each monitor comes to rest, in degrees of the world: its middle and half its size. The focused one is where it was brought up.
     public var directions: [(yaw: Double, pitch: Double, halfWidth: Double, halfHeight: Double)] {
         layout.placements.map { p in
-            guard p.slot == focusedSlot, let t = tracks[p.slot] else { return (Angles.wrap(p.yaw + origin.yaw), p.pitch + origin.pitch, p.apparentWidthDegrees / 2, p.apparentHeightDegrees / 2) }
-            let q = Angles.yawPitch(of: t.focusTo), high = optics.halfTangents.x / Slots.aspect
-            return (q.yaw, q.pitch, atan(high * t.to.aspect) * 180 / .pi, atan(high) * 180 / .pi)
+            guard p.slot == focusedSlot, let t = tracks[p.slot] else { return (Angles.wrap(p.yaw + origin.yaw), p.pitch + origin.pitch, p.apparentWidthDegrees(curve: curve) / 2, p.apparentHeightDegrees / 2) }
+            let q = Angles.yawPitch(of: t.focusTo), high = optics.fillingWidth(distance: 1, curve: curve) / Slots.aspect / 2
+            let edge = Curve.place(high * t.to.aspect, distance: 1, curve: curve)
+            return (q.yaw, q.pitch, atan2(edge.aside, edge.ahead) * 180 / .pi, atan(high) * 180 / .pi)
         }
     }
 
@@ -463,10 +473,7 @@ public struct SpatialScene: Sendable {
         let ray = head.act(SIMD3(0, 0, -1))
         // The focused one covers the others.
         for panel in present(at: time).sorted(by: { ($0.slot == focusedSlot ? 0 : 1, $0.distance) < ($1.slot == focusedSlot ? 0 : 1, $1.distance) }) {
-            let local = panel.orientation.inverse.act(ray)
-            guard local.z < 0 else { continue }
-            let hit = local * (panel.distance / -local.z)
-            if abs(hit.x) <= panel.width / 2, abs(hit.y) <= panel.height / 2 { return panel.slot }
+            if panel.hit(ray) != nil { return panel.slot }
         }
         return nil
     }
@@ -488,13 +495,14 @@ public struct SpatialScene: Sendable {
     public static func visibility(of panel: PanelState, head: simd_quatd, optics: Optics, margin: Double = 0) -> Visibility {
         let toHead = head.inverse
         let half = optics.halfTangents
-        let corners = panel.corners.map { toHead.act($0) }
+        let corners = panel.outline.map { toHead.act($0) }
         if corners.allSatisfy({ $0.z >= -1e-6 }) { return .hidden }
         // A corner beside or behind the wearer has no useful projection: fall back to angles.
         if corners.contains(where: { $0.z > -0.05 }) {
             let centre = simd_normalize(toHead.act(panel.orientation.act(SIMD3(0, 0, -1))))
             let angle = acos(max(-1, min(1, -centre.z)))
-            let reach = atan((panel.width * panel.width + panel.height * panel.height).squareRoot() / 2 / panel.distance)
+            let reach = panel.isCurved ? corners.map { acos(max(-1, min(1, simd_dot(simd_normalize($0), centre)))) }.max()!
+                : atan((panel.width * panel.width + panel.height * panel.height).squareRoot() / 2 / panel.distance)
             let view = atan(simd_length(half))
             return angle < reach + view ? .visible : (angle < reach + view + 0.35 ? .near : .hidden)
         }

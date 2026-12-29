@@ -204,6 +204,55 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// The picture against `PanelState.hit`: what is lit, and which part of the monitor is seen there, also row by row.
+    func testABentMonitorIsDrawnWhereALookMeetsIt() throws {
+        let c = try Compositor(), space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ramp = CGContext(data: nil, width: 1920, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        for x in 0..<240 { ramp.setFillColor(CGColor(srgbRed: 0.2 + 0.75 * Double(x) / 240, green: 1, blue: 1, alpha: 1)); ramp.fill(CGRect(x: x * 8, y: 0, width: 8, height: 1200)) }
+        c.update(slot: 0, image: ramp.makeImage()!)
+        for layout in [MonitorLayout.one, .ultrawide] { for curve in [0.5, 1] {
+            var scene = SpatialScene(layout: layout, optics: .xreal1S)
+            scene.curve = curve
+            let panels = scene.panels(at: 0), first = Angles.orientation(yawDegrees: 24, pitchDegrees: 4), last = Angles.orientation(yawDegrees: 24.6, pitchDegrees: 4.2)
+            let picture = try draw(c, panels, head: first, scan: ScanOut(headAtLastRow: last, strength: 1))
+            var lit = 0, wrong = 0
+            for y in stride(from: 5, to: 1200, by: 23) { for x in stride(from: 5, to: 1920, by: 23) {
+                let t = Optics.xreal1S.halfTangents, head = simd_slerp(first, last, (Double(y) + 0.5) / 1200)
+                func look(_ dx: Double, _ dy: Double) -> SIMD2<Double>? {
+                    panels[0].hit(head.act(SIMD3(((Double(x) + 0.5 + dx) / 960 - 1) * t.x, (1 - (Double(y) + 0.5 + dy) / 600) * t.y, -1)))
+                }
+                // Not at the edge itself, which is soft.
+                let around = [look(-4, -4), look(4, -4), look(-4, 4), look(4, 4)].compactMap { $0 }.count, i = (y * 1920 + x) * 4
+                if around == 0 { if picture[i + 1] > 60 { wrong += 1 } }
+                if around == 4, let h = look(0, 0), abs(h.x) < 0.48, abs(h.y) < 0.48 {
+                    lit += 1
+                    if picture[i + 1] < 250 || abs(Double(picture[i + 2]) / 255 - 0.2 - 0.75 * (h.x + 0.5)) > 0.012 { wrong += 1 }
+                }
+            } }
+            XCTAssertGreaterThan(lit, 500, layout.name)
+            XCTAssertEqual(wrong, 0, "\(layout.name) at \(curve)")
+        } }
+    }
+
+    func testTransparencyTakesTheSameLightFromEverythingAndHidesWhatIsBehind() throws {
+        let c = try Compositor(), i = (600 * 1920 + 960) * 4
+        func light(_ v: UInt8) -> Double { let s = Double(v) / 255; return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4) }
+        var panels = SpatialScene(layout: MonitorLayout.presets[0], optics: .xreal1S).panels(at: 0)
+        for white in [1.0, 0.6] { for grey in [0.4, 1.0] {
+            c.update(slot: 0, image: solid(grey, grey, grey))
+            let full = light(try draw(c, panels, head: ahead, comfort: Comfort(white: white))[i])
+            for t in [0.3, 0.7, 1] {
+                let kept = pow(1 - min(t, Comfort.clearest), 2)
+                XCTAssertEqual(light(try draw(c, panels, head: ahead, comfort: Comfort(white: white, transparency: t))[i]), full * kept, accuracy: 0.006, "\(grey) \(white) \(t)")
+            }
+        } }
+        panels.append(panels[0])
+        panels[1].slot = 1
+        c.update(slot: 0, image: solid(1, 0, 0))
+        c.update(slot: 1, image: solid(0, 0, 1))
+        XCTAssertEqual(try draw(c, panels, head: ahead, comfort: Comfort(transparency: 0.7))[i + 2], 0)
+    }
+
     func testUploadsChangeVersionOnly() throws {
         let c = try Compositor()
         let v = c.version

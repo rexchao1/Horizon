@@ -228,6 +228,8 @@ let gallery = [("One", 1), ("Two", 2), ("Stacked", 2), ("Three", 3), ("Three + t
 
 /// The newest value the simulated glasses were given, by the number of the message.
 func setting(_ n: Int) -> Int? { written().split(separator: "\n").last { $0.hasPrefix("setting \(n) = ") }.flatMap { Int($0.split(separator: " ").last!) } }
+/// Where a slider stands.
+func level(_ name: String, in root: Element? = nil) -> Double { Double(need(name, role: "AXSlider", in: root).value) ?? -1 }
 func slide(_ e: Element, _ from: Double, _ to: Double, seconds: Double = 0.4) {
     let f = e.frame, room = f.width - 20
     drag(CGPoint(x: f.minX + 10 + room * from, y: f.midY), CGPoint(x: f.minX + 10 + room * to, y: f.midY), seconds: seconds)
@@ -567,6 +569,43 @@ let parts: [(String, () -> Void)] = [
         check("Stop puts the displays back", until(8) { says("XREAL") && displays() == had }, displays() + " was " + had)
         check("nothing left to say", !says("macOS"), "")
         shot("stopped")
+    }),
+    ("bend", {
+        // Without a session: the sliders in the main window.
+        fresh("Ultrawide")
+        slide(need("Transparency"), 0, 1); check("transparency to its end is 70%", until { near(level("Transparency"), 0.7) }, "\(level("Transparency"))")
+        key("z", .maskCommand); check("undo", until { level("Transparency") == 0 }, "\(level("Transparency"))")
+        click(need("Curve the ultrawide")); check("the suggested curve", until { near(level("Curve"), 0.85) }, "\(level("Curve"))")
+        check("and the suggestion goes", until { find("Curve the ultrawide") == nil })
+        key("z", .maskCommand); check("undo is flat", until { level("Curve") == 0 })
+        click(monitor(1)); slide(need("Size"), 0.3, 0.8); click(need("Fit to view")); check("Fit", until { near(level("Size"), 41.1, 0.3) }, "\(level("Size"))")
+        for _ in 0..<2 { key("z", .maskCommand) }
+    }),
+    ("bar", {
+        fresh("One")
+        key("b", .maskCommand)
+        guard until(12, { says("On, in the glasses") }) else { return check("starts", false) }
+        pause(3); front(); pointer = CGEvent(source: nil)!.location
+        func bar() -> Element? { windows.first { ($0.read(kAXTitleAttribute) as String?) == "Quick bar" } }
+        click(need("Quick bar", role: "AXButton")); check("the button opens it", until { bar() != nil })
+        let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        key("escape"); check("Escape closes it", until { bar() == nil })
+        key("b", [.maskControl, .maskAlternate]); check("⌃⌥B opens it", until { bar() != nil })
+        guard let b = bar() else { return }
+        click(need("Curve", role: "AXButton", in: b)); pause(0.3)
+        slide(need("Curve", role: "AXSlider", in: b), 0, 1)
+        check("its slider bends", until { near(level("Curve", in: b), 1) }, "\(level("Curve", in: b))")
+        if let id = windowIDs().first { shot("bar", of: id) }
+        click(need("Height", role: "AXButton", in: b)); pause(0.3)
+        slide(need("Height", role: "AXSlider", in: b), 0.5, 0.6); check("height", until { (place(1)?.pitch ?? 0) > 3 }, "\(place(1) as Any)")
+        click(need("Fit to view", role: "AXButton", in: b))
+        check("the app in front is still the same", NSWorkspace.shared.frontmostApplication?.processIdentifier == inFront)
+        move(CGPoint(x: b.frame.midX, y: b.frame.maxY + 200))
+        check("goes by itself", until(8) { bar() == nil })
+        key("b", [.maskControl, .maskAlternate]); check("and comes again", until { bar() != nil })
+        key("b", [.maskControl, .maskAlternate]); check("and the same keys close it", until { bar() == nil })
+        front(); for _ in 0..<3 { key("z", .maskCommand) }
+        key(".", .maskCommand); _ = until(8) { says("XREAL") }
     }),
     ("film", {
         fresh("One")

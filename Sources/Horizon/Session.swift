@@ -28,6 +28,10 @@ final class Session {
     private(set) var isPaused = false
     /// The wearer looks at the Mac's own screen, so the monitors are out of the way.
     private(set) var isAway = false
+    /// One flat picture, held by the glasses or fixed to the head, instead of monitors around the wearer.
+    private(set) var isHeld = false
+    /// The order of the displays may wait, see `matchArrangement`.
+    @ObservationIgnored var waitsToArrange = false
     var needsScreenRecording = false
 
     @ObservationIgnored let compositor: Compositor
@@ -362,6 +366,7 @@ final class Session {
             activity = nil
             isPaused = false
             isAway = false
+            isHeld = false
             stopTimes.mark("displays restored", at: CACurrentMediaTime())
             showRehearsalPictures()
             refreshGlasses()
@@ -822,18 +827,27 @@ final class Session {
         let wanted = resolutions, there = scene.layout.placements.filter { monitors.ids[$0.slot] != nil }
         guard resizing == nil, resuming == nil, switches == 0, !scene.isAnimating else { return }
         if wanted == arranged {
-            guard there != arrangedFor, now - lastDrag > 0.5, NSEvent.pressedMouseButtons == 0 else { return }
+            guard there != arrangedFor, !waitsToArrange, now - lastDrag > 0.5, NSEvent.pressedMouseButtons == 0 else { return }
             guard planArrangement().plan != arrangedPlan else { arrangedFor = there; return }
         }
         // Also when it fails: once refused, asking again would only make the screens blink.
         arranged = wanted
         arrangedFor = there
+        // The pointer may be on a monitor that is put elsewhere, for instance after its height was changed there.
+        let slot = slotUnderPointer(), before = slot.flatMap { monitors.ids[$0] }.map { CGDisplayBounds($0) }, pointer = CGEvent(source: nil)?.location
         resizing = Task {
             defer { resizing = nil }
             do {
                 try await arrange()
                 try await Displays.waitUntilQuiet(100, limit: 1000, poll: tuning.poll)
                 matchPixels()
+                if let slot, let before, let id = monitors.ids[slot], let p = pointer, CGEvent(source: nil)?.location == p {
+                    let b = CGDisplayBounds(id)
+                    if b.size == before.size, b.origin != before.origin {
+                        CGWarpMouseCursorPosition(CGPoint(x: p.x + b.minX - before.minX, y: p.y + b.minY - before.minY))
+                        CGAssociateMouseAndMouseCursorPosition(1)
+                    }
+                }
             } catch is CancellationError {} catch { advice = error.localizedDescription }
         }
     }
@@ -957,6 +971,8 @@ final class Session {
         onTick?(now)
         watchThePointer(at: now)
         if resuming == nil { followMotion() }
+        let held = scene.trackingMode == .steady
+        if isHeld != held { isHeld = held }
         chooseThePlace(at: now)
         pointTheWay(at: now)
         report(at: now)

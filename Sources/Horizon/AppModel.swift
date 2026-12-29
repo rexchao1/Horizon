@@ -10,7 +10,7 @@ import SwiftUI
 
 /// What a glasses button, a shortcut or a voice command can do.
 enum HorizonAction: String, CaseIterable, Identifiable {
-    case none, recenter, pause, focus, nextMonitor, glance, quiet, talk, playPause, nextTrack
+    case none, recenter, pause, focus, nextMonitor, bar, glance, quiet, talk, playPause, nextTrack
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -19,6 +19,7 @@ enum HorizonAction: String, CaseIterable, Identifiable {
         case .pause: "Pause or show the picture"
         case .focus: "Focus what I look at"
         case .nextMonitor: "Next monitor"
+        case .bar: "Quick bar"
         case .glance: "Glance"
         case .quiet: "Quiet on or off"
         case .talk: "Voice command"
@@ -37,6 +38,7 @@ final class AppModel {
     let session: Session
     let companion: Companion
     let panel = GlassesPanel()
+    let bar = QuickBar()
     /// The glasses show nothing while true; monitors and windows stay as they are.
     var isPaused = false { didSet { if isPaused != oldValue { session.setPaused(isPaused) } } }
     /// Looking down at the Mac's own screen fades the monitors out and clears the tint.
@@ -44,7 +46,19 @@ final class AppModel {
     /// Less work for the glasses: lower refresh rate and brightness.
     var runsCool: Bool { didSet { defaults.set(runsCool, forKey: "cool"); applyCool() } }
     private(set) var layouts: [MonitorLayout]
+    /// As the user made it, which is what is saved.
     private(set) var layout: MonitorLayout
+    /// As it hangs: bent monitors that would touch move apart a little. While something is being changed it is `layout` itself.
+    var shown: MonitorLayout { isEditing ? layout : layout.hung(curve: curve) }
+    @ObservationIgnored private var isEditing = false
+    /// What was there when a hand went down on a slider, so that monitors pushed aside come back when it goes back.
+    @ObservationIgnored private var held: MonitorLayout?
+    /// 0 flat to 1 around the wearer, for all monitors. See `Curve`.
+    private(set) var curve = 0.0
+    /// How much of the room shows through all monitors. See `Comfort.transparency`.
+    private(set) var transparency = 0.0
+    /// Both as last saved.
+    @ObservationIgnored private var settled = (curve: 0.0, transparency: 0.0)
     var selected = 0
     /// The window shows what the glasses show instead of the map.
     var showsPreview = false
@@ -101,6 +115,11 @@ final class AppModel {
         usesButtons = defaults.bool(forKey: "buttons")
         buttonActions = (defaults.dictionary(forKey: "buttonActions") as? [String: String] ?? [:]).compactMapValues(HorizonAction.init)
         session.sharp = sharp
+        func kept(_ key: String, _ most: Double) -> Double { let v = defaults.double(forKey: key); return v.isFinite ? min(max(v, 0), most) : 0 }
+        settled = (kept("curve", 1), kept("transparency", Comfort.clearest))
+        (curve, transparency) = settled
+        session.scene.setCurve(curve)
+        session.scene.setTransparency(transparency)
         session.scene.enhancesText = enhancesText
         session.scene.rowCorrection = Double(rowCorrection)
         applyComfort()
@@ -120,7 +139,13 @@ final class AppModel {
             guard let self else { return }
             self.borrowed.tick(away: self.session.isAway, at: now)
         }
-        session.onStopping = { [weak self] in self?.borrowed.giveAllBack() }
+        session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveAllBack() }
+        bar.attach(self)
+        bar.onOpen = { [weak self] isOpen in
+            let escape = HotKeys.Key(code: kVK_Escape, isBare: true)
+            if isOpen { self?.hotKeys.add(escape) { [weak self] in self?.bar.close() } } else { self?.hotKeys.remove(escape) }
+        }
+        session.apply(layout: shown)
         session.clearsWhenLookingAway = clearsWhenLookingAway
         applyCool()
         // It could not be said when it happened: the interface no longer answered.
@@ -148,28 +173,76 @@ final class AppModel {
 
     func selectLayout(_ id: UUID) {
         store.select(id)
+        (isEditing, held) = (false, nil)
         layout = store.selected
         if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
-        session.apply(layout: layout)
+        session.apply(layout: shown)
         if session.isActive { registerHotKeys() }
         save()
     }
 
     /// While dragging: the picture follows at once, the file is written at the end.
-    func update(_ p: Placement) {
-        guard let i = layout.placements.firstIndex(where: { $0.slot == p.slot }) else { return }
-        layout.placements[i] = p.clamped()
-        session.apply(layout: layout, live: true)
-    }
+    func update(_ p: Placement) { var l = shown; if let i = l.placements.firstIndex(where: { $0.slot == p.slot }) { l.placements[i] = p; update(l) } }
 
     /// The same for several, because a monitor that grows pushes the others aside.
-    func update(_ l: MonitorLayout) { for p in l.placements where !layout.placements.contains(p) { update(p) } }
+    func update(_ l: MonitorLayout) {
+        // Where they hang is where the user took hold of them.
+        if !isEditing { layout = shown; isEditing = true }
+        let before = layout
+        for p in l.placements { if let i = layout.placements.firstIndex(where: { $0.slot == p.slot }) { layout.placements[i] = p.clamped() } }
+        if layout != before { session.apply(layout: layout, live: true) }
+    }
+
+    /// Changes one monitor under a moving slider, and makes room for it.
+    func adjust(_ slot: Int, _ change: (inout Placement) -> Void) {
+        let start = held ?? shown
+        guard var l = Optional(start), let i = l.placements.firstIndex(where: { $0.slot == slot }) else { return }
+        held = start
+        // A focused monitor hangs in front, where neither its size nor its height shows.
+        if session.scene.trackingMode == .around, session.scene.focusedSlot == slot { session.scene.clearFocus() }
+        change(&l.placements[i])
+        update(l.makingRoom(for: slot, curve: curve))
+        bar.touch()
+    }
+
+    func setCurve(_ v: Double) {
+        curve = min(max(v, 0), 1)
+        (isEditing, held) = (false, nil)
+        session.scene.setCurve(curve)
+        if session.scene.layout != shown { session.apply(layout: shown, live: true) }
+        bar.touch()
+    }
+
+    func setTransparency(_ v: Double) {
+        transparency = min(max(v, 0), Comfort.clearest)
+        session.scene.setTransparency(transparency)
+        bar.touch()
+    }
+
+    /// Saves both, as `commit` does the layout.
+    func commitPicture(_ change: String) {
+        let before = settled
+        guard before != (curve, transparency) else { return }
+        settled = (curve, transparency)
+        defaults.set(curve, forKey: "curve")
+        defaults.set(transparency, forKey: "transparency")
+        undo?.registerUndo(withTarget: self) { m in
+            MainActor.assumeIsolated {
+                m.setCurve(before.curve)
+                m.setTransparency(before.transparency)
+                m.commitPicture(change)
+            }
+        }
+        undo?.setActionName(change)
+    }
 
     func commit(_ change: String = "Change monitors") {
         // By its own number: undoing may lead back to a layout that is not shown now.
         let before = store.layouts.first { $0.id == layout.id } ?? store.selected
+        (isEditing, held) = (false, nil)
         store.selected = layout
         layouts = store.layouts
+        if session.scene.layout != shown { session.apply(layout: shown, live: true) }
         save()
         rememberForUndo(before, change)
     }
@@ -234,7 +307,8 @@ final class AppModel {
 
     private func changed(_ what: String) {
         if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
-        session.apply(layout: layout)
+        (isEditing, held) = (false, nil)
+        session.apply(layout: shown)
         commit(what)
         // Each monitor has its own.
         if session.isActive { registerHotKeys() }
@@ -255,7 +329,7 @@ final class AppModel {
 
     func start() {
         isPaused = false
-        session.start(layout: layout, mode: .around)
+        session.start(layout: shown, mode: .around)
         guard session.isActive else { return }
         registerHotKeys()
         connectGlasses()
@@ -267,6 +341,7 @@ final class AppModel {
     func stop() { session.stop() }
 
     private func sessionEnded() {
+        bar.close()
         hotKeys.unregister()
         borrowed.giveAllBack()
         isPaused = false
@@ -356,12 +431,21 @@ final class AppModel {
         case .pause: if session.isActive { isPaused.toggle() }
         case .focus: session.toggleFocus()
         case .nextMonitor: session.focusNext()
+        case .bar: toggleBar()
         case .glance: companion.glance()
         case .quiet: companion.setQuiet(!companion.isQuiet)
         case .talk: companion.talk()
         case .playPause: companion.perform(.playPause)
         case .nextTrack: companion.perform(.next)
         }
+    }
+
+    /// On the monitor under the pointer, else the one in focus or looked at.
+    func toggleBar() {
+        if bar.isOpen { return bar.close() }
+        guard session.phase == .running, !isPaused else { return }
+        let slots = layout.placements.map(\.slot)
+        if let slot = [session.slotUnderPointer(), session.scene.focusedSlot, session.scene.gazedSlot(), selected].compactMap({ $0 }).first(where: slots.contains) { bar.show(on: slot) }
     }
 
     static let standardLead = 12.0
@@ -384,6 +468,7 @@ final class AppModel {
             .init(code: kVK_ANSI_R, shift: true): { [weak self] in self?.session.recenter(level: true) },
             .init(code: kVK_ANSI_F): { [weak self] in self?.run(.focus) },
             .init(code: kVK_Tab): { [weak self] in self?.run(.nextMonitor) },
+            .init(code: kVK_ANSI_B): { [weak self] in self?.run(.bar) },
             .init(code: kVK_ANSI_G): { [weak self] in self?.run(.glance) },
             .init(code: kVK_ANSI_H): { [weak self] in self?.run(.pause) },
             .init(code: kVK_ANSI_E): { [weak self] in self?.enhancesText.toggle() },
@@ -397,6 +482,7 @@ final class AppModel {
             keys[.init(code: digits[p.slot])] = { [weak self] in self?.session.focus(p.slot, toggles: true) }
             keys[.init(code: digits[p.slot], shift: true)] = { [weak self] in self?.session.moveFrontWindow(to: p.slot) }
         }
+        if bar.isOpen { keys[.init(code: kVK_Escape, isBare: true)] = { [weak self] in self?.bar.close() } }
         hotKeys.register(keys)
         refusedShortcuts = hotKeys.refused.count
     }

@@ -5,9 +5,10 @@ import SwiftUI
 struct LayoutPicture: View {
     let layout: MonitorLayout
     var isSelected: Bool
+    var curve = 0.0
     var body: some View {
         Canvas { c, size in
-            let feet = layout.placements.map { (p: $0, w: $0.apparentWidthDegrees / 2, h: $0.apparentHeightDegrees / 2) }
+            let feet = layout.placements.map { (p: $0, w: $0.apparentWidthDegrees(curve: curve) / 2, h: $0.apparentHeightDegrees / 2) }
             let left = feet.map { $0.p.yaw - $0.w }.min() ?? 0, right = feet.map { $0.p.yaw + $0.w }.max() ?? 1
             let top = feet.map { $0.p.pitch + $0.h }.max() ?? 1, bottom = feet.map { $0.p.pitch - $0.h }.min() ?? 0
             let scale = min(size.width / 134, size.width / (right - left), size.height / (top - bottom))
@@ -37,12 +38,12 @@ struct LayoutTile: View {
     private var isRecommended: Bool { layout.id == MonitorLayout.recommended.id }
     private var count: String { layout.placements.count == 1 ? "1 monitor" : "\(layout.placements.count) monitors" }
     /// While dragging, the picture follows.
-    private var shown: MonitorLayout { isSelected ? model.layout : layout }
+    private var shown: MonitorLayout { isSelected ? model.shown : layout.hung(curve: model.curve) }
 
     var body: some View {
         Button { model.selectLayout(layout.id) } label: {
             VStack(spacing: 5) {
-                LayoutPicture(layout: shown, isSelected: isSelected).frame(height: pictureHeight).padding(.horizontal, 8).padding(.top, 8)
+                LayoutPicture(layout: shown, isSelected: isSelected, curve: model.curve).frame(height: pictureHeight).padding(.horizontal, 8).padding(.top, 8)
                 Text(layout.name).font(.detail.weight(isSelected ? .semibold : .regular)).foregroundStyle(isSelected ? Dusk.text : Dusk.soft)
                     .lineLimit(1).frame(height: 15).padding(.horizontal, 2).padding(.bottom, 7)
             }

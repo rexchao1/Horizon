@@ -13,6 +13,7 @@ like these for a working day, so a wearer's word outweighs this page. 1 glasses 
 | **Depth** | E: strain comes when eyes converge at one distance and focus at another, or when that changes [8]. | Both eyes get one picture, so depth is fixed by the glasses and never changes. Distance in Horizon only changes size. Do not add stereo depth. |
 | **Height** | E: at desks, 15 to 20° below eye level is advised [9], and 15° was liked better than 30° or 45° (10 people) [10]. Nothing on glasses, where the head must turn along. | J: middle of the main monitor 5 to 10° below level; others beside it, not above. Recentring puts it where the wearer looks, so look slightly down. |
 | **Size** | The view is 42 × 27°. | J: what is read all day should fit: 1.2 m at 1.6 m is 41° wide. Larger needs constant head turns. |
+| **Curve** | E, from search summaries only: less eye pain on a 1000R monitor than on a flat one [15]; proofreading fastest when the radius equals the viewing distance [16]. Nothing on glasses. | Offered, **off**, until someone has worn it for a day. |
 | **Blue light** | E: filters do not reduce eye strain in the short term (17 trials, 619 people); no answer on sleep [11]. | `Comfort.warmth` exists for taste, **off**. Never call it healthy. |
 | **Breaks** | E: reminders every 20 minutes lessened strain in 29 people while they lasted [12]; 20-second breaks did nothing for 30 others [13]. | J: offer a quiet reminder, off by default. Minutes away help more than seconds. |
 | **Flicker** | E: in eye movements, flicker is seen far above 1000 Hz [14]. Whether the 1S dims by flicker is not known. | Film the lens at 1/8000 s at low and full brightness: bands mean it does; then dim with `Comfort.white` instead. |
@@ -28,4 +29,5 @@ Sources: 1 Legge and Bigelow 2011, [J Vis 11(5):8](https://pmc.ncbi.nlm.nih.gov/
 10 [PubMed 19289868](https://pubmed.ncbi.nlm.nih.gov/19289868/). 11 Singh et al. 2023, [Cochrane CD013244](https://www.cochrane.org/evidence/CD013244).
 12 [PubMed 35963776](https://pubmed.ncbi.nlm.nih.gov/35963776/). 13 Johnson and Rosenfield 2023, [PubMed 36473088](https://pubmed.ncbi.nlm.nih.gov/36473088/).
 14 [US Department of Energy, phantom array](https://www.energy.gov/eere/ssl/articles/temporal-light-modulation-phantom-array-visibility-measure).
-Read in full or searched through: 1 to 3, 5 to 7. Abstract only: 4, 8, 10, 12, 13. Search summary only: 9, 11, 14.
+15 [PLoS ONE 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC5049768). 16 [core.ac.uk 151737459](https://core.ac.uk/download/151737459).
+Read in full or searched through: 1 to 3, 5 to 7. Abstract only: 4, 8, 10, 12, 13. Search summary only: 9, 11, 14 to 16.

@@ -27,6 +27,10 @@ struct MenuPanel: View {
             HStack(spacing: 8) {
                 Text(model.layout.placements.count == 1 ? "1 monitor" : "\(model.layout.placements.count) monitors").font(.label)
                 Spacer()
+                if look.isRunning {
+                    Button { model.run(.bar) } label: { Label("Quick bar", systemImage: "slider.horizontal.3").fixedSize() }.buttonStyle(QuietButton(isOn: model.bar.isOpen, height: 26)).disabled(look.isPaused)
+                        .help("Size, height, curve and more, on the monitor itself")
+                }
                 Button { if let last = model.layout.placements.last { model.removeMonitor(last.slot) } } label: { Image(systemName: "minus").frame(width: 14) }
                     .buttonStyle(QuietButton(height: 26)).disabled(model.layout.placements.count < 2).help("Remove a monitor").accessibilityLabel("Remove a monitor")
                 Button { model.addMonitor() } label: { Image(systemName: "plus").frame(width: 14) }

@@ -7,11 +7,14 @@ final class HotKeys {
     struct Key: Hashable {
         var code: Int
         var shift = false
+        /// Without Control and Option. Taken from every app, so only for a moment.
+        var isBare = false
     }
 
-    private var references: [EventHotKeyRef] = []
+    private var references: [Key: (id: UInt32, reference: EventHotKeyRef)] = [:]
     private var actions: [UInt32: () -> Void] = [:]
     private var handler: EventHandlerRef?
+    private var last: UInt32 = 0
     /// Shortcuts another app already holds.
     private(set) var refused: [Key] = []
 
@@ -27,20 +30,31 @@ final class HotKeys {
             MainActor.assumeIsolated { me.actions[number]?() }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        for (i, (key, action)) in keys.enumerated() {
-            let id = UInt32(i + 1)
-            var reference: EventHotKeyRef?
-            let modifiers = UInt32(controlKey | optionKey | (key.shift ? shiftKey : 0))
-            if RegisterEventHotKey(UInt32(key.code), modifiers, EventHotKeyID(signature: 0x485A_4B59, id: id), GetApplicationEventTarget(), 0, &reference) == noErr, let reference {
-                references.append(reference)
-                actions[id] = action
-            } else { refused.append(key) }
-        }
+        for (key, action) in keys where !add(key, action) { refused.append(key) }
+    }
+
+    /// One more beside those registered.
+    @discardableResult
+    func add(_ key: Key, _ action: @escaping () -> Void) -> Bool {
+        guard handler != nil, references[key] == nil else { return false }
+        last += 1
+        var reference: EventHotKeyRef?
+        let modifiers = key.isBare ? 0 : UInt32(controlKey | optionKey | (key.shift ? shiftKey : 0))
+        guard RegisterEventHotKey(UInt32(key.code), modifiers, EventHotKeyID(signature: 0x485A_4B59, id: last), GetApplicationEventTarget(), 0, &reference) == noErr, let reference else { return false }
+        references[key] = (last, reference)
+        actions[last] = action
+        return true
+    }
+
+    func remove(_ key: Key) {
+        guard let r = references.removeValue(forKey: key) else { return }
+        UnregisterEventHotKey(r.reference)
+        actions[r.id] = nil
     }
 
     func unregister() {
-        references.forEach { UnregisterEventHotKey($0) }
-        references = []
+        references.values.forEach { UnregisterEventHotKey($0.reference) }
+        references = [:]
         actions = [:]
         refused = []
         if let handler { RemoveEventHandler(handler) }

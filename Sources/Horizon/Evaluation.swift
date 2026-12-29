@@ -162,6 +162,16 @@ struct Evaluation {
             await step("focus the first", 1, moving: true) { session.focus(0) }
             await step("focus off", 1, moving: true) { session.scene.clearFocus() }
             await step("other layout", 2, moving: true) { model.selectLayout(MonitorLayout.threeAndTop.id) } _: { all() }
+            for v in [0.5, 1] { await step("curve \(Int(v * 100))", 1, moving: true) { model.set(.curve, to: v, 0); model.settle(.curve) } _: { session.scene.layout == model.shown } }
+            await step("focus while curved", 1, moving: true) { session.focus(0) }
+            await step("focus off while curved", 1, moving: true) { session.scene.clearFocus() }
+            await step("most transparent", 1, moving: true) { model.set(.transparency, to: 1, 0); model.settle(.transparency) }
+            await step("not transparent", 1, moving: true) { model.set(.transparency, to: 0, 0); model.settle(.transparency) }
+            // The bar is a window on the monitor, so its coming is a change in one place and no blink.
+            await step("bar opens", 1, moving: true) { model.bar.show(on: 0) } _: { model.bar.isOpen }
+            await step("height from the bar", 1, moving: true) { model.bar.open = .height; model.set(.height, to: 6, 0); model.settle(.height) } _: { model.bar.isOpen }
+            await step("bar goes by itself", 1, moving: true) {} _: { !model.bar.isOpen }
+            await step("flat again", 1, moving: true) { model.set(.height, to: 0, 0); model.settle(.height); model.set(.curve, to: 0, 0); model.settle(.curve) } _: { all() }
             await step("two layouts at once", 2, moving: true) { model.selectLayout(MonitorLayout.four.id); model.selectLayout(MonitorLayout.two.id) } _: { all() }
             await step("one above the other", 2, moving: true) { model.selectLayout(MonitorLayout.oneAbove.id) } _: { all() }
             if let a = session.monitorIDs[0], let b = session.monitorIDs[1] {

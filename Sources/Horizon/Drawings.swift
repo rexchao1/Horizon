@@ -70,6 +70,32 @@ struct Drawings {
         try main(Look(glasses: "XREAL 1S", mayRecord: false), "smallest-permission", NSSize(width: 920, height: 640))
         try main(on, "large", NSSize(width: 1600, height: 1000))
 
+        // Bent and see-through, and the bar on a monitor.
+        func bar(_ open: QuickControl?, _ name: String, _ look: Look, over: CGPoint? = nil) throws {
+            let page = LinearGradient(colors: [.white, Color(white: 0.75), Color(white: 0.1)], startPoint: .leading, endPoint: .trailing)
+            try draw(QuickBarView(model: model, slot: 0, open: .constant(open), pointer: over).background(page), QuickBarView.size, "bar-" + name, look: look, model)
+        }
+        try bar(nil, "closed", on, over: CGPoint(x: 140, y: 40))
+        for c in QuickControl.allCases where c.hasValue { try bar(c, c.rawValue, on) }
+        var still = on
+        still.heldBecause = "Anchor or Ultrawide is on in the glasses, so the picture stays flat."
+        try bar(nil, "held", still)
+        try bar(.transparency, "held-transparency", still)
+        try main(still, "held")
+        try draw(MenuPanel(model: model), nil, "menu-held", look: still, model)
+        model.selectLayout(MonitorLayout.ultrawide.id)
+        try main(on, "ultrawide-flat")
+        try main(on, "smallest-ultrawide", NSSize(width: 920, height: 640))
+        model.selectLayout(MonitorLayout.four.id)
+        model.setCurve(1)
+        model.setTransparency(0.3)
+        try main(on, "four-curved")
+        try main(on, "smallest-four-curved", NSSize(width: 920, height: 640))
+        try bar(.curve, "curve-full", on)
+        model.setCurve(0)
+        model.setTransparency(0)
+        model.selectLayout(model.layouts.last!.id)
+
         try draw(MenuPanel(model: model), nil, "menu-stopped", look: idle, model)
         try draw(MenuPanel(model: model), nil, "menu-running", look: on, model)
         try draw(MenuPanel(model: model), nil, "menu-glasses-missing", look: Look(), model)

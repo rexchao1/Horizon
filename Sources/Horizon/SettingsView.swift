@@ -125,7 +125,7 @@ private struct ControlSettings: View {
     private let shortcuts = [
         ("R", "Bring the monitors to where you look"), ("⇧ R", "The same, level with the horizon"), ("H", "Pause or show the picture"),
         ("1 to 4", "Focus a monitor, again to leave"), ("F", "Focus the monitor you look at"), ("Tab", "Next monitor"),
-        ("P", "Bring the pointer to where you look"), ("G", "Glance at time, agents and music"), ("E", "Crisp text on or off"),
+        ("B", "Quick bar on the monitor you use"), ("P", "Bring the pointer to where you look"), ("G", "Glance at time, agents and music"), ("E", "Crisp text on or off"),
         ("− and =", "Less or more look-ahead"), ("Escape", "Stop Horizon"),
     ]
     var body: some View {

@@ -20,10 +20,13 @@ extension Placement {
 
     /// A monitor above or below the horizon reaches further to the sides than its width says: its edge away from the horizon is
     /// closer to the pole. Two that would just fit side by side at the horizon cover each other 29° up.
-    public var footprint: Footprint {
+    public var footprint: Footprint { footprint(curve: 0) }
+
+    /// Bent, its edges reach further round.
+    public func footprint(curve: Double) -> Footprint {
         let up = abs(pitch) * .pi / 180
-        let nearest = distance * cos(up) - height / 2 * sin(up)
-        return Footprint(yaw: yaw, pitch: pitch, halfWidth: nearest > 0.01 ? atan(width / 2 / nearest) * 180 / .pi : 90, halfHeight: atan(height / 2 / distance) * 180 / .pi)
+        let edge = Curve.place(width / 2, distance: distance, curve: curve), nearest = edge.ahead * cos(up) - height / 2 * sin(up)
+        return Footprint(yaw: yaw, pitch: pitch, halfWidth: nearest > 0.01 || curve > Curve.least ? atan2(edge.aside, nearest) * 180 / .pi : 90, halfHeight: atan(height / 2 / distance) * 180 / .pi)
     }
 
     /// How large it looks: the width in degrees, for an ultrawide one that of an ordinary monitor of its height.
@@ -47,8 +50,8 @@ extension MonitorLayout {
 
     /// Level with the horizon, straight ahead, in line with another monitor's middle or edges, or beside it with the gap the
     /// others have. Only within `reach` degrees, so it never fights the hand.
-    public func snapped(_ p: Placement, reach: Double) -> (placement: Placement, guides: [SnapGuide]) {
-        let others = placements.filter { $0.slot != p.slot }.map(\.footprint)
+    public func snapped(_ p: Placement, reach: Double, curve: Double = 0) -> (placement: Placement, guides: [SnapGuide]) {
+        let others = placements.filter { $0.slot != p.slot }.map { $0.footprint(curve: curve) }
         var q = p, guides: [SnapGuide] = []
         func nearest(_ value: Double, _ choices: [(to: Double, guide: Double)]) -> (to: Double, guide: Double)? {
             choices.filter { abs($0.to - value) <= reach }.min { abs($0.to - value) < abs($1.to - value) }
@@ -61,7 +64,7 @@ extension MonitorLayout {
         }
         if let s = nearest(p.pitch, pitches) { q.pitch = s.to; guides.append(.pitch(s.guide)) }
         // After the height is known, because that decides how far it reaches to the sides.
-        let wide = q.footprint.halfWidth
+        let wide = q.footprint(curve: curve).halfWidth
         var yaws = [(to: 0.0, guide: 0.0)]
         for o in others {
             let right = o.yaw + o.halfWidth, left = o.yaw - o.halfWidth
@@ -79,14 +82,25 @@ extension MonitorLayout {
     }
 
     /// Moves the others aside where `slot` now covers them, the shortest way and no further than needed.
-    public func makingRoom(for slot: Int) -> MonitorLayout {
+    public func makingRoom(for slot: Int, curve: Double = 0) -> MonitorLayout {
         guard let fixed = placements.first(where: { $0.slot == slot }) else { return self }
         var settled = [fixed]
         func far(_ p: Placement) -> Double { hypot(p.yaw - fixed.yaw, p.pitch - fixed.pitch) }
         for var p in placements.filter({ $0.slot != slot }).sorted(by: { far($0) < far($1) }) {
             for _ in 0..<8 {
-                let me = p.footprint
-                guard let hit = settled.map(\.footprint).first(where: { me.overlaps($0, gap: 1.5) }) else { break }
+                let me = p.footprint(curve: curve)
+                guard let hit = settled.map({ $0.footprint(curve: curve) }).first(where: { me.overlaps($0, gap: 1.5) }) else {
+                    // Bent ones above each other come together at the corners.
+                    guard curve > Curve.least else { break }
+                    let short = settled.compactMap { o -> Double? in
+                        let isAbove = p.pitch > o.pitch
+                        guard abs(p.pitch - o.pitch) > 1, let free = isAbove ? p.clearance(over: o, curve: curve) : o.clearance(over: p, curve: curve), free < Self.cornerGap else { return nil }
+                        return (isAbove ? 1 : -1) * (Self.cornerGap - free)
+                    }.max { abs($0) < abs($1) }
+                    guard let short, abs(short) > 1e-9 else { break }
+                    p.pitch += short
+                    continue
+                }
                 let aside = me.halfWidth + hit.halfWidth + 1.5 - abs(me.yaw - hit.yaw), up = me.halfHeight + hit.halfHeight + 1.5 - abs(me.pitch - hit.pitch)
                 if aside <= up { p.yaw += (me.yaw < hit.yaw ? -1 : 1) * aside } else { p.pitch += (me.pitch < hit.pitch ? -1 : 1) * up }
             }
@@ -98,7 +112,7 @@ extension MonitorLayout {
     }
 
     /// Lets go of a dragged monitor: on top of another they change places, and nothing ends up covered.
-    public func dropped(_ slot: Int, from start: Placement) -> MonitorLayout {
+    public func dropped(_ slot: Int, from start: Placement, curve: Double = 0) -> MonitorLayout {
         var copy = self
         guard let i = placements.firstIndex(where: { $0.slot == slot }) else { return self }
         let p = placements[i]
@@ -110,7 +124,7 @@ extension MonitorLayout {
             copy.placements[j].yaw = start.yaw
             copy.placements[j].pitch = start.pitch
         }
-        return copy.makingRoom(for: slot)
+        return copy.makingRoom(for: slot, curve: curve)
     }
 
     /// Where one more monitor goes: beside those there are, else above them. Nil when there are four.
