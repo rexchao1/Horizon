@@ -43,7 +43,7 @@ extension MonitorLayout {
                 if let first = groups.last?.first, placements[i].size < placements[first].size * 1.15 { groups[groups.count - 1].append(i) } else { groups.append([i]) }
             }
             for g in groups where g.count > 1 {
-                let mine = g.map { placements[$0].size }, fitting = g.map { Placement.fittingSize(curve: placements[$0].curve) }.filter { mine[0] - 0.01 <= $0 && $0 <= mine.last! + 0.01 }.min()
+                let mine = g.map { placements[$0].size }, fitting = g.map { Placement.fittingSize(curve: placements[$0].curve, lean: placements[$0].lean) }.filter { mine[0] - 0.01 <= $0 && $0 <= mine.last! + 0.01 }.min()
                 let one = fitting ?? (mine[(mine.count - 1) / 2] + mine[mine.count / 2]) / 2
                 for i in g where abs(placements[i].size - one) > 1e-6 { placements[i] = placements[i].sized(one) }
             }
@@ -231,7 +231,7 @@ extension MonitorLayout {
                 for i in upper.leaves { for j in lower.leaves {
                     let a = layout.placements[i], b = layout.placements[j]
                     guard let free = a.clearance(over: b) else { if a.cornersMeet(b) { need = max(need, 0.5) }; continue }
-                    need = max(need, ([a, b].contains { $0.flat != $0 } ? MonitorLayout.cornerGap + 0.01 : 1.2) - free)
+                    need = max(need, (!(a.isPlain && b.isPlain) ? MonitorLayout.cornerGap + 0.01 : 1.2) - free)
                 } }
                 if need > 1e-6 { extra[lower.leaves[0], default: 0] += need }
             }

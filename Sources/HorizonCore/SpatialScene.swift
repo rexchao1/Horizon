@@ -19,6 +19,8 @@ public struct PanelState: Equatable, Sendable {
     public var glow = 0.0
     /// 0 is flat, 1 bent around the wearer: see `Curve`.
     public var curve = 0.0
+    /// Degrees, 0 faces the wearer: see `Lean`.
+    public var lean = 0.0
     public var height: Double { width / aspect }
 
     /// Panel space (unit square centred on zero) to world. For a bent monitor of the plane that touches its middle.
@@ -26,7 +28,8 @@ public struct PanelState: Equatable, Sendable {
         let scale = simd_double4x4(diagonal: SIMD4(width, height, 1, 1))
         var translate = matrix_identity_double4x4
         translate.columns.3 = SIMD4(aside, 0, -distance, 1)
-        return simd_double4x4(orientation) * translate * scale
+        guard isLeaning else { return simd_double4x4(orientation) * translate * scale }
+        return simd_double4x4(orientation) * translate * simd_double4x4(simd_quatd(angle: -lean * .pi / 180, axis: SIMD3(1, 0, 0))) * scale
     }
 
     public var corners: [SIMD3<Double>] {
@@ -98,9 +101,9 @@ public struct Glide: Equatable, Sendable {
         (from, target, began, over, isHurried) = (value(at: time), new, time, seconds, hurried)
     }
     /// For a slider: its small steps count at once, and a click far away glides there.
-    public mutating func follow(_ new: Double, at time: Double) {
+    public mutating func follow(_ new: Double, at time: Double, small: Double = 0.04) {
         let wasMoving = isMoving(at: time)
-        if abs(new - target) < 0.04, !wasMoving { self = Glide(new) } else { go(to: new, at: time, over: wasMoving ? 0.2 : 0.3, hurried: wasMoving) }
+        if abs(new - target) < small, !wasMoving { self = Glide(new) } else { go(to: new, at: time, over: wasMoving ? 0.2 : 0.3, hurried: wasMoving) }
     }
     public mutating func restart(from old: Double, to new: Double, at time: Double, over seconds: Double, hurried: Bool = false) {
         (from, target, began, over, isHurried) = (old, new, time, seconds, hurried)
@@ -146,7 +149,7 @@ public struct SpatialScene: Sendable {
     /// One monitor's way through time.
     private struct Track: Sendable {
         var from: Place, to: Place, move = Glide(1)
-        var curve: Glide
+        var curve: Glide, lean: Glide
         /// Too far to slide across the view: it fades out where it was and in where it goes.
         var left: Place?, leap = Glide(1)
         var isWanted = true, hasPicture: Bool
@@ -163,7 +166,7 @@ public struct SpatialScene: Sendable {
             let shows = isWanted && hasPicture
             presence.go(to: shows ? 1 : 0, at: t, over: shows ? SpatialScene.transition : 0.2)
         }
-        func isMoving(at t: Double) -> Bool { [move, curve, leap, presence, light, focus, turn, swap].contains { $0.isMoving(at: t) } }
+        func isMoving(at t: Double) -> Bool { [move, curve, lean, leap, presence, light, focus, turn, swap].contains { $0.isMoving(at: t) } }
     }
     private var tracks: [Int: Track] = [:]
     public private(set) var focusedSlot: Int?
@@ -190,7 +193,7 @@ public struct SpatialScene: Sendable {
         fronts = []
         tracks = [:]
         for p in new.placements {
-            tracks[p.slot] = Track(from: Place(p), to: Place(p), curve: Glide(p.curve), hasPicture: havePictures, presence: Glide(havePictures ? 1 : 0), light: Glide(1), picture: p.slot)
+            tracks[p.slot] = Track(from: Place(p), to: Place(p), curve: Glide(p.curve), lean: Glide(p.lean), hasPicture: havePictures, presence: Glide(havePictures ? 1 : 0), light: Glide(1), picture: p.slot)
         }
     }
 
@@ -200,14 +203,20 @@ public struct SpatialScene: Sendable {
         layout = new
         for p in new.placements {
             guard var t = tracks[p.slot] else {
-                var t = Track(from: Place(p), to: Place(p), curve: Glide(p.curve), hasPicture: havePictures, presence: Glide(0), light: Glide(focusedSlot == nil ? 1 : 0.2), picture: p.slot)
+                var t = Track(from: Place(p), to: Place(p), curve: Glide(p.curve), lean: Glide(p.lean), hasPicture: havePictures, presence: Glide(0), light: Glide(focusedSlot == nil ? 1 : 0.2), picture: p.slot)
                 t.appear(at: time)
                 tracks[p.slot] = t
                 continue
             }
             var goal = Place(p)
             t.reshaped = nil
-            if change == .atOnce || t.presence.value(at: time) < 0.01 { t.curve = Glide(p.curve) } else if change == .live { t.curve.follow(p.curve, at: time) } else { t.curve.go(to: p.curve, at: time, over: Self.slide) }
+            if change == .atOnce || t.presence.value(at: time) < 0.01 { (t.curve, t.lean) = (Glide(p.curve), Glide(p.lean)) } else if change == .live {
+                t.curve.follow(p.curve, at: time)
+                t.lean.follow(p.lean, at: time, small: 2)
+            } else {
+                t.curve.go(to: p.curve, at: time, over: Self.slide)
+                t.lean.go(to: p.lean, at: time, over: Self.slide)
+            }
             if goal.aspect != t.to.aspect, change != .atOnce, !havePictures, t.hasPicture, t.presence.value(at: time) > 0.01 {
                 t.reshaped = goal
                 (goal.aspect, goal.width) = (t.to.aspect, t.to.width)
@@ -352,6 +361,8 @@ public struct SpatialScene: Sendable {
         var state = PanelState(slot: slot, orientation: Angles.orientation(yawDegrees: p.yaw + origin.yaw, pitchDegrees: p.pitch + origin.pitch),
                                distance: p.distance, width: p.width, brightness: t.light.value(at: time), aspect: p.aspect)
         state.curve = t.curve.value(at: time)
+        // Focus is for reading, and a monitor reads best facing the wearer.
+        state.lean = t.lean.value(at: time) * (1 - k)
         if k > 0 {
             state.orientation = simd_slerp(state.orientation, t.focusOrientation(at: time), k)
             state.width += (optics.fillingWidth(distance: p.distance, curve: state.curve) * p.aspect / Slots.aspect - state.width) * k
@@ -418,7 +429,7 @@ public struct SpatialScene: Sendable {
     /// Where each monitor comes to rest, in degrees of the world: its middle and half its size. The focused one is where it was brought up.
     public var directions: [(yaw: Double, pitch: Double, halfWidth: Double, halfHeight: Double)] {
         layout.placements.map { p in
-            guard p.slot == focusedSlot, let t = tracks[p.slot] else { return (Angles.wrap(p.yaw + origin.yaw), p.pitch + origin.pitch, p.widthInView / 2, p.apparentHeightDegrees / 2) }
+            guard p.slot == focusedSlot, let t = tracks[p.slot] else { let high = p.heightInView; return (Angles.wrap(p.yaw + origin.yaw), p.pitch + origin.pitch + (high.up - high.down) / 2, p.widthInView / 2, (high.up + high.down) / 2) }
             let q = Angles.yawPitch(of: t.focusTo), high = optics.fillingWidth(distance: 1, curve: p.curve) / Slots.aspect / 2
             let edge = Curve.place(high * t.to.aspect, distance: 1, curve: p.curve)
             return (q.yaw, q.pitch, atan2(edge.aside, edge.ahead) * 180 / .pi, atan(high) * 180 / .pi)
@@ -499,7 +510,7 @@ public struct SpatialScene: Sendable {
         if corners.contains(where: { $0.z > -0.05 }) {
             let centre = simd_normalize(toHead.act(panel.orientation.act(SIMD3(0, 0, -1))))
             let angle = acos(max(-1, min(1, -centre.z)))
-            let reach = panel.isCurved ? corners.map { acos(max(-1, min(1, simd_dot(simd_normalize($0), centre)))) }.max()!
+            let reach = panel.isCurved || panel.isLeaning ? corners.map { acos(max(-1, min(1, simd_dot(simd_normalize($0), centre)))) }.max()!
                 : atan((panel.width * panel.width + panel.height * panel.height).squareRoot() / 2 / panel.distance)
             let view = atan(simd_length(half))
             return angle < reach + view ? .visible : (angle < reach + view + 0.35 ? .near : .hidden)

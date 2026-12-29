@@ -205,13 +205,13 @@ final class RenderTests: XCTestCase {
     }
 
     /// The picture against `PanelState.hit`: what is lit, and which part of the monitor is seen there, also row by row.
-    func testABentMonitorIsDrawnWhereALookMeetsIt() throws {
+    func testABentOrLeaningMonitorIsDrawnWhereALookMeetsIt() throws {
         let c = try Compositor(), space = CGColorSpace(name: CGColorSpace.sRGB)!
         let ramp = CGContext(data: nil, width: 1920, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
         for x in 0..<240 { ramp.setFillColor(CGColor(srgbRed: 0.2 + 0.75 * Double(x) / 240, green: 1, blue: 1, alpha: 1)); ramp.fill(CGRect(x: x * 8, y: 0, width: 8, height: 1200)) }
         c.update(slot: 0, image: ramp.makeImage()!)
-        for layout in [MonitorLayout.one, .ultrawide] { for curve in [0.5, 1] {
-            let scene = SpatialScene(layout: layout.bent(curve), optics: .xreal1S)
+        for layout in [MonitorLayout.one, .ultrawide] { for (curve, lean) in [(0.5, 0.0), (1, 0), (0, 20), (0, -20), (1, 20), (0.5, -20)] {
+            let scene = SpatialScene(layout: layout.bent(curve).leaning(lean), optics: .xreal1S)
             let panels = scene.panels(at: 0), first = Angles.orientation(yawDegrees: 24, pitchDegrees: 4), last = Angles.orientation(yawDegrees: 24.6, pitchDegrees: 4.2)
             let picture = try draw(c, panels, head: first, scan: ScanOut(headAtLastRow: last, strength: 1))
             var lit = 0, wrong = 0
@@ -229,7 +229,7 @@ final class RenderTests: XCTestCase {
                 }
             } }
             XCTAssertGreaterThan(lit, 500, layout.name)
-            XCTAssertEqual(wrong, 0, "\(layout.name) at \(curve)")
+            XCTAssertEqual(wrong, 0, "\(layout.name) at \(curve), leaning \(lean)")
         } }
     }
 

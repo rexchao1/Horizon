@@ -42,10 +42,12 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
     public var shape: Shape
     /// 0 is flat, 1 bent around the wearer: see `Curve`.
     public var curve: Double
+    /// Degrees, 0 faces the wearer: see `Lean`.
+    public var lean: Double
     public var id: Int { slot }
 
     /// Without a width: as wide as its shape is at the height of a standard monitor.
-    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double? = nil, resolution: Resolution = .standard, shape: Shape = .normal, curve: Double = 0) {
+    public init(slot: Int, yaw: Double, pitch: Double, distance: Double = 1.6, width: Double? = nil, resolution: Resolution = .standard, shape: Shape = .normal, curve: Double = 0, lean: Double = 0) {
         self.slot = slot
         self.yaw = yaw
         self.pitch = pitch
@@ -54,6 +56,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         self.resolution = resolution
         self.shape = shape
         self.curve = curve
+        self.lean = lean
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +72,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         shape = (try? c.decode(Shape.self, forKey: .shape)) ?? .normal
         // Nor in files from when one curve held for all monitors: see `LayoutStore.bendAll`.
         curve = (try? c.decode(Double.self, forKey: .curve)) ?? 0
+        lean = (try? c.decode(Double.self, forKey: .lean)) ?? 0
     }
 
     public var height: Double { width / shape.aspect }
@@ -98,6 +102,7 @@ public struct Placement: Codable, Equatable, Identifiable, Sendable {
         p.distance = fit(distance, 0.5...6, 1.6)
         p.width = fit(width, 0.3...6, 1.2)
         p.curve = fit(curve, 0...1, 0)
+        p.lean = fit(lean, Lean.range, 0)
         return p
     }
 }
