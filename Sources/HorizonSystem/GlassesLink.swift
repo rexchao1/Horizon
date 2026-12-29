@@ -124,13 +124,14 @@ public final class GlassesLink: @unchecked Sendable {
             counters = .init()
             return generation
         }
+        if let s = Displays.standIn { return s.motion(store, true) }
         let thread = Thread { [weak self] in self?.run(mine) }
         thread.name = "Horizon motion"
         thread.qualityOfService = .userInteractive
         thread.start()
     }
 
-    public func stop() { lock.withLock { generation += 1; state = .off } }
+    public func stop() { Displays.standIn?.motion(store, false); lock.withLock { generation += 1; state = .off } }
 
     private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
     private func set(_ s: Status, _ g: Int) { lock.withLock { if generation == g { state = s } } }

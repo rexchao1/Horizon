@@ -59,7 +59,7 @@ final class LevelTests: XCTestCase {
         scene.usesGlassesMotion = true
         scene.trackingMode = .around
         scene.rowCorrection = rows
-        let start = CACurrentMediaTime(), head = { (t: Double) in self.rolled(roll(t)) }, ahead = 0.0125
+        let start = QuartzCore.CACurrentMediaTime(), head = { (t: Double) in self.rolled(roll(t)) }, ahead = 0.0125
         for i in 0...Int(until * 1000) { let t = Double(i) / 1000; pose.ingest([reading(t, head)], at: start + t) }
         scene.place(level: true)
         let white = CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!

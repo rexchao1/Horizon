@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HorizonCore
 
 /// Where the control channel is. Anything but this Mac itself is only ever reached through the glasses'
 /// own USB network link.
@@ -24,14 +25,18 @@ struct ControlError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-func uptime() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
+func uptime() -> TimeInterval { Clock.standIn?.now ?? Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
 /// One connection. Can only send what `ControlWire` allows.
 final class ControlSocket {
     let fd: Int32
     private var buffer = [UInt8](repeating: 0, count: 16384)
 
+    /// For tests: the other end of a connection to glasses that are not there.
+    nonisolated(unsafe) static var standIn: (() throws -> Int32)?
+
     init(_ endpoint: ControlEndpoint) throws {
+        if let connect = Self.standIn { fd = try connect(); return }
         var interfaceIndex: UInt32 = 0
         if !endpoint.isLocal {
             guard let name = Self.interface() else { throw ControlError(message: "The glasses' network link is not there.", noNetwork: true) }
@@ -105,6 +110,7 @@ final class ControlSocket {
 
 /// Waits until one of `fds` has something to read or was closed. Negative descriptors are ignored.
 func waitReadable(_ fds: [Int32], timeout: TimeInterval) -> [Bool] {
+    if let c = Clock.standIn { return c.wait(fds, timeout: timeout) }
     var polls = fds.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
     let n = poll(&polls, nfds_t(polls.count), Int32((max(0, timeout) * 1000).rounded(.up)))
     return polls.map { n > 0 && $0.revents != 0 }

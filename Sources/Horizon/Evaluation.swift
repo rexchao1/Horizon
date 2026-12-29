@@ -115,7 +115,7 @@ struct Evaluation {
             if id == filmed, camera?.hasEnded == false { return true }
             await camera?.stop()
             let c = MonitorCapture(slot: 0, pixels: (960, 600), onFrame: { film.add($1, at: $2) })
-            guard let content = try? await SCShareableContent.current, (try? await c.start(displayID: id, content: content)) != nil else { return false }
+            guard let content = try? await SCShareable.content(), (try? await c.start(displayID: id, content: content)) != nil else { return false }
             (camera, filmed) = (c, id)
             return true
         }

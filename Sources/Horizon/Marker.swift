@@ -15,6 +15,8 @@ final class Marker {
     let colours: Colours
     private let id: CGDirectDisplayID
     private let window: NSWindow
+    /// For tests: what is shown on a display, nil for nothing.
+    static var standIn: ((CGDirectDisplayID, Colours?) -> Void)?
 
     init(on id: CGDirectDisplayID) {
         Self.count += 1
@@ -24,7 +26,8 @@ final class Marker {
         for _ in 0..<4 { fields.append([1, 2, 4][n % 3]); n /= 3 }
         colours = Colours(fields: fields)
         self.id = id
-        window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: isStandIn)
+        if let show = Self.standIn { show(id, colours); return }
         window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
         window.ignoresMouseEvents = true
         window.hasShadow = false
@@ -46,6 +49,7 @@ final class Marker {
 
     /// The monitor may be moved meanwhile.
     func follow() {
+        if Self.standIn != nil { return }
         let b = CGDisplayBounds(id), n = CGFloat(colours.fields.count)
         let size = CGSize(width: (b.width / CGFloat(Self.wide)).rounded() * n, height: (b.height / CGFloat(Self.high)).rounded())
         let f = NSRect(x: b.minX, y: CGDisplayBounds(CGMainDisplayID()).height - b.minY - size.height, width: size.width, height: size.height)
@@ -57,7 +61,7 @@ final class Marker {
         CATransaction.commit()
     }
 
-    func close() { window.orderOut(nil) }
+    func close() { if let show = Self.standIn { return show(id, nil) }; window.orderOut(nil) }
 
     nonisolated static func isIn(_ b: CVPixelBuffer, _ colours: Colours) -> Bool { read(b, colours.fields.count) == colours.fields }
     nonisolated static func isAny(in b: CVPixelBuffer) -> Bool { let r = read(b, 5); return r.first == 7 && r.dropFirst().allSatisfy { [1, 2, 4].contains($0) } }

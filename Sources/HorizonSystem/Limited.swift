@@ -1,4 +1,5 @@
 import Foundation
+import HorizonCore
 
 private final class Once<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
@@ -16,6 +17,6 @@ public func limited<T: Sendable>(_ seconds: Double, _ what: String, _ work: @esc
     try await withCheckedThrowingContinuation { c in
         let once = Once(c)
         Task.detached { do { once.resume(.success(try await work())) } catch { once.resume(.failure(error)) } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume(.failure(SystemError("\(what) did not answer."))) }
+        Clock.after(seconds) { once.resume(.failure(SystemError("\(what) did not answer."))) }
     }
 }

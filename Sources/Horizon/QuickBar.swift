@@ -1,4 +1,5 @@
 import AppKit
+import HorizonCore
 import HorizonSystem
 import SwiftUI
 
@@ -90,7 +91,7 @@ final class QuickBar {
 
     @ObservationIgnored private weak var model: AppModel?
     @ObservationIgnored private var panel: BarPanel?
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var timer: Ticker?
     @ObservationIgnored private var used = 0.0
     @ObservationIgnored private var lastPointer = CGPoint.zero
     /// Escape is taken from the other apps only while the bar is there.
@@ -102,27 +103,26 @@ final class QuickBar {
 
     func show(on slot: Int) {
         guard let model, model.session.monitorIDs[slot] != nil else { return }
-        let isNew = panel == nil
+        let isNew = timer == nil
         self.slot = slot
         touch()
-        let p = panel ?? BarPanel(NSHostingViewForBar(rootView: AnyView(BarRoot(model: model, bar: self)), bar: self))
-        panel = p
+        if panel == nil, !isStandIn { panel = BarPanel(NSHostingViewForBar(rootView: AnyView(BarRoot(model: model, bar: self)), bar: self)) }
         place()
         guard isNew else { return }
         let isCalm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        p.alphaValue = isCalm ? 1 : 0
-        p.orderFrontRegardless()
-        if !isCalm { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; p.animator().alphaValue = 1 } }
+        if let p = panel {
+            p.alphaValue = isCalm ? 1 : 0
+            p.orderFrontRegardless()
+            if !isCalm { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; p.animator().alphaValue = 1 } }
+        }
         onOpen?(true)
-        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        timer = Ticker(every: 0.1, tolerance: 0) { [weak self] in self?.look() }
     }
 
     func close() {
         guard isOpen else { return }
         // Let go in the middle of a drag: what was set counts.
-        if let c = open, NSEvent.pressedMouseButtons != 0 { model?.settle(c) }
+        if let c = open, Displays.isButtonDown { model?.settle(c) }
         timer?.invalidate()
         timer = nil
         panel?.orderOut(nil)
@@ -140,11 +140,11 @@ final class QuickBar {
     }
 
     private func look() {
-        guard let model, let slot, let panel, model.session.phase == .running, !model.isPaused, model.session.monitorIDs[slot] != nil else { return close() }
+        guard let model, let slot, model.session.phase == .running, !model.isPaused, model.session.monitorIDs[slot] != nil else { return close() }
         // The monitor may have been moved among the Mac's displays.
         place()
-        let p = NSEvent.mouseLocation, isOver = panel.frame.insetBy(dx: -30, dy: -30).contains(p)
-        if isOver, p != lastPointer || NSEvent.pressedMouseButtons != 0 { touch() }
+        let p = NSEvent.mouseLocation, isOver = panel?.frame.insetBy(dx: -30, dy: -30).contains(p) ?? false
+        if isOver, p != lastPointer || Displays.isButtonDown { touch() }
         lastPointer = p
         // Who listens to it needs longer.
         if CACurrentMediaTime() - used > Self.patience, !NSWorkspace.shared.isVoiceOverEnabled { close() }

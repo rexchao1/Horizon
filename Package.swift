@@ -32,6 +32,8 @@ let package = Package(
         // A stand-in for the app that a test can kill.
         .executableTarget(name: "HorizonGlassesTestHost", dependencies: ["HorizonGlasses"], path: "Tests/HorizonGlassesTestHost", swiftSettings: swift5),
         .testTarget(name: "HorizonTests", dependencies: ["Horizon", "HorizonGlasses", "HorizonGlassesSimulator", "HorizonSystem", "HorizonRender", "CVirtualDisplay", "HorizonCore"], swiftSettings: swift5),
+        // Whole sessions at random, on displays, glasses and a clock that are not there: docs/robot.md.
+        .testTarget(name: "HorizonRobotTests", dependencies: ["Horizon", "HorizonGlasses", "HorizonGlassesSimulator", "HorizonSystem", "HorizonRender", "CVirtualDisplay", "HorizonCore"], swiftSettings: swift5),
         .testTarget(name: "HorizonGlassesTests", dependencies: ["HorizonGlasses", "HorizonGlassesSimulator", "horizon-guardian", "HorizonGlassesTestHost"], swiftSettings: swift5),
     ]
 )

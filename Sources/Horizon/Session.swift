@@ -43,7 +43,7 @@ final class Session {
     @ObservationIgnored private var monitors = VirtualMonitors()
     @ObservationIgnored private var captures: [Int: MonitorCapture] = [:]
     @ObservationIgnored private var policy = CapturePolicy()
-    @ObservationIgnored private(set) var window: GlassesWindow?
+    @ObservationIgnored private(set) var window: PictureWindow?
     /// The glasses' signal the window was made for.
     @ObservationIgnored private var windowSignal: Signal?
     private struct Signal: Equatable {
@@ -52,7 +52,7 @@ final class Session {
     }
     /// The window has shown its first picture.
     @ObservationIgnored private var hasShown = Flag()
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var timer: Ticker?
     @ObservationIgnored private var isSlow = false
     @ObservationIgnored private var nextChecks: CFTimeInterval = 0
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -81,7 +81,7 @@ final class Session {
     /// Puts late overrides by macOS right during the first seconds.
     @ObservationIgnored private var keeping: Task<Void, Never>?
     /// What can be recorded, asked for while the monitors are still being arranged.
-    @ObservationIgnored private var earlyContent: Task<SCShareableContent, Error>?
+    @ObservationIgnored private var earlyContent: Task<Recordable, Error>?
     /// When each part of the last start and stop was done.
     @ObservationIgnored private(set) var startTimes = Timeline(at: 0)
     @ObservationIgnored private(set) var stopTimes = Timeline(at: 0)
@@ -111,8 +111,11 @@ final class Session {
     @ObservationIgnored var onStuck: @Sendable () -> Void = {}
     @ObservationIgnored private var watch: MainThreadWatch?
 
+    /// Tests make thousands of sessions.
+    static var sharedCompositor: Compositor?
+
     init(layout: MonitorLayout) throws {
-        compositor = try Compositor()
+        compositor = try Self.sharedCompositor ?? Compositor()
         scene = SceneState(layout: layout, pose: pose)
         link = GlassesLink(store: pose)
         desk = PictureDesk(compositor: compositor, scene: scene)
@@ -488,7 +491,7 @@ final class Session {
             do {
                 let early = try? await earlyContent?.value
                 earlyContent = nil
-                let known = Set(early?.displays.map(\.displayID) ?? [])
+                let known = early?.displays ?? []
                 let content = if let early, known.isSuperset(of: monitors.ids.values) { early } else { try await SCShareable.content() }
                 try Task.checkCancellation()
                 let missing = monitors.ids.filter { captures[$0.key]?.hasEnded ?? true }
@@ -521,7 +524,7 @@ final class Session {
         startTimes.mark("every first picture", at: CACurrentMediaTime())
     }
 
-    private func startCapture(_ slot: Int, _ id: CGDirectDisplayID, _ content: SCShareableContent) async throws {
+    private func startCapture(_ slot: Int, _ id: CGDirectDisplayID, _ content: Recordable) async throws {
         guard let pixels = monitors.pixels(slot: slot) else { throw SystemError("Monitor \(slot + 1) has no size.") }
         let desk = desk
         desk.expect(slot, pixels)
@@ -610,22 +613,24 @@ final class Session {
         hasShown = shown
         // To compare: HORIZON_OUTPUT=queued is the oldest way, =direct the one before, which tears.
         let way: SurfaceView.Way = switch ProcessInfo.processInfo.environment["HORIZON_OUTPUT"] { case "queued": .queued; case "direct": .direct; default: .placed }
-        let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond)), to: screen, way,
-                                  onShown: { head, time in
-                                      shown.set()
-                                      if scene.drawsWithHead { pose.drew(head, shown: time) }
-                                  }) { scene.frame(at: $0) }
-        surface.fixedDrawableSize = scene.canvas.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? CGSize(width: 1920, height: 1200)
+        let w: PictureWindow
         clearGlasses(g.id, screen)
-        let old = window, w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
+        if let make = StandInWindow.make { w = make(g.id, { scene.frame(at: $0) }, { _ in shown.set() }) } else {
+            let surface = SurfaceView(compositor: compositor, maximumRate: Float(max(60, screen.maximumFramesPerSecond)), to: screen, way,
+                                      onShown: { head, time in
+                                          shown.set()
+                                          if scene.drawsWithHead { pose.drew(head, shown: time) }
+                                      }) { scene.frame(at: $0) }
+            surface.fixedDrawableSize = scene.canvas.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? CGSize(width: 1920, height: 1200)
+            w = GlassesWindow(screen: screen, displayID: g.id, surface: surface)
+        }
+        let old = window
         // Over the desktop it comes slowly, see `appear`; in place of another at once.
         if old == nil { w.alphaValue = 0 }
-        w.orderFrontRegardless()
+        w.bringUp()
         window = w
         windowSignal = Signal(g)
-        old?.surface.stop()
-        old?.orderOut(nil)
-        old?.contentView = nil
+        old?.takeDown()
         note(for: g)
     }
 
@@ -637,9 +642,9 @@ final class Session {
 
     /// Horizon's picture covers the glasses' whole display, so no window may be left under it.
     private func clearGlasses(_ id: CGDirectDisplayID, _ screen: NSScreen) {
-        guard let mac = NSScreen.screens.first(where: { s in Displays.facts().contains { $0.isBuiltIn && Displays.screen(for: $0.id) == s } })
-                ?? NSScreen.screens.first(where: { $0 != screen }) else { return }
-        for w in NSApp.windows where w.isVisible && w.level == .normal && w.screen == screen {
+        guard let mac = Displays.screens.first(where: { s in Displays.facts().contains { $0.isBuiltIn && Displays.screen(for: $0.id) == s } })
+                ?? Displays.screens.first(where: { $0 != screen }) else { return }
+        for w in isStandIn ? [] : NSApp.windows where w.isVisible && w.level == .normal && w.screen == screen {
             let room = mac.visibleFrame, size = CGSize(width: min(w.frame.width, 1040, room.width), height: min(w.frame.height, 720, room.height))
             w.setFrame(NSRect(x: room.midX - size.width / 2, y: room.midY - size.height / 2, width: size.width, height: size.height), display: true)
         }
@@ -695,9 +700,7 @@ final class Session {
 
     private func closeWindow() {
         if isGlassesSession { scene.setDark(.closed, true, over: 0) }
-        window?.surface.stop()
-        window?.orderOut(nil)
-        window?.contentView = nil
+        window?.takeDown()
         window = nil
     }
 
@@ -829,21 +832,21 @@ final class Session {
         let wanted = resolutions, there = scene.layout.placements.filter { monitors.ids[$0.slot] != nil }
         guard resizing == nil, resuming == nil, switches == 0, !scene.isAnimating else { return }
         if wanted == arranged {
-            guard there != arrangedFor, !waitsToArrange(), now - lastDrag > 0.5, NSEvent.pressedMouseButtons == 0 else { return }
+            guard there != arrangedFor, !waitsToArrange(), now - lastDrag > 0.5, !Displays.isButtonDown else { return }
             guard planArrangement().plan != arrangedPlan else { arrangedFor = there; return }
         }
         // Also when it fails: once refused, asking again would only make the screens blink.
         arranged = wanted
         arrangedFor = there
         // The pointer may be on a monitor that is put elsewhere, for instance after its height was changed there.
-        let slot = slotUnderPointer(), before = slot.flatMap { monitors.ids[$0] }.map { CGDisplayBounds($0) }, pointer = CGEvent(source: nil)?.location
+        let slot = slotUnderPointer(), before = slot.flatMap { monitors.ids[$0] }.map { CGDisplayBounds($0) }, pointer = Displays.pointer
         resizing = Task {
             defer { resizing = nil }
             do {
                 try await arrange()
                 try await Displays.waitUntilQuiet(100, limit: 1000, poll: tuning.poll)
                 matchPixels()
-                if let slot, let before, let id = monitors.ids[slot], let p = pointer, CGEvent(source: nil)?.location == p {
+                if let slot, let before, let id = monitors.ids[slot], let p = pointer, Displays.pointer == p {
                     let b = CGDisplayBounds(id)
                     if b.size == before.size, b.origin != before.origin {
                         CGWarpMouseCursorPosition(CGPoint(x: p.x + b.minX - before.minX, y: p.y + b.minY - before.minY))
@@ -874,10 +877,7 @@ final class Session {
         timer?.invalidate()
         isSlow = slow
         // Often, because a fast glance reaches the next monitor in 60 ms; and also while a menu is open or something is dragged.
-        let t = Timer(timeInterval: slow ? 0.1 : 1.0 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        t.tolerance = slow ? 0.05 : 0.001
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        timer = Ticker(every: slow ? 0.1 : 1.0 / 120, tolerance: slow ? 0.05 : 0.001) { [weak self] in self?.tick() }
     }
 
     /// Decides by itself who draws, from the motion and from what the glasses say, so it does not matter whether either is
@@ -910,7 +910,7 @@ final class Session {
     func setPaused(_ on: Bool) {
         guard on != isPaused, !on || (model.isActive && phase != .stopping) else { return }
         isPaused = on
-        window?.surface.rests = false
+        window?.rests = false
         // The Mac may fall asleep by itself while nobody looks.
         if activity != nil { keepAwake(!on) }
         // `tick` slows everything down once the picture is gone.
@@ -933,7 +933,7 @@ final class Session {
 
     /// Whether the wearer is at work on one of the Mac's own screens.
     private func watchThePointer(at now: Double) {
-        guard let p = CGEvent(source: nil)?.location, p != pointer.at else { return }
+        guard let p = Displays.pointer, p != pointer.at else { return }
         pointer = (p, now, slotUnderPointer() == nil && !(glasses.map { CGDisplayBounds($0.id).contains(p) } ?? false))
     }
 
@@ -964,7 +964,7 @@ final class Session {
         watchTheHead(at: now)
         if isPaused, scene.isBlack {
             // A tenth of a second later black has reached the glasses.
-            if !isSlow { startTimer(slow: true) } else if let w = window, hasShown.isSet, !w.surface.rests { w.surface.rests = true }
+            if !isSlow { startTimer(slow: true) } else if let w = window, hasShown.isSet, !w.rests { w.rests = true }
         }
         if phase == .running { for (slot, rate) in policy.update(scene.visibility(), at: now) { captures[slot]?.setRate(rate) } }
         // The rest is slower business.
@@ -994,7 +994,7 @@ final class Session {
     }
 
     func slotUnderPointer() -> Int? {
-        guard let p = CGEvent(source: nil)?.location else { return nil }
+        guard let p = Displays.pointer else { return nil }
         return monitors.ids.first { CGDisplayBounds($0.value).contains(p) }?.key
     }
 
@@ -1017,7 +1017,7 @@ final class Session {
     private func displaysChanged() {
         // At once: macOS may move the window onto the Mac's own screen, where it would cover everything.
         if let w = window {
-            if !Displays.online().contains(w.displayID) { closeWindow() } else if let s = Displays.screen(for: w.displayID), w.frame != s.frame { w.setFrame(s.frame, display: false) }
+            if !Displays.online().contains(w.displayID) { closeWindow() } else if let s = Displays.screen(for: w.displayID) { w.cover(s) }
         }
         displayCheck?.cancel()
         // macOS sends several of these for one change.
@@ -1079,15 +1079,15 @@ final class Session {
 
     /// Everything measured since the last call.
     func measure() -> (frames: FrameStatistics?, place: PictureJudge.Score) {
-        defer { window?.surface.resetStatistics() }
-        return (window?.surface.statistics, pose.takeScore())
+        defer { window?.resetStatistics() }
+        return (window?.statistics, pose.takeScore())
     }
 
     var handOver: String { window?.handOver ?? "no window" }
 
     /// What decides how still the monitors stand, every ten seconds, for whoever started Horizon from a terminal.
     private func report(at now: CFTimeInterval) {
-        guard reports, isGlassesSession, let s = window?.surface, now >= nextReport else { return }
+        guard reports, isGlassesSession, let s = window, now >= nextReport else { return }
         defer { nextReport = now + 10; s.resetStatistics() }
         guard nextReport > 0 else { return }
         let f = s.statistics, m = link.statistics
@@ -1195,6 +1195,7 @@ final class MainThreadWatch: @unchecked Sendable {
     deinit { timer?.cancel() }
 
     func start() {
+        if isStandIn { return }
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "Horizon watch", qos: .userInitiated))
         t.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(50))
         t.setEventHandler { [weak self] in self?.look() }

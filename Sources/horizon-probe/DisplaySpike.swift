@@ -80,7 +80,7 @@ final class DisplaySpike {
         }
         func startStreams() async throws {
             var content = modesChanged ? nil : try? await early?.value
-            if !Set(content?.displays.map(\.displayID) ?? []).isSuperset(of: monitors.ids.values) {
+            if !(content?.displays ?? []).isSuperset(of: monitors.ids.values) {
                 content = try await SCShareable.content()
                 mark("asked again what can be recorded")
             }

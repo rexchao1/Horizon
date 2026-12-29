@@ -11,16 +11,19 @@ final class HotKeys {
         var isBare = false
     }
 
-    private var references: [Key: (id: UInt32, reference: EventHotKeyRef)] = [:]
+    private var references: [Key: (id: UInt32, reference: EventHotKeyRef?)] = [:]
     private var actions: [UInt32: () -> Void] = [:]
     private var handler: EventHandlerRef?
     private var last: UInt32 = 0
     /// Shortcuts another app already holds.
     private(set) var refused: [Key] = []
+    /// As if pressed. Nil when Horizon does not hold that shortcut now.
+    func action(_ key: Key) -> (() -> Void)? { references[key].flatMap { actions[$0.id] } }
 
     /// All are Control-Option, optionally with Shift.
     func register(_ keys: [Key: () -> Void]) {
         unregister()
+        if isStandIn { for (key, action) in keys { add(key, action) }; return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             var id = EventHotKeyID()
@@ -36,8 +39,9 @@ final class HotKeys {
     /// One more beside those registered.
     @discardableResult
     func add(_ key: Key, _ action: @escaping () -> Void) -> Bool {
-        guard handler != nil, references[key] == nil else { return false }
+        guard handler != nil || isStandIn, references[key] == nil else { return false }
         last += 1
+        if isStandIn { (references[key], actions[last]) = ((last, nil), action); return true }
         var reference: EventHotKeyRef?
         let modifiers = key.isBare ? 0 : UInt32(controlKey | optionKey | (key.shift ? shiftKey : 0))
         guard RegisterEventHotKey(UInt32(key.code), modifiers, EventHotKeyID(signature: 0x485A_4B59, id: last), GetApplicationEventTarget(), 0, &reference) == noErr, let reference else { return false }
@@ -48,12 +52,12 @@ final class HotKeys {
 
     func remove(_ key: Key) {
         guard let r = references.removeValue(forKey: key) else { return }
-        UnregisterEventHotKey(r.reference)
+        if let e = r.reference { UnregisterEventHotKey(e) }
         actions[r.id] = nil
     }
 
     func unregister() {
-        references.values.forEach { UnregisterEventHotKey($0.reference) }
+        references.values.forEach { if let e = $0.reference { UnregisterEventHotKey(e) } }
         references = [:]
         actions = [:]
         refused = []

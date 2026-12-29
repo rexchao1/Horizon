@@ -92,7 +92,7 @@ final class AppModel {
 
     @ObservationIgnored private let store: LayoutStore
     @ObservationIgnored let defaults: UserDefaults
-    @ObservationIgnored private let hotKeys = HotKeys()
+    @ObservationIgnored let hotKeys = HotKeys()
     @ObservationIgnored private var control: GlassesControl?
     @ObservationIgnored private var borrowed: Borrowed!
     /// Tests put a simulator here before `connectGlasses`.

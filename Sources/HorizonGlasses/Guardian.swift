@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import HorizonCore
 
 /// What Horizon has changed on the glasses by itself and must put back.
 struct Owed: Equatable {
@@ -44,12 +45,14 @@ enum Restorer {
             if let socket = try? ControlSocket(endpoint) {
                 try? attempt(Conversation(socket), &left)
                 if left.isNothing { return true }
-                Thread.sleep(forTimeInterval: 0.5)
+                pause()
                 tried += uptime() - began
-            } else { Thread.sleep(forTimeInterval: 0.5) }
+            } else { pause() }
         }
         return left.isNothing
     }
+
+    private static func pause() { if Clock.standIn != nil { _ = waitReadable([], timeout: 0.5) } else { Thread.sleep(forTimeInterval: 0.5) } }
 
     private static func attempt(_ c: Conversation, _ left: inout Owed) throws {
         if left.buttons, try c.ask(.sceneMode(.glasses))?.accepted == true { left.buttons = false }
@@ -101,6 +104,12 @@ final class Guardian {
         // Another child of the app holding this end would keep the guardian waiting after the app is gone.
         _ = fcntl(line, F_SETFD, FD_CLOEXEC)
         _ = fcntl(line, F_SETNOSIGPIPE, 1)
+        if let c = Clock.standIn {
+            // The same work on a thread of this process.
+            let (from, to) = (toGuardian.fileHandleForReading.fileDescriptor, fromGuardian.fileHandleForWriting)
+            c.thread { [toGuardian] in withExtendedLifetime(toGuardian) { _ = GuardianMain.watch(from, to, endpoint) } }
+            return
+        }
         process.executableURL = executable
         process.arguments = ["--host", endpoint.host, "--port", String(endpoint.port)]
         process.standardInput = toGuardian
@@ -146,6 +155,23 @@ public enum GuardianMain {
             if line.hasSuffix("\n"), let o = Owed(line: line.dropLast()) { owed = o }
         }
         return Restorer.restore(endpoint, owed) ? EX_OK : EX_UNAVAILABLE
+    }
+
+    /// For tests, without a process.
+    static func watch(_ input: Int32, _ output: FileHandle, _ endpoint: ControlEndpoint) -> Bool {
+        try? output.write(contentsOf: Data(Guardian.ready.utf8))
+        var owed = Owed(), text = "", bytes = [UInt8](repeating: 0, count: 4096)
+        while true {
+            _ = waitReadable([input], timeout: 3600)
+            let n = read(input, &bytes, bytes.count)
+            guard n > 0 else { break }
+            text += String(decoding: bytes[0..<n], as: UTF8.self)
+            while let end = text.firstIndex(of: "\n") {
+                if let o = Owed(line: text[..<end]) { owed = o }
+                text = String(text[text.index(after: end)...])
+            }
+        }
+        return Restorer.restore(endpoint, owed)
     }
 
     static func endpoint(_ arguments: [String]) -> ControlEndpoint? {

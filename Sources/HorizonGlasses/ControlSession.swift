@@ -116,6 +116,7 @@ final class ControlSession: @unchecked Sendable {
     }
 
     func start() {
+        if let c = Clock.standIn { return c.thread { [self] in thread = Thread.current; run() } }
         let t = Thread { [self] in run() }
         t.name = "Horizon glasses control"
         t.qualityOfService = .userInitiated
@@ -132,7 +133,10 @@ final class ControlSession: @unchecked Sendable {
     func stop(wait: TimeInterval) {
         post(.stop)
         // From a callback the thread would be waiting for itself.
-        if Thread.current !== thread { _ = ended.wait(timeout: .now() + wait) }
+        if Thread.current !== thread {
+            if let c = Clock.standIn { return c.hold(wait) { ended.wait(timeout: .now()) == .success } }
+            _ = ended.wait(timeout: .now() + wait)
+        }
     }
 
     // MARK: the thread

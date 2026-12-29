@@ -4,9 +4,33 @@ import AppKit
 import HorizonRender
 import QuartzCore
 
+/// Horizon's picture on the glasses' display.
+@MainActor
+protocol PictureWindow: AnyObject {
+    var displayID: CGDirectDisplayID { get }
+    var alphaValue: CGFloat { get set }
+    /// Nothing is drawn, because it is black anyway.
+    var rests: Bool { get set }
+    var statistics: FrameStatistics { get }
+    func resetStatistics()
+    func bringUp()
+    func takeDown()
+    func cover(_ b: CGRect)
+    func cover(_ s: NSScreen)
+    func fade(to alpha: CGFloat, over seconds: Double)
+    func appear(over seconds: Double) async
+    var state: String { get }
+    var handOver: String { get }
+}
+/// For tests, see docs/robot.md: what stands in for the window. It gets what is drawn at a time, and tells when something was shown.
+@MainActor
+enum StandInWindow {
+    static var make: ((CGDirectDisplayID, @escaping (Double) -> FrameInput, @escaping (Double) -> Void) -> PictureWindow)?
+}
+
 /// Covers the glasses' display. Window level and behaviour follow Pocket XR for Mac (GPL-3.0),
 /// where they were proven on real glasses.
-final class GlassesWindow: NSWindow {
+final class GlassesWindow: NSWindow, PictureWindow {
     let surface: SurfaceView
     let displayID: CGDirectDisplayID
 
@@ -25,6 +49,17 @@ final class GlassesWindow: NSWindow {
         contentView = surface
         setFrame(screen.frame, display: false)
     }
+
+    var rests: Bool { get { surface.rests } set { surface.rests = newValue } }
+    var statistics: FrameStatistics { surface.statistics }
+    func resetStatistics() { surface.resetStatistics() }
+    func bringUp() { orderFrontRegardless() }
+    func takeDown() {
+        surface.stop()
+        orderOut(nil)
+        contentView = nil
+    }
+    func cover(_ s: NSScreen) { if frame != s.frame { setFrame(s.frame, display: false) } }
 
     /// What decides how macOS brings the pictures to the screen, for `scripts/eval.sh`.
     var handOver: String {

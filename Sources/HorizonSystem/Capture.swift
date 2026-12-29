@@ -6,7 +6,7 @@ import ScreenCaptureKit
 
 public enum ScreenRecording {
     /// Checks without prompting.
-    public static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
+    public static var isAllowed: Bool { Displays.standIn?.mayRecord ?? CGPreflightScreenCaptureAccess() }
     /// Shows macOS's own prompt. Only ever called from a button the user presses.
     @discardableResult public static func request() -> Bool { CGRequestScreenCaptureAccess() }
 }
@@ -29,6 +29,7 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public let slot: Int
     private var stream: SCStream?
+    private var standIn: (() -> Void)?
     private let queue: DispatchQueue
     /// With when macOS showed it.
     private let onFrame: @Sendable (Int, CVPixelBuffer, Double) -> Void
@@ -72,10 +73,9 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         return c
     }
 
-    public func start(displayID: CGDirectDisplayID, content: SCShareableContent) async throws {
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-            throw SystemError("Screen recording cannot see monitor \(slot + 1).")
-        }
+    public func start(displayID: CGDirectDisplayID, content: Recordable) async throws {
+        guard content.displays.contains(displayID) else { throw SystemError("Screen recording cannot see monitor \(slot + 1).") }
+        guard let display = content.found?.displays.first(where: { $0.displayID == displayID }) else { return try await startStandIn(displayID) }
         let now = lock.withLock { wanted }
         let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: Self.configuration(now), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -91,6 +91,14 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         lock.withLock { self.stream = stream }
         update(from: now)
+    }
+
+    private func startStandIn(_ id: CGDirectDisplayID) async throws {
+        let end = try await Displays.standIn?.record(id, pixels: { [self] in lock.withLock { (wanted.wide, wanted.high) } }, onFrame: { [self] b in
+            guard !lock.withLock({ stats.frames += stopping ? 0 : 1; return stopping }) else { return }
+            onFrame(slot, b, CACurrentMediaTime())
+        }, onEnd: { [self] in lock.withLock { ended = true } })
+        if lock.withLock({ if !stopping { standIn = end }; return stopping }) { end?() }
     }
 
     /// Pictures a second. 0 is as good as none: one in ten seconds, because starting a stream again takes much longer than speeding it up.
@@ -134,6 +142,8 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
             defer { stream = nil }
             return stream
         }
+        standIn?()
+        standIn = nil
         queue.sync {}
         if let old { try? await limited(3, "Screen recording") { try await old.stopCapture() } }
     }
@@ -168,8 +178,19 @@ public final class MonitorCapture: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 }
 
+/// What macOS lets Horizon record.
+public struct Recordable: @unchecked Sendable {
+    public var displays: Set<CGDirectDisplayID>
+    var found: SCShareableContent?
+}
+
 public enum SCShareable {
-    public static func content() async throws -> SCShareableContent {
+    public static func content() async throws -> Recordable {
+        if let s = Displays.standIn { return try await limited(5, "Screen recording") { Recordable(displays: try await s.recordable()) } }
+        let c = try await found()
+        return Recordable(displays: Set(c.displays.map(\.displayID)), found: c)
+    }
+    private static func found() async throws -> SCShareableContent {
         try await limited(5, "Screen recording") { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
     }
 }

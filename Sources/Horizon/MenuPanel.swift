@@ -145,7 +145,9 @@ struct MenuPanel: View {
 final class MenuWindow {
     @ObservationIgnored fileprivate weak var window: NSWindow?
     /// Asked at the moment it matters, so that a missed message can hold nothing up.
-    var isOpen: Bool { window?.isVisible ?? false }
+    var isOpen: Bool { pretends ?? window?.isVisible ?? false }
+    /// Set only by tests.
+    @ObservationIgnored var pretends: Bool?
     /// For drawing only: a map nobody sees need not follow the head.
     fileprivate(set) var isSeen = true
 }

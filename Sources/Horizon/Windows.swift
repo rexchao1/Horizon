@@ -9,8 +9,8 @@ import ApplicationServices
 enum Windows {
     private static let queue = DispatchQueue(label: "Horizon windows", qos: .userInitiated)
 
-    static var isAllowed: Bool { AXIsProcessTrusted() }
-    static func request() { AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
+    static var isAllowed: Bool { !isStandIn && AXIsProcessTrusted() }
+    static func request() { if isStandIn { return }; AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
 
     /// Where windows were when monitors went away, kept in memory only.
     struct Remembered: @unchecked Sendable {
@@ -51,6 +51,7 @@ enum Windows {
 
     /// Keeps the window's relative place and size.
     static func moveFront(to display: CGDirectDisplayID) {
+        if isStandIn { return }
         queue.async {
             guard let w = frontWindow(), let f = frame(w) else { return }
             var from: CGDirectDisplayID = 0, n: UInt32 = 0
@@ -62,6 +63,7 @@ enum Windows {
 
     /// Apps with an ordinary window centred on this display. Needs no permission.
     static func apps(on display: CGDirectDisplayID) -> [String] {
+        if isStandIn { return [] }
         let area = CGDisplayBounds(display)
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let names = all.compactMap { w -> String? in
