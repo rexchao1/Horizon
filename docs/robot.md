@@ -6,7 +6,7 @@ and the shortening, for two worlds:
 | | What is real | Run it |
 | --- | --- | --- |
 | Without displays (`Tests/HorizonRobotTests`) | Session, scene, control link, guardian's work, all rules. Displays, glasses, recording and time are stood in for | `scripts/robot.sh 1-2000`, about 10 a second. Anyone, any time |
-| Live (`RobotLive.swift`) | The whole app and macOS's virtual displays; glasses simulated, or the 1S | `scripts/robot-live.sh`, only with Rex's word. **Never run yet** |
+| Live (`RobotLive.swift`) | The whole app and macOS's virtual displays; glasses simulated, or the 1S | `scripts/robot-live.sh`, only with the owner's word. **Never run yet** |
 
 `scripts/robot.sh "start; wait 300; unplug; settle" 7` runs given steps with seed 7 and prints what Horizon and the stand-in for macOS do. The seed decides how macOS and the
 glasses behave, so a sequence without its seed may pass. `scripts/test.sh` runs what was found once (`RobotTests.found`) and seeds 1 to 40. Put every new find into that list.
@@ -45,7 +45,7 @@ Checked once all has come to rest, which may take 20 s.
 
 Also always: only messages on the allow-list, nothing changed that only the wearer may change, never a size of `refusalForSizes`, no thread or recording left over.
 
-## For Rex to decide
+## For the owner to decide
 
 - **Monitors moved or resized in System Settings** more than 4 s after Horizon arranged them stay so until the next change, as before. The pointer's way then no longer matches the room. Put them back always?
 - **3D on the glasses** looks to the Mac like Ultrawide, and each eye sees another monitor. Horizon now says so and does nothing more. Pause the picture instead?

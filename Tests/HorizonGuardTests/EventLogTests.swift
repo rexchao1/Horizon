@@ -8,7 +8,7 @@ final class EventLogTests: XCTestCase {
     private func mode(_ u: URL) -> Int { (try? FileManager.default.attributesOfItem(atPath: u.path)[.posixPermissions] as? Int) ?? 0 }
 
     func testWritesAndReadsBack() throws {
-        let log = EventLog(directory: folder, by: "app", version: "1.2.3 (Rex's \"Mac\")")
+        let log = EventLog(directory: folder, by: "app", version: "1.2.3 (someone's \"Mac\")")
         log.note("opened")
         log.note("start", ["glasses": true, "monitors": 3, "turn": .init(12.3456), "because": .init(EscapeRules.Reason.noAnswer), "text": "in \"quotes\""])
         log.note("over")

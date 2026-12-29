@@ -31,7 +31,7 @@ What keeps monitors still, each found missing on the glasses once:
   look-ahead after macOS calls a frame shown, cannot be measured without a camera. 12 ms is an estimate; ⌃⌥− and ⌃⌥= change it live.
 - **The picture handed to the screen directly, just before it is due.** `SurfaceView.runDirect` draws on its own thread with display sync off, timed by a
   `CADisplayLink`, and learns both how early it must start (3 ms at least) and when pictures really appear. Measured on the 1S with nobody wearing it, by
-  replaying the motion of Rex's head (`scripts/eval.sh --uses-my-displays real`):
+  replaying the motion of a wearer's head (`scripts/eval.sh --uses-my-displays real`):
 
   | | Head to picture | Shake, still head | In turns | Off from the right place |
   | --- | --- | --- | --- | --- |
@@ -54,15 +54,15 @@ What keeps monitors still, each found missing on the glasses once:
   **Compared on the 1S, 28 December, 20 s each, none reaches 1%.** Late in the first and second 10 s, one monitor, still screens: as always 7.9 and 8.5%, DIRECT 8.4 and 7.0,
   WARM 6.0 and 4.6, REALTIME 9.0 and 10.8, WARM with REALTIME 6.0 and 5.6. TIMED: 100%, 24 to 28 ms. Not tried in the app: `DIRECT=sync`.
   - **macOS never passes the picture straight on while Horizon records**: the recording dot (`StatusIndicator`, above the shielding level) lies on every display.
-    It is a privacy sign: do not hide it without Rex's word. It is also not the cause: in a bare test window that did go straight, 8 to 16% came late,
+    It is a privacy sign: do not hide it without the owner's word. It is also not the cause: in a bare test window that did go straight, 8 to 16% came late,
     and with display sync every picture came 2 refreshes after its own (3 while recording).
   - **What makes pictures late is other work of WindowServer, above all on the Mac's own screen.** Bare window: 8 to 17% late with a still screen, 78 to 88%
     with a moving 1000 x 600 window there, 46% with that screen at 60 Hz. In the app: monitors scrolling 10 to 15%, something moving on the Mac's screen
     22% as always and 29% with WARM and REALTIME. So judge with `busy=1` and with motion on the Mac's screen; a still Mac flatters.
 
-  **The slices Rex saw while wearing it are most likely tearing, and lateness is not the main cause.** Not proven: nobody has compared closely yet. A picture that
+  **The slices the wearer saw are most likely tearing, and lateness is not the main cause.** Not proven: nobody has compared closely yet. A picture that
   appears 2 ms after its refresh counts as on time above, but the top quarter of the glasses still shows the one before. `horizon-probe slices RECORDING` judges five rows
-  apart. Simulated on Rex's recording, 12 ms in the glasses; how pictures scatter around the refresh is made up to match what was measured:
+  apart. Simulated on the worn recording, 12 ms in the glasses; how pictures scatter around the refresh is made up to match what was measured:
 
   | | Shake, still head | In turns | Seams of over 1 pixel, share of refreshes in turns |
   | --- | --- | --- | --- |
@@ -96,9 +96,9 @@ What keeps monitors still, each found missing on the glasses once:
   - A `CAMetalLayer` with `presentsWithTransaction`, not surfaces of our own: Core Animation alone knows when one is free again, and writing too early froze the Mac.
   - One place for each refresh, changing halfway between two. On time Core Animation changes no byte (`PlacedTests`), so text is as sharp as before. One refresh late it is filtered
     once more: sharpness 77% instead of 93, for that refresh.
-  - The margin: one refresh late the picture moves by 38 pixels at most in Rex's recording, two 81, three 119 (99.9th percentile 31, 67, 98). It never moves by more than the margin, so its
+  - The margin: one refresh late the picture moves by 38 pixels at most in the worn recording, two 81, three 119 (99.9th percentile 31, 67, 98). It never moves by more than the margin, so its
     edge stays out of view; in faster turns the monitors then lag instead. Only the part a picture's own path can bring into view is drawn (`PicturePath.seen`), the rest
-    stays black: on Rex's recording 104% of the view instead of 128%. The drawable keeps its size.
+    stays black: on the worn recording 104% of the view instead of 128%. The drawable keeps its size.
   - Two refreshes at full pace, then slower, at rest after five: a stalled hand-over must not let the picture run away.
   - `ScanOut` stays in Metal, for the refresh the picture is meant for. Moved on, a picture keeps that lean, which is right as long as the pace is about the same.
   - The prediction's filters were tried again for this delay (1 to 4 ms for the rate, 1.5 to 10 for its change): none better by more than 3%, so they stay.
@@ -121,7 +121,7 @@ motion (one-xr, 28 s, an XREAL One, unknown whether worn), if the glasses add 8 
 2.4 when it is 4 ms off: the look-ahead is the value that matters most, and 12 ms is still a guess. Pocket XR's whole chain, with its still lock and
 smoothing, came out at 11 to 19 pixels in turns and 5 near still on the same recording, which is why those two stages are not here.
 
-On Rex's own recording (151 s worn, 17.5 ms from reading the head to light; chosen on the first half, checked on the second), simulated:
+On our own recording (151 s worn, 17.5 ms from reading the head to light; chosen on the first half, checked on the second), simulated:
 
 | | Shake in turns, first / second half | Still head |
 | --- | --- | --- |
@@ -242,7 +242,7 @@ Measured by others, easy to get wrong:
 - 10284 switches the space mode: 0 Anchor, 1 Follow, 2 Side View (tested on a One Pro by xreal-deck). 10421 reads it, asked with `18 00`.
   Horizon sends 1, and what was there before to put it back. No public project has an id for Auto Transparency.
 
-**Who turns the picture must be known, never assumed.** Rex saw monitors tilt against a rolled head and end at a black border that did not move with it (29 December 2026).
+**Who turns the picture must be known, never assumed.** The wearer saw monitors tilt against a rolled head and end at a black border that did not move with it (29 December 2026).
 Horizon's own part is right: `LevelTests` goes from raw readings to final pixels, 20° of head gives 20° of edge, on time and late. In Anchor the glasses add the same again, and the
 border is the edge of their screen, which hangs in the room. Pocket XR had both faults together on a 1S, cured by leaving Anchor (its issues 12 and 31).
 Horizon could not see it: it took 10404 for Anchor, which is Spatial Anchor or "get translation", and asked 10421 with `1A 00`, which a 1S only sends back. So:
@@ -260,7 +260,7 @@ Horizon could not see it: it took 10404 for Anchor, which is Spatial Anchor or "
 
 ## 4b. The way out, and the log
 
-On 29 December 2026 Rex could not get out of Mission Control and unplugged the glasses. Horizon had not crashed and had written nothing down.
+On 29 December 2026 the wearer could not get out of Mission Control and unplugged the glasses. Horizon had not crashed and had written nothing down.
 
 - **⌃⌥Escape is held twice**: by Horizon, and by `horizon-guardian --escape`, one for each session (`EscapeGuard`). macOS tells every process that holds a shortcut. The
   guardian asks Horizon to stop and kills it when the main thread does not take that up in 2 s, when stopping takes over 7 s, or on a second press after 1 s. Killing is safe because

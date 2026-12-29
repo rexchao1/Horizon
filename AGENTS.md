@@ -9,7 +9,7 @@
   (`horizon-probe simulate-glasses`), with nobody wearing them. Use it before asking someone to look.
 
 - `horizon-probe events` (or `events marks`): what Horizon did in the last session, or before someone pressed ⌃⌥W ("something went wrong") or ⌃⌥Escape.
-  Read it first when Rex reports a problem. Reads only. New code notes what matters with `Events.note`, never with names, titles or keys.
+  Read it first when the user reports a problem. Reads only. New code notes what matters with `Events.note`, never with names, titles or keys.
 
 - `scripts/load.sh`: run without arguments to read how GPU time, processor and energy are measured live, by process and without a password.
   `horizon-probe work` does it offscreen. Use them before and after a change to drawing or capture.

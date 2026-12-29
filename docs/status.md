@@ -1,7 +1,7 @@
 # What works, and how we know
 
 Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
-"Live" means `scripts/check-displays.sh`, with real virtual monitors on this Mac and the glasses unplugged. "Worn" means Rex had the 1S on.
+"Live" means `scripts/check-displays.sh`, with real virtual monitors on this Mac and the glasses unplugged. "Worn" means someone had the 1S on.
 
 ## Acceptance, in stages
 
@@ -25,7 +25,7 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 11 | Unplugging and plugging in, sleep and wake | **Live on simulated glasses**: all monitors keep their size and show themselves, also when one is removed and added, or Horizon started again, after that. On the 1S and sleep: never | `look=3`; decisions.md 4 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
 | 12a | The glasses' settings: read, set, borrow, put back after stop, lost connection and `kill -9`; without a session too | Tested against a simulated 1S. On the 1S only reading, and writing the switch-off time. **Screen size and distance never seen on a 1S** | `scripts/test.sh`; `horizon-probe settings` |
-| 12a' | One turner only: Follow and full size while Horizon tracks, put back after | Worn 29 December without it: monitors tilted against a rolled head and ended at a black border. Horizon's own part **verified** offscreen, from raw readings to pixels, to 0.05° held and 0.45° rolling at up to 80°/s. Rex believes the glasses were in Anchor; the switch, Ultrawide on and off, Side View, refusals and drops are tested against a simulated 1S only, **never on the 1S** | `LevelTests`, `WatchTests`, `SettingsTests`; decisions.md 4a |
+| 12a' | One turner only: Follow and full size while Horizon tracks, put back after | Worn 29 December without it: monitors tilted against a rolled head and ended at a black border. Horizon's own part **verified** offscreen, from raw readings to pixels, to 0.05° held and 0.45° rolling at up to 80°/s. The wearer believes the glasses were in Anchor; the switch, Ultrawide on and off, Side View, refusals and drops are tested against a simulated 1S only, **never on the 1S** | `LevelTests`, `WatchTests`, `SettingsTests`; decisions.md 4a |
 | 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |
 | 12c | ⌃⌥Escape when Horizon hangs; ended by force after 2 s, or 7 s for a stop that hangs | **Verified** with the real guardian and a stand-in for Horizon: hanging, slow, dying, guardian killed. macOS grants the shortcut without a permission. **Never live**: a real key press, in Mission Control, and the displays afterwards (`kill -9` alone is verified, row 3) | `EscapeTests`; hardware test 10 |
 | 12d | Horizon's log (`horizon-probe events`), "Something went wrong" (⌃⌥W) | Size, rights, two writers, stalls tested. What a real session writes: **never seen** | `EventLogTests`; hardware test 10 |
@@ -91,7 +91,7 @@ GPU energy with four changing: about 0.60 W, now 0.41, over the Mac at rest. Mem
 **Live on the 1S**, 29 December (`scripts/load.sh`, one run, replayed head, four monitors), GPU energy of the whole Mac: 0.09 W without Horizon, 0.39 still, 0.55 scrolling.
 GPU time: Horizon 17 to 18%, WindowServer 10 to 13% (4.8% without). Three monitors after the GPU savings: seams 0%, shake in turns 0.6 to 1.0 pixels, still 0.31;
 19 to 36% of pictures late over these runs. **Never run live**: the `menu`, `tidy`, `curves` and `bar` parts of `scripts/check-ui.sh`, so the menu, Tidy up, Lean and curve per monitor;
-Rex chose to use the app instead (29 December).
+The owner chose to use the app instead (29 December).
 
 Lean, offscreen, small light text at 2×, ordinary monitor, someone turned to the far edge (`horizon-probe text --leaning`). x is how high a 13 point x of large text looks; 9′ is the least:
 
@@ -168,7 +168,7 @@ Still a guess: that Horizon can take the buttons and give them back on the 1S.
 
 | | Owner |
 | --- | --- |
-| Wearing the glasses, running [hardware-test.md](hardware-test.md), sending back the results | Rex |
-| Permissions: Screen Recording, Accessibility, Automation, Microphone, T3 Code sign-in | Rex |
-| Anything published, shared or sold | Rex decides; [ThirdParty/README.md](../ThirdParty/README.md) says what it requires |
+| Wearing the glasses, running [hardware-test.md](hardware-test.md), sending back the results | The owner |
+| Permissions: Screen Recording, Accessibility, Automation, Microphone, T3 Code sign-in | The owner |
+| Anything published, shared or sold | The owner decides; [ThirdParty/README.md](../ThirdParty/README.md) says what it requires |
 | Fixing what the hardware test finds, choosing the default mode, keeping this page true | The Horizon agent |

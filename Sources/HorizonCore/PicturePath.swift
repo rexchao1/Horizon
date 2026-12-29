@@ -11,7 +11,7 @@ public struct PicturePath: Sendable {
     /// How far ahead the head is taken at each step, in refreshes. Two at full pace, then slower until it rests: a hand-over that stalls
     /// must not let the picture run away on an old guess.
     public static let ahead: [Double] = [-1, 0, 1, 2, 2.75, 3.25, 3.5]
-    /// Glasses pixels drawn beyond each side of the view, for when a later step moves the picture. The most Rex's recorded head
+    /// Glasses pixels drawn beyond each side of the view, for when a later step moves the picture. The most a wearer's recorded head
     /// moves it is 38 in one refresh at 120 Hz, 81 in two and 119 in three.
     public static let margin = 96
 
