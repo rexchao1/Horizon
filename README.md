@@ -110,6 +110,12 @@ How it was measured, and what did not work: [docs/decisions.md](docs/decisions.m
 `scripts/test.sh` runs every test in about half a minute, needs no hardware and changes nothing. `scripts/check-displays.sh` is the live check: it adds real monitors for
 about a minute, so do not use the Mac meanwhile.
 
+## Thanks
+
+Horizon stands on the work of [Pocket XR for Mac](https://github.com/pocket-xr/pocket-xr-mac), whose code it adapts in places, and learned from
+[Breezy Desktop](https://github.com/wheaney/breezy-desktop), [one-xr](https://github.com/Skarian/one-xr), [xreal-sense](https://github.com/ruttydm/xreal-sense),
+[xreal-deck](https://github.com/btolfa/xreal-deck) and others. [The full list](ThirdParty/README.md) says what came from where.
+
 ## Licence
 
 GPL-3.0, because Horizon adapts parts of Pocket XR for Mac. See [ThirdParty/README.md](ThirdParty/README.md) for credits and
