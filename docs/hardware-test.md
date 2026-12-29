@@ -52,5 +52,9 @@ What matters most: does it stand still, do upright edges stay upright (Settings,
     - Start, then in Terminal `kill -STOP $(pgrep -x Horizon)`: the picture stands still, as when Horizon hangs. ⌃⌥Escape: Horizon is gone after about three seconds.
       Should the key do nothing: `kill -9 $(pgrep -x Horizon)`. Open Horizon again: it says why it ended.
     - Start, ⌃⌥W: "Noted" in the glasses. Then `$probe events` shows the session and `$probe events marks` that moment.
+11. **Changing over.** From three monitors choose one ultrawide monitor. If macOS asks something on the Mac's screen, wait 15 seconds first: a note in the glasses must say so,
+   and the monitor must appear once you choose to extend. Do it again: does macOS still ask? Then with the layout One press the glasses' X button three times: held in place, moves with the
+   head, held in place; ⌃⌥R hangs it up again. Turn Ultrawide on and off in their menu, stop, and look whether mode and screen size are what they were.
+   Last, throw a full-screen app onto the glasses' own display in Mission Control: it must come back to the Mac within about six seconds, or be named.
 
 Send back: the output of steps 1 to 3, and one line for each other step. The output contains no serial number.

@@ -84,7 +84,8 @@ extension AppModel {
         if s.isActive, !s.glassesHold, let c = glassesState.trackingConflict { remarks.insert(c, at: 0) }
         return Look(phase: s.phase, glasses: s.glasses?.name, isGlassesSession: s.isGlassesSession, mayRecord: ScreenRecording.isAllowed && !s.needsScreenRecording,
                     isLidClosed: Lid.isClosed, isPaused: isPaused, settings: p.values, chip: p.chipTemperature, outputs: p.outputs, outputID: p.outputID, volume: p.volume,
-                    heldBecause: !s.isHeld ? nil : s.glassesHold || s.scene.canvas != nil ? "Anchor or Ultrawide is on in the glasses, so the picture stays flat." : "Without motion from the glasses the picture stays flat.", hasAgents: !companion.machines.isEmpty, remarks: remarks)
+                    heldBecause: !s.isHeld ? nil : s.glassesHold || s.scene.canvas != nil ? "Follow is not on in the glasses, so the picture stays flat. Choose it in their menu, without Ultrawide."
+                        : s.followsHead ? "You chose Follow in the glasses, so the monitor moves with your head. ⌃⌥R hangs it up again." : "Without motion from the glasses the picture stays flat.", hasAgents: !companion.machines.isEmpty, remarks: remarks)
     }
 }
 
