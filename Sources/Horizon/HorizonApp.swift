@@ -32,10 +32,11 @@ private struct MonitorCommands: Commands {
             Button("Stop") { model.stop() }.keyboardShortcut(".").disabled(!model.session.isActive)
             Button(model.isPaused ? "Show Picture" : "Pause") { model.run(.pause) }.keyboardShortcut("p").disabled(!model.session.isActive)
             Button("Recenter") { model.run(.recenter) }.keyboardShortcut("r").disabled(!model.session.isActive)
+            Button("Tidy Up") { model.tidyUp() }.keyboardShortcut("t").disabled(model.layout.placements.count < 2)
             Button("Quick Bar") { model.run(.bar) }.disabled(model.session.phase != .running || model.isPaused)
             Divider()
             Button("Add Monitor") { model.addMonitor() }.keyboardShortcut("n").disabled(model.layout.next == nil)
-            Button("Remove Monitor \(model.selected + 1)") { model.removeMonitor(model.selected) }.disabled(model.layout.placements.count < 2)
+            Button(model.selected.map { "Remove Monitor \($0 + 1)" } ?? "Remove Monitor") { if let slot = model.selected { model.removeMonitor(slot) } }.disabled(model.selected == nil || model.layout.placements.count < 2)
             Divider()
             ForEach(Array(model.layouts.enumerated()), id: \.element.id) { i, l in
                 let toggle = Toggle(l.name, isOn: Binding(get: { model.layout.id == l.id }, set: { _ in model.selectLayout(l.id) }))
@@ -66,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before any window exists, so nothing appears on screen.
         if let i = CommandLine.arguments.firstIndex(of: "--render-ui"), i + 1 < CommandLine.arguments.count {
             NSApp.setActivationPolicy(.prohibited)
-            do { try Drawings(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)).run(model) } catch { print(error); exit(1) }
+            do { try Drawings(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true), only: Array(CommandLine.arguments[(i + 2)...])).run(model) } catch { print(error); exit(1) }
             exit(0)
         }
     }

@@ -8,7 +8,9 @@ import SwiftUI
 @MainActor
 struct Drawings {
     let folder: URL
-    init(folder: URL) { self.folder = folder }
+    /// Only drawings whose names begin with one of these; none means all. Several runs with different ones may go side by side.
+    let only: [String]
+    init(folder: URL, only: [String] = []) { (self.folder, self.only) = (folder, only) }
 
     func run(_ model: AppModel?) throws {
         guard let model else { return }
@@ -63,7 +65,7 @@ struct Drawings {
         model.commit()
         try main(idle, "changed")
         model.saveCopy(named: "Writing")
-        model.selected = 1
+        model.choose(1)
         model.saveCopy(named: "Film evening")
         try main(on, "own-layouts")
         try main(on, "smallest", NSSize(width: 920, height: 640))
@@ -73,32 +75,38 @@ struct Drawings {
         // Bent and see-through, and the bar on a monitor.
         func bar(_ open: QuickControl?, _ name: String, _ look: Look, over: CGPoint? = nil) throws {
             let page = LinearGradient(colors: [.white, Color(white: 0.75), Color(white: 0.1)], startPoint: .leading, endPoint: .trailing)
-            try draw(QuickBarView(model: model, slot: 0, open: .constant(open), pointer: over).background(page), QuickBarView.size, "bar-" + name, look: look, model)
+            try draw(QuickBarView(model: model, open: .constant(open), pointer: over).background(page), QuickBarView.size, "bar-" + name, look: look, model)
         }
-        try bar(nil, "closed", on, over: CGPoint(x: 140, y: 40))
+        try bar(nil, "closed", on, over: CGPoint(x: 215, y: 26))
         for c in QuickControl.allCases where c.hasValue { try bar(c, c.rawValue, on) }
         var still = on
         still.heldBecause = "Anchor or Ultrawide is on in the glasses, so the picture stays flat."
         try bar(nil, "held", still)
         try bar(.transparency, "held-transparency", still)
+        model.choose(nil)
+        try bar(.size, "all-size", on)
+        model.choose(1)
+        model.setCurve(0.5, 1)
+        try bar(.curve, "one-curve", on)
+        try main(on, "one-curved")
+        model.choose(nil)
+        try main(on, "all-chosen")
+        try main(on, "smallest-all-chosen", NSSize(width: 920, height: 640))
+        model.setCurve(0, nil)
+        model.choose(0)
         try main(still, "held")
-        try draw(MenuPanel(model: model), nil, "menu-held", look: still, model)
         model.selectLayout(MonitorLayout.ultrawide.id)
         try main(on, "ultrawide-flat")
         try main(on, "smallest-ultrawide", NSSize(width: 920, height: 640))
         model.selectLayout(MonitorLayout.four.id)
-        model.setCurve(1)
+        model.setCurve(1, nil)
         model.setTransparency(0.3)
         try main(on, "four-curved")
         try main(on, "smallest-four-curved", NSSize(width: 920, height: 640))
         try bar(.curve, "curve-full", on)
-        model.setCurve(0)
+        model.setCurve(0, nil)
         model.setTransparency(0)
-        model.selectLayout(model.layouts.last!.id)
-
-        try draw(MenuPanel(model: model), nil, "menu-stopped", look: idle, model)
-        try draw(MenuPanel(model: model), nil, "menu-running", look: on, model)
-        try draw(MenuPanel(model: model), nil, "menu-glasses-missing", look: Look(), model)
+        try menus(model, idle, on, held: still)
         for pane in SettingsView.Pane.allCases { try draw(SettingsView.view(pane, model), NSSize(width: 580, height: 560), "settings-\(pane.rawValue)", look: on, model) }
         try draw(SettingsView.view(.glasses, model), NSSize(width: 580, height: 560), "settings-glasses-missing", look: Look(), model)
 
@@ -110,10 +118,85 @@ struct Drawings {
         c.encode(into: target, buffer: b, panels: f.panels, head: f.head, optics: f.optics, highlighted: f.highlighted, noteOpacity: 1)
         b.commit()
         b.waitUntilCompleted()
+        let noted = Compositor.image(from: target)
+        // The light on one that was just chosen, as the glasses show it.
+        model.choose(2)
+        let when = CACurrentMediaTime() + 0.5, lit = c.queue.makeCommandBuffer()!
+        _ = model.session.scene.frame(at: when - 0.4)
+        let g = model.session.scene.frame(at: when)
+        c.encode(into: target, buffer: lit, panels: g.panels, head: g.head, optics: g.optics, highlighted: nil)
+        lit.commit()
+        lit.waitUntilCompleted()
+        if let image = Compositor.image(from: target) { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("glasses-chosen.png")) }
         model.showsPreview = true
-        try main(Look(phase: .running), "preview", still: Compositor.image(from: target))
+        try main(Look(phase: .running), "preview", still: noted)
         model.showsPreview = false
         try checkUndo(model)
+    }
+
+    private func menus(_ model: AppModel, _ idle: Look, _ on: Look, held: Look) throws {
+        func menu(_ name: String, _ look: Look) throws { try draw(MenuPanel(model: model), nil, "menu-" + name, look: look, model) }
+        model.selectLayout(MonitorLayout.one.id)
+        model.choose(0)
+        try menu("off", idle)
+        try menu("one", on)
+        model.selectLayout(MonitorLayout.three.id)
+        model.choose(2)
+        model.set(.curve, to: 0.5)
+        try menu("three-one-chosen", on)
+        model.choose(0)
+        try menu("three-middle-chosen", on)
+        model.choose(nil)
+        try menu("three-all-chosen", on)
+        model.set(.curve, to: 0)
+        var l = on
+        l.isPaused = true
+        model.isPaused = true
+        try menu("paused", l)
+        model.isPaused = false
+        l = on
+        l.phase = .waitingForGlasses(until: 0)
+        l.glasses = nil
+        try menu("unplugged", l)
+        l.phase = .starting(.tracking)
+        try menu("starting", l)
+        try menu("held", held)
+        try menu("glasses-missing", Look(volume: 0.3))
+        try menu("permission-missing", Look(glasses: "XREAL 1S", mayRecord: false))
+        l = idle
+        l.phase = .failed("macOS did not answer in time.")
+        try menu("failed", l)
+        model.selectLayout(MonitorLayout.four.id)
+        model.choose(3)
+        try menu("four", on)
+        model.selectLayout(MonitorLayout.threeAndTop.id)
+        model.choose(nil)
+        try menu("three-and-top", on)
+        model.selectLayout(MonitorLayout.ultrawide.id)
+        model.choose(0)
+        model.set(.curve, to: model.mark(.curve)!)
+        try menu("ultrawide", on)
+        model.set(.curve, to: 0)
+
+        // As a hand leaves them, and put right.
+        for (name, yaws, pitches, sizes) in [("three", [1.6, -45.5, 47.5], [0.8, -2.4, 2.8], [41.1, 38.5, 42.5]), ("three-and-top", [0.8, -46, 43.6, 4.2], [-0.6, 1.8, -2.2, 27.5], [41.1, 42.6, 39.4, 40])] {
+            model.selectLayout(name == "three" ? MonitorLayout.three.id : MonitorLayout.threeAndTop.id)
+            model.choose(nil)
+            var crooked = model.layout
+            for i in crooked.placements.indices { crooked.placements[i] = crooked.placements[i].sized(sizes[i]); (crooked.placements[i].yaw, crooked.placements[i].pitch) = (yaws[i], pitches[i]) }
+            model.update(crooked)
+            model.commit()
+            model.forgetTidying()
+            try menu("tidy-\(name)-before", on)
+            model.tidyUp()
+            try menu("tidy-\(name)-after", on)
+            if name == "three" { model.tidyUp(); try menu("tidy-nothing", on) }
+            model.putLayoutBack()
+        }
+        model.forgetTidying()
+        for name in ["Reading", "Meetings", "Music", "A long name for an evening"] { model.saveCopy(named: name) }
+        try menu("many-layouts", on)
+        for id in model.layouts.map(\.id).suffix(4) { model.deleteLayout(id) }
     }
 
     private func draw(_ view: some View, _ size: NSSize?, _ name: String, look: Look, _ model: AppModel) throws {
@@ -122,6 +205,7 @@ struct Drawings {
     }
 
     private func draw(_ view: some View, _ size: NSSize?, _ name: String, hasTitleBar: Bool = false) throws {
+        guard only.isEmpty || only.contains(where: name.hasPrefix) else { return }
         let host = NSHostingView(rootView: view)
         let size = size ?? host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: hasTitleBar ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : .borderless, backing: .buffered, defer: false)

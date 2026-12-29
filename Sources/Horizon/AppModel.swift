@@ -49,23 +49,29 @@ final class AppModel {
     /// As the user made it, which is what is saved.
     private(set) var layout: MonitorLayout
     /// As it hangs: bent monitors that would touch move apart a little. While something is being changed it is `layout` itself.
-    var shown: MonitorLayout { isEditing ? layout : layout.hung(curve: curve) }
+    var shown: MonitorLayout { isEditing ? layout : layout.hung() }
     @ObservationIgnored private var isEditing = false
     /// What was there when a hand went down on a slider, so that monitors pushed aside come back when it goes back.
     @ObservationIgnored private var held: MonitorLayout?
-    /// 0 flat to 1 around the wearer, for all monitors. See `Curve`.
-    private(set) var curve = 0.0
     /// How much of the room shows through all monitors. See `Comfort.transparency`.
     private(set) var transparency = 0.0
-    /// Both as last saved.
-    @ObservationIgnored private var settled = (curve: 0.0, transparency: 0.0)
-    var selected = 0
+    /// As last saved.
+    @ObservationIgnored private var settledTransparency = 0.0
+    /// The monitor that Size, Curve and Height are for; nil means all of them. The window, the menu and the quick bar share it.
+    private(set) var selected: Int? = 0
+    /// The panel in the Mac's menu bar.
+    let menu = MenuWindow()
+    /// What the last Tidy up did, for as long as its button says so.
+    private(set) var tidying: Tidying?
+    enum Tidying { case done, nothing }
+    @ObservationIgnored private var tidyingEnds: Task<Void, Never>?
     /// The window shows what the glasses show instead of the map.
     var showsPreview = false
     /// Set only when drawing the interface to files.
     @ObservationIgnored var pretend: Look?
-    /// The main window's, so that Undo in the menu works.
-    @ObservationIgnored var undo: UndoManager?
+    /// The main window's once it has been open, so that Undo in the Edit menu works.
+    @ObservationIgnored var undo: UndoManager? = UndoManager() { didSet { canUndo = undo?.canUndo ?? false } }
+    private(set) var canUndo = false
     private(set) var saveProblem: String?
     private(set) var glassesState = GlassesControl.State()
     private(set) var refusedShortcuts = 0
@@ -116,9 +122,14 @@ final class AppModel {
         buttonActions = (defaults.dictionary(forKey: "buttonActions") as? [String: String] ?? [:]).compactMapValues(HorizonAction.init)
         session.sharp = sharp
         func kept(_ key: String, _ most: Double) -> Double { let v = defaults.double(forKey: key); return v.isFinite ? min(max(v, 0), most) : 0 }
-        settled = (kept("curve", 1), kept("transparency", Comfort.clearest))
-        (curve, transparency) = settled
-        session.scene.setCurve(curve)
+        settledTransparency = kept("transparency", Comfort.clearest)
+        transparency = settledTransparency
+        // Until 28 December 2026 one curve held for all monitors. It goes over to each of them, and is kept until that is written down.
+        if case let old = kept("curve", 1), old > 0 {
+            store.bendAll(old)
+            (layouts, layout) = (store.layouts, store.selected)
+            if (try? store.save()) != nil { defaults.removeObject(forKey: "curve") }
+        }
         session.scene.setTransparency(transparency)
         session.scene.enhancesText = enhancesText
         session.scene.rowCorrection = Double(rowCorrection)
@@ -141,6 +152,14 @@ final class AppModel {
         }
         session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveAllBack() }
         bar.attach(self)
+        // What is being used would move from under the pointer, since both hang on displays themselves.
+        session.waitsToArrange = { [bar, menu] in bar.isOpen || menu.isOpen }
+        for n in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: nil) { [weak self] _ in
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated { if let self, case let can = self.undo?.canUndo ?? false, can != self.canUndo { self.canUndo = can } }
+            }
+        }
         bar.onOpen = { [weak self] isOpen in
             let escape = HotKeys.Key(code: kVK_Escape, isBare: true)
             if isOpen { self?.hotKeys.add(escape) { [weak self] in self?.bar.close() } } else { self?.hotKeys.remove(escape) }
@@ -175,11 +194,31 @@ final class AppModel {
         store.select(id)
         (isEditing, held) = (false, nil)
         layout = store.selected
-        if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
+        keepSelection()
         session.apply(layout: shown)
         if session.isActive { registerHotKeys() }
         save()
     }
+
+    /// For drawings, which do not wait.
+    func forgetTidying() { tidying = nil }
+
+    // MARK: What is chosen
+
+    /// Lights its edge in the glasses for a moment, so that nobody has to count.
+    func choose(_ slot: Int?) {
+        selected = slot
+        session.scene.mark(slot.map { [$0] } ?? Set(layout.placements.map(\.slot)))
+        bar.touch()
+    }
+
+    /// All of them stay all of them; one that is gone gives way to the first.
+    private func keepSelection() {
+        if let slot = selected, !layout.placements.contains(where: { $0.slot == slot }) { selected = layout.placements.first?.slot }
+    }
+
+    /// Those chosen, as they hang.
+    var chosen: [Placement] { selected.map { slot in shown.placements.filter { $0.slot == slot } } ?? shown.placements }
 
     /// While dragging: the picture follows at once, the file is written at the end.
     func update(_ p: Placement) { var l = shown; if let i = l.placements.firstIndex(where: { $0.slot == p.slot }) { l.placements[i] = p; update(l) } }
@@ -201,16 +240,43 @@ final class AppModel {
         // A focused monitor hangs in front, where neither its size nor its height shows.
         if session.scene.trackingMode == .around, session.scene.focusedSlot == slot { session.scene.clearFocus() }
         change(&l.placements[i])
-        update(l.makingRoom(for: slot, curve: curve))
+        update(l.makingRoom(for: slot))
         bar.touch()
     }
 
-    func setCurve(_ v: Double) {
-        curve = min(max(v, 0), 1)
+    /// Changes all of them together, under a moving slider.
+    func adjustAll(_ change: (MonitorLayout) -> MonitorLayout) {
+        let start = held ?? shown
+        held = start
+        if session.scene.trackingMode == .around { session.scene.clearFocus() }
+        update(change(start))
+        bar.touch()
+    }
+
+    /// Bends one, or all. Only its curve is changed: how far its neighbours make way follows from that (`hung`), so flat again all is as before.
+    func setCurve(_ v: Double, _ slot: Int?) {
         (isEditing, held) = (false, nil)
-        session.scene.setCurve(curve)
+        for i in layout.placements.indices where slot == nil || layout.placements[i].slot == slot { layout.placements[i].curve = min(max(v, 0), 1) }
         if session.scene.layout != shown { session.apply(layout: shown, live: true) }
         bar.touch()
+    }
+
+    /// Puts right what hangs slightly off, and says so in a word when nothing does.
+    func tidyUp() {
+        let before = shown, tidy = before.tidied(), isTidy = tidy == before
+        if !isTidy {
+            if session.scene.trackingMode == .around { session.scene.clearFocus() }
+            layout.placements = tidy.placements
+            changed("Tidy up")
+        }
+        tidying = isTidy ? .nothing : .done
+        AccessibilityNotification.Announcement(isTidy ? "Nothing to tidy" : "Tidied").post()
+        bar.touch()
+        tidyingEnds?.cancel()
+        tidyingEnds = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { self?.tidying = nil }
+        }
     }
 
     func setTransparency(_ v: Double) {
@@ -219,21 +285,20 @@ final class AppModel {
         bar.touch()
     }
 
-    /// Saves both, as `commit` does the layout.
+    /// Saves it, as `commit` does the layout.
     func commitPicture(_ change: String) {
-        let before = settled
-        guard before != (curve, transparency) else { return }
-        settled = (curve, transparency)
-        defaults.set(curve, forKey: "curve")
+        let before = settledTransparency
+        guard before != transparency else { return }
+        settledTransparency = transparency
         defaults.set(transparency, forKey: "transparency")
         undo?.registerUndo(withTarget: self) { m in
             MainActor.assumeIsolated {
-                m.setCurve(before.curve)
-                m.setTransparency(before.transparency)
+                m.setTransparency(before)
                 m.commitPicture(change)
             }
         }
         undo?.setActionName(change)
+        canUndo = undo?.canUndo ?? false
     }
 
     func commit(_ change: String = "Change monitors") {
@@ -259,6 +324,7 @@ final class AppModel {
             }
         }
         undo.setActionName(change)
+        canUndo = undo.canUndo
     }
 
     func saveCopy(named name: String) {
@@ -296,7 +362,7 @@ final class AppModel {
         guard let p = layout.next else { return }
         layout.placements.append(p)
         changed("Add monitor")
-        selected = p.slot
+        choose(p.slot)
     }
 
     func removeMonitor(_ slot: Int) {
@@ -306,7 +372,7 @@ final class AppModel {
     }
 
     private func changed(_ what: String) {
-        if !layout.placements.contains(where: { $0.slot == selected }) { selected = layout.placements.first?.slot ?? 0 }
+        keepSelection()
         (isEditing, held) = (false, nil)
         session.apply(layout: shown)
         commit(what)
@@ -445,7 +511,7 @@ final class AppModel {
         if bar.isOpen { return bar.close() }
         guard session.phase == .running, !isPaused else { return }
         let slots = layout.placements.map(\.slot)
-        if let slot = [session.slotUnderPointer(), session.scene.focusedSlot, session.scene.gazedSlot(), selected].compactMap({ $0 }).first(where: slots.contains) { bar.show(on: slot) }
+        if let slot = [session.slotUnderPointer(), session.scene.focusedSlot, session.scene.gazedSlot(), selected].compactMap({ $0 }).first(where: slots.contains) { selected = slot; bar.show(on: slot) }
     }
 
     static let standardLead = 12.0
