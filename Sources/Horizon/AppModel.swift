@@ -146,6 +146,7 @@ final class AppModel {
         if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
         session.onEnded = { [weak self] in self?.sessionEnded() }
         borrowed = Borrowed(panel)
+        borrowed.onFollow = { [weak self] in self?.session.followsHead = $0 }
         session.onTick = { [weak self] now in
             guard let self else { return }
             self.borrowed.tick(away: self.session.isAway, at: now)
@@ -461,6 +462,8 @@ final class AppModel {
         panel.update(s)
         // Only when it is another one: using it starts the prediction of the head over.
         if let c = s.calibration, c != calibration { calibration = c; session.use(c) }
+        // Also while the glasses are unplugged, or they would come back in Anchor for a moment.
+        if session.isActive, session.phase != .stopping { borrowed.track(session.wantsToTrack, s) }
         tellWhoHolds()
         if isNew { applyButtons() }
     }

@@ -41,7 +41,7 @@ final class DisplaySpike {
         // The same steps as Session.perform, so that what is measured here is what the app does.
         let mayRecord = ScreenRecording.isAllowed
         if mayRecord { Task { _ = try? await SCShareable.content() } }
-        try await monitors.create((0..<count).map { .init(slot: $0, resolution: .standard, sharp: hiDPI) }, tuning: tuning)
+        try await monitors.create((0..<count).map { .init(slot: $0, resolution: .standard, sharp: hiDPI) }, tuning: tuning, limit: 4.5)
         mark("created")
         let early = mayRecord && tuning.earlyContent > 0 ? Task { try await SCShareable.content() } : nil
         try await Displays.waitUntilQuiet(tuning.listedQuiet, limit: 1000, poll: tuning.poll)

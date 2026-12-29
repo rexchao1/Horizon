@@ -1,3 +1,4 @@
+import Foundation
 import HorizonGlasses
 
 /// Decides when Horizon changes the glasses' settings by itself: the tint while the wearer looks at the Mac, the brightness
@@ -10,7 +11,10 @@ final class Borrowed {
     private var isAway = false, turned = 0.0, lastTint = -Double.infinity, next = 0.0
     var runsCool = false
     /// The glasses were seen in Follow, and then the wearer switched them to Anchor.
-    private var followed = false, theirs = false
+    private var followed = false, theirs = false, isBack = false
+    private var askedMode = 0.0, triesMode = 0
+    /// The wearer switched to Anchor and from there to Follow, or away from it again.
+    var onFollow: (Bool) -> Void = { _ in }
 
     init(_ panel: GlassesPanel) { self.panel = panel }
 
@@ -35,26 +39,36 @@ final class Borrowed {
 
     private func noticeLosses() {
         guard panel.losses != losses else { return }
-        (losses, asked, followed) = (panel.losses, [], false)
+        (losses, asked, followed, triesMode) = (panel.losses, [], false, 0)
+        // What they come back in is not a choice of the wearer.
+        isBack = true
     }
 
     /// In Anchor the glasses turn the picture against the head too, so everything would turn twice and end at the edge of their screen. So Follow,
     /// and their screen as large as the view: smaller it has a black border, larger its edges are cut off. A press of theirs back to
     /// Anchor stands; `Session` then leaves the holding to them.
-    func track(_ wanted: Bool, _ s: GlassesControl.State) {
+    func track(_ wanted: Bool, _ s: GlassesControl.State, at now: Double = ProcessInfo.processInfo.systemUptime) {
         noticeLosses()
-        // Ultrawide needs their Anchor, and leaves them in it.
+        // Ultrawide needs their Anchor, so that is given back too, and it leaves them in it.
         guard wanted, s.isUltrawide != true else {
             giveBack(.screenSize)
-            if !wanted { giveBack(.spaceMode) }
-            asked.remove(.spaceMode)
-            (followed, theirs) = (false, false)
+            giveBack(.spaceMode)
+            (followed, theirs, triesMode) = (false, false, 0)
             return
         }
         let mode = s.settings[.spaceMode]
-        if mode == 1 { (followed, theirs) = (true, false) } else if mode != nil, followed { theirs = true }
+        if mode == 1 {
+            if theirs, !isBack { onFollow(true) }
+            (followed, theirs) = (true, false)
+        } else if mode != nil, followed, !theirs {
+            theirs = true
+            onFollow(false)
+        }
+        if mode != nil { isBack = false }
         if theirs { return giveBack(.screenSize) }
-        if !asked.contains(.spaceMode) { borrow(.spaceMode, 1) }
+        // Refused once, they may still take it later. Without it one flat monitor would be all there is.
+        if mode != nil, mode != 1, asked.contains(.spaceMode), triesMode < 4, now - askedMode > 5 { asked.remove(.spaceMode) }
+        if !asked.contains(.spaceMode) { (askedMode, triesMode) = (now, triesMode + 1); borrow(.spaceMode, 1) }
         if mode != 0, !asked.contains(.screenSize), panel.values[.screenSize] != nil { borrow(.screenSize, 100) }
     }
 
@@ -65,7 +79,7 @@ final class Borrowed {
     func giveAllBack() {
         giveBackComfort()
         for s in asked { giveBack(s) }
-        (followed, theirs) = (false, false)
+        (followed, theirs, triesMode) = (false, false, 0)
     }
     /// While the picture is still fading out: the glasses must not begin to turn it as well.
     func giveBackComfort() {

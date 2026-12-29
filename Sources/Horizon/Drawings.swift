@@ -80,7 +80,7 @@ struct Drawings {
         try bar(nil, "closed", on, over: CGPoint(x: 215, y: 26))
         for c in QuickControl.allCases where c.hasValue { try bar(c, c.rawValue, on) }
         var still = on
-        still.heldBecause = "Anchor or Ultrawide is on in the glasses, so the picture stays flat."
+        still.heldBecause = "Follow is not on in the glasses, so the picture stays flat. Choose it in their menu, without Ultrawide."
         try bar(nil, "held", still)
         try bar(.transparency, "held-transparency", still)
         model.choose(nil)

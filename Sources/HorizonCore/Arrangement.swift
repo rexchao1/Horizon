@@ -19,7 +19,11 @@ public enum Arrangement {
 
     /// Without `main` the Mac's lid is closed, and the monitor nearest to straight ahead becomes the main display.
     public static func plan(placements: [Placement], main: CGRect?, others: [CGRect] = [], glasses: CGSize? = nil) -> Plan {
-        guard !placements.isEmpty else { return Plan(origins: [:], glasses: nil) }
+        guard !placements.isEmpty else {
+            // Also without any monitor: macOS would put the glasses above the Mac's screen, and the pointer and windows would go there unseen.
+            let there = (main.map { [$0] } ?? []) + others
+            return Plan(origins: [:], glasses: glasses.flatMap { _ in parked(there) })
+        }
         // Monitors within half a monitor's height of each other share a row; lowest first.
         var rows: [[Placement]] = []
         for p in placements.sorted(by: { ($0.pitch, $0.yaw) < ($1.pitch, $1.yaw) }) {
@@ -68,11 +72,11 @@ public enum Arrangement {
             origins = origins.mapValues { CGPoint(x: $0.x - o.x, y: $0.y - o.y) }
             rects = placements.map { CGRect(origin: origins[$0.slot]!, size: size($0)) }
         }
-        let parked = glasses.map { _ -> CGPoint in
-            let bottom = rects.map(\.maxY).max()!
-            let corner = rects.filter { $0.maxY == bottom }.max { $0.maxX < $1.maxX }!
-            return CGPoint(x: corner.maxX, y: corner.maxY)
-        }
-        return Plan(origins: origins, glasses: parked)
+        return Plan(origins: origins, glasses: glasses.flatMap { _ in parked(rects) })
+    }
+
+    private static func parked(_ rects: [CGRect]) -> CGPoint? {
+        guard let bottom = rects.map(\.maxY).max(), let corner = rects.filter({ $0.maxY == bottom }).max(by: { $0.maxX < $1.maxX }) else { return nil }
+        return CGPoint(x: corner.maxX, y: corner.maxY)
     }
 }
