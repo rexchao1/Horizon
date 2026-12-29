@@ -8,6 +8,9 @@
 - `scripts/eval.sh`: run without arguments to read how the app judges itself, on the real glasses or on simulated ones
   (`horizon-probe simulate-glasses`), with nobody wearing them. Use it before asking someone to look.
 
+- `scripts/load.sh`: run without arguments to read how GPU time, processor and energy are measured live, by process and without a password.
+  `horizon-probe work` does it offscreen. Use them before and after a change to drawing or capture.
+
 - `scripts/check-ui.sh`: run without arguments to read how the interface is clicked, dragged and typed in by a script, on simulated glasses.
   Use it after changing a view. Only with permission to use this Mac's displays and mouse.
 

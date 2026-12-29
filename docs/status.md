@@ -70,6 +70,19 @@ Text enhancement, offscreen, 11 to 14 pt at the standard size, under the recorde
 Two monitors in view at 120 pictures a second: 1.13 ms of GPU time, before 1.56. The 99th percentile was 1.2 on a quiet Mac, before 2.6;
 with other work on the Mac it ran from 1.5 to 4.8, and from 2.1 to 4.2 for the plain picture. Under 3 is therefore **not proven** on a busy Mac. A monitor's edge flickers by 0.5% of white, before 1.0.
 
+Less GPU work, 28 December, **offscreen only** (`horizon-probe work`, recorded head, 2×, 120 pictures a second, "changing" is 60 new pictures a second on every monitor of the layout). Two runs
+each, on a Mac in use. Drawn pictures are the same to the byte, on time and late; `text`, `slices` and `steadiness` print the same as before:
+
+| | GPU time a second, before | Now | One picture at full speed, before | Now |
+| --- | --- | --- | --- | --- |
+| One monitor: still; changing | 162 to 173; 176 to 184 ms | 161 to 167; 144 to 156 ms | 0.26 ms | 0.25 ms |
+| Three, two in view | 174 to 184; 221 to 256 | 165 to 170; 144 to 149 | 0.29 | 0.26 |
+| Four in view | 180; 265 to 287 | 139 to 168; 151 to 153 | 0.29 | 0.24 |
+| Each captured picture | | | 0.27 | 0 |
+
+GPU energy with four changing: about 0.60 W, now 0.41, over the Mac at rest. Memory of the measuring tool 572 MB, now 496. **Not known**: macOS's own share (WindowServer, `replayd`),
+which `scripts/load.sh` measures; that script ran only against a stand-in for the app.
+
 Curve, offscreen, small light text at 2×, someone turned to the monitor's right edge (`horizon-probe text --curved`). The middle is the same at every curve
 (sharpness 93%, error 2.3%, flicker 2.90%). Letters are against those in the middle, flicker is in a slow pan:
 
@@ -85,7 +98,7 @@ rewrites one in use. It gave 579 MB for the old code, so it can be trusted to a 
 
 | | Before | Now |
 | --- | --- | --- |
-| Our pictures, eight | 390 MB, full size with smaller levels | 101 MB, half size and below |
+| Our pictures, eight | 390 MB, full size with smaller levels | 101 MB, half size and below; since then only for monitors drawn from them |
 | Driver's own working memory | 160 MB; 64 MB more once a process mixes render and copy work | 88 MB, render work only |
 | Offscreen target | 9 MB | 9 MB |
 | Everything else | 20 MB | 32 MB |

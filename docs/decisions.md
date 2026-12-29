@@ -96,7 +96,8 @@ What keeps monitors still, each found missing on the glasses once:
   - One place for each refresh, changing halfway between two. On time Core Animation changes no byte (`PlacedTests`), so text is as sharp as before. One refresh late it is filtered
     once more: sharpness 77% instead of 93, for that refresh.
   - The margin: one refresh late the picture moves by 38 pixels at most in Rex's recording, two 81, three 119 (99.9th percentile 31, 67, 98). It never moves by more than the margin, so its
-    edge stays out of view; in faster turns the monitors then lag instead. It costs 0.13 ms of GPU time with two monitors, 1.17 to 1.30.
+    edge stays out of view; in faster turns the monitors then lag instead. Only the part a picture's own path can bring into view is drawn (`PicturePath.seen`), the rest
+    stays black: on Rex's recording 104% of the view instead of 128%. The drawable keeps its size.
   - Two refreshes at full pace, then slower, at rest after five: a stalled hand-over must not let the picture run away.
   - `ScanOut` stays in Metal, for the refresh the picture is meant for. Moved on, a picture keeps that lean, which is right as long as the pace is about the same.
   - The prediction's filters were tried again for this delay (1 to 4 ms for the rate, 1.5 to 10 for its change): none better by more than 3%, so they stay.
@@ -136,6 +137,19 @@ acceleration, which costs them 1.07 to 1.56 pixels in the second half. No code w
 
 Recentring moves the layout, never the sensor's calibration. After Start the monitors stay in front of the head until it rests, because Start
 is pressed while looking down at the Mac.
+
+### GPU work
+
+Judge with `horizon-probe work` offscreen and `scripts/load.sh` live. A picture takes 0.23 to 0.26 ms at the GPU's full speed and about 1 ms at 120 a second, because
+the GPU slows down when it has little to do: compare only times taken at the same pace.
+
+- **Smaller levels of a monitor's picture are made only when it is drawn from them** (more than 3 of its pixels to one of the glasses', or text enhancement off). Made for every captured
+  picture they cost 0.27 ms each, as much as drawing the whole view, and nobody read them.
+- **Tried and dropped**: half-precision filtering, 0 to 5%. A map of evenly coloured 8 × 8 squares, so that empty parts of a page need one sample instead of 16: exact, 15% less for a still
+  editor page, but 7% more for dense text and 0.13 ms for each captured picture, so with monitors changing it costs more than it saves.
+- **Not done, because it could be seen**: leaving out pictures when the head moved less than half a pixel (17% of refreshes; today's sixth of a pixel leaves out 2%), which adds steps to a still
+  head's 0.3 pixels of shake; letting Core Animation move the last picture instead, which filters text twice (sharpness 77% instead of 93).
+- What is left is the filter, about 0.1 of the 0.25 ms, and colouring and storing 2.3 million pixels. Less of either means softer text.
 
 ## 2. Parts of Pocket XR on our own core, not a fork
 
