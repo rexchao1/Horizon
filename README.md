@@ -6,8 +6,18 @@ Horizon adds up to four virtual monitors to this Mac, 1920 × 1200 by default, a
 your head. They are ordinary macOS displays: windows, Spaces, the keyboard and the mouse work as usual, and the
 MacBook's own screen stays on. When Horizon stops, they are gone and your displays are as before.
 
-**What is proven and what is not:** [docs/status.md](docs/status.md). Nothing has been tested on the glasses themselves yet;
-[docs/hardware-test.md](docs/hardware-test.md) is the list for that.
+<img src="docs/menu.png" width="400" alt="Horizon's menu: a map of three monitors that can be dragged, with size, curve and brightness below">
+
+**This is an early version.** It has been worn on one pair of XREAL 1S (firmware 1.8.1) and one Mac. Other glasses are untested.
+It uses private macOS interfaces to make the monitors, so a macOS update may break it. Save your work before you try it, and read [Stop](#stop) first.
+
+Known problems:
+
+- macOS may ask on the Mac's screen what to do with a new monitor, and keeps it off until you choose to extend.
+- Mission Control was once left showing after Horizon had quit. The cause is not known.
+- The newest changes around Ultrawide, Anchor and Follow have only run on simulated glasses.
+
+[docs/status.md](docs/status.md) says in detail what is proven and what is not.
 
 ## Build and open
 
@@ -51,7 +61,7 @@ Never what is on screen, window titles, apps, keys typed, or the glasses' serial
 
 ## What to expect from the glasses
 
-They show 52° corner to corner, about 45° × 29°. That is one 1920 × 1200 monitor at a time with sharp text, not four:
+The pair measured shows 49° corner to corner, about 42° × 27°. That is one 1920 × 1200 monitor at a time with sharp text, not four:
 the others are there when you turn your head. Seeing more of them at once makes the text smaller than the glasses can draw.
 
 ## Optional extras, all off at first
@@ -64,10 +74,12 @@ the others are there when you turn your head. Seeing more of them at once makes 
 
 ## Tests
 
-`scripts/test.sh` runs every test in about ten seconds, needs no hardware and changes nothing. `scripts/check-displays.sh` is the live check: it adds real monitors for
+`scripts/test.sh` runs every test in about half a minute, needs no hardware and changes nothing. `scripts/check-displays.sh` is the live check: it adds real monitors for
 about a minute, so do not use the Mac meanwhile.
 
 ## Licence
 
 GPL-3.0, because Horizon adapts parts of Pocket XR for Mac. See [ThirdParty/README.md](ThirdParty/README.md) for credits and
 what that means for selling it.
+
+Not affiliated with or endorsed by XREAL or Apple.

@@ -15,5 +15,5 @@ Horizon as a whole is **GPL-3.0** (see `../LICENSE`), because it adapts parts of
 | [PCSX2](https://github.com/PCSX2/pcsx2) `8f1524e` | GPL-3.0+ | Idea only: GPU work nobody sees, so that the GPU is awake for what matters. |
 | [AR Workspace Manager for XREAL](https://github.com/dripster82/ar_workspace_manager_for_xreal) | PolyForm Noncommercial | **No code.** It was read, and its published findings informed design. Its licence cannot be combined with GPL-3.0 in one distributed app, so do not copy from it. |
 
-Personal use is unrestricted. If Horizon is ever given to anyone else, its full source must be offered to them under GPL-3.0.
+Whoever gives Horizon to someone else must offer them its full source under GPL-3.0.
 Selling it is allowed; keeping it closed is not, unless every adapted file is replaced or Pocket XR's authors agree otherwise.
