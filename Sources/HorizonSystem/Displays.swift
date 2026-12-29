@@ -262,7 +262,7 @@ public final class ArrangementKeeper {
     public func watch(while goesOn: () -> Bool, isBusy: () -> Bool = { false }, again: () async throws -> Void) async throws {
         last = max(last, CACurrentMediaTime())
         while CACurrentMediaTime() < last + tuning.watch / 1000, goesOn() {
-            if !isBusy(), look() == .arrangeAgain { try await again() }
+            if isBusy() { last = CACurrentMediaTime() } else if look() == .arrangeAgain { try await again() }
             try await Task.sleep(for: .milliseconds(50))
         }
     }

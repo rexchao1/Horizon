@@ -37,6 +37,14 @@ final class PictureDesk: @unchecked Sendable {
     func forget(except slots: Set<Int>) { lock.withLock { desks = desks.filter { slots.contains($0.key) } } }
 
     var isWaiting: Bool { lock.withLock { desks.values.contains { $0.waiting != nil } } }
+    /// For `Session.state`.
+    var waits: String {
+        lock.withLock {
+            desks.sorted { $0.key < $1.key }.compactMap { slot, d in
+                d.waiting.map { "\(slot + 1)\($0.isNew ? " new" : "") for \($0.size.map { "\($0.0)x\($0.1)" } ?? "a size")\($0.picture == nil ? "" : ", has a picture")\($0.proof == nil ? "" : ", asked")" }
+            }.joined(separator: "; ")
+        }
+    }
     func brightness(of slot: Int) -> Double? { lock.withLock { desks[slot]?.key }.flatMap(compositor.brightness) }
     func isLive(_ slot: Int) -> Bool { lock.withLock { desks[slot].map { $0.waiting == nil } ?? false } }
 
@@ -45,7 +53,7 @@ final class PictureDesk: @unchecked Sendable {
         lock.withLock {
             let old = desks[slot]
             // What was asked is still to be answered: macOS may change a monitor's size in the middle of that, and a wrong picture would stay for good.
-            desks[slot] = Desk(key: old?.key ?? slot, waiting: Waiting(since: CACurrentMediaTime(), isNew: isNew || old?.waiting?.isNew == true, proof: old?.waiting?.proof))
+            desks[slot] = Desk(key: old?.key ?? slot, waiting: Waiting(since: CACurrentMediaTime(), isNew: isNew, proof: old?.waiting?.proof))
         }
     }
 

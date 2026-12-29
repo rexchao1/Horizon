@@ -27,8 +27,9 @@ final class Session {
     @ObservationIgnored private var refusedArrangements = 0
     @ObservationIgnored private var nextArrangement: CFTimeInterval = 0
     @ObservationIgnored private var toldRefusal: String?
-    /// The Mac slept: whatever macOS did to the displays meanwhile was not the user.
-    @ObservationIgnored private var hasWoken = false
+    /// The Mac slept, or a display came or went: whatever macOS did to the monitors meanwhile was not the user.
+    @ObservationIgnored private var hasReason = false
+    @ObservationIgnored private var arrangedBeside: Set<CGDirectDisplayID> = []
     /// macOS keeps a monitor off, and when the wearer is told next.
     @ObservationIgnored private var nextWaitingNote: CFTimeInterval?
     @ObservationIgnored private var strays = Strays()
@@ -151,7 +152,7 @@ final class Session {
     /// For an evaluation that waits in vain.
     var state: String {
         "\(phase), glasses \(glasses.map { "\($0.id) \($0.pixelsWide)x\($0.pixelsHigh)" } ?? "none"), window \(window.map(\.state) ?? "none"), mode \(scene.trackingMode)"
-            + "\(resizing != nil ? ", resizing" : "")\(resuming != nil ? ", resuming" : "")\(switches > 0 ? ", switching" : ""), waiting \(scene.waiting.sorted()) \(desk.isWaiting)"
+            + "\(resizing != nil ? ", resizing" : "")\(resuming != nil ? ", resuming" : "")\(switches > 0 ? ", switching" : ""), waiting \(scene.waiting.sorted()) [\(desk.waits)]"
             + ", monitors \(monitors.ids.keys.sorted()), arranged \(arranged == resolutions), motion \(pose.isReady) \(Int(min(pose.age, 99) * 1000)) ms, advice \(advice ?? "none")"
     }
 
@@ -173,7 +174,7 @@ final class Session {
         windowAdvice = nil
         lostSince = nil
         refusedMonitors = nil
-        (refusedArrangements, nextArrangement, toldRefusal, hasWoken) = (0, 0, nil, false)
+        (refusedArrangements, nextArrangement, toldRefusal, hasReason) = (0, 0, nil, false)
         nextWaitingNote = nil
         strays = Strays()
         attempts = [:]
@@ -488,6 +489,7 @@ final class Session {
         changedDisplays = true
         arranged = resolutions
         arrangedAround = ownDisplays
+        arrangedBeside = Set(Displays.online()).subtracting(ours)
         arrangedFor = placements
         arrangedPlan = plan
         arrangedCool = runsCool
@@ -1144,6 +1146,9 @@ final class Session {
         if let w = window {
             if !Displays.online().contains(w.displayID) { closeWindow() } else if let s = Displays.screen(for: w.displayID) { w.cover(s) }
         }
+        // Also when it is gone again by the time of the check below: macOS may have put the monitors back to their first size.
+        let others = Set(Displays.online()).subtracting(monitors.everyID)
+        if others != arrangedBeside, window != nil || !isGlassesSession { hasReason = true }
         displayCheck?.cancel()
         // macOS sends several of these for one change.
         displayCheck = Task { [weak self] in
@@ -1151,8 +1156,8 @@ final class Session {
             guard let self, !Task.isCancelled else { return }
             // The lid was opened or closed, or a screen came or went: the monitors belong around what there is now.
             let own = self.ownDisplays
-            if self.phase == .running, own != self.arrangedAround || self.hasWoken && !self.keeper.isAsPlanned { self.arranged = [:] }
-            self.hasWoken = false
+            if self.phase == .running, own != self.arrangedAround || self.hasReason && !self.keeper.isAsPlanned { self.arranged = [:] }
+            self.hasReason = false
             let had = self.glasses
             self.refreshGlasses()
             // Still there, only without its name for a moment.
@@ -1173,7 +1178,7 @@ final class Session {
         guard phase == .running else { return }
         attempts = [:]
         nextAttempt = [:]
-        hasWoken = true
+        hasReason = true
         displaysChanged()
     }
 

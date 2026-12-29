@@ -24,7 +24,7 @@ final class SimMac: StandInMac {
         var listed: Double, known: Double
         var terminated: (() -> Void)?
         /// What is on it, as a grey, and the marker over it.
-        var grey = 0.0, drawn: Double, marker: [Int]? = nil
+        var grey = 0.0, repaints = 0, drawn: Double, marker: [Int]? = nil
     }
     final class Made: VirtualScreen {
         let displayID: CGDirectDisplayID, createSeconds = 0.2, applySeconds = 0.05
@@ -145,6 +145,7 @@ final class SimMac: StandInMac {
 
     private func take(_ m: ModeOffer, _ i: Int) {
         displays[i].mode = m
+        displays[i].repaints += 1
         displays[i].bounds.size = CGSize(width: m.width, height: m.height)
     }
 
@@ -315,7 +316,7 @@ final class SimMac: StandInMac {
             defer { send(s) }
             guard let i = index(s.of) else { return }
             let d = displays[i], isDrawn = d.drawn <= clock.now, p = s.pixels()
-            let what = [p.0, p.1, isDrawn ? Int(d.grey * 255) : 0] + (d.marker ?? [])
+            let what = [p.0, p.1, d.repaints, isDrawn ? Int(d.grey * 255) : 0] + (d.marker ?? [])
             guard what != s.last else { return }
             (s.last, s.sent) = (what, s.sent + 1)
             s.onFrame(Pictures.make(p, isDrawn ? d.grey : 0, d.marker))

@@ -132,13 +132,29 @@ final class SimWorld: RobotWorld {
         glasses.turn(s, to: v)
         theirs[s] = v
     }
+    private func turnMode(_ n: Int) {
+        // Away from Horizon's Follow and back to it before Horizon has looked: nobody can tell.
+        if n == 1, model.glassesState.borrowed[.spaceMode] != nil { isUncertain = true }
+        turn(Self.mode, Float(n))
+    }
     private func again(wide: Bool) {
         mac.unplug()
         clock.after(1.5) { [self] in mac.plug(wide: wide, mirrored: false) }
     }
     private var isWide: Bool { glasses.value(Self.ultrawide) == 1 || glasses.value(Self.stereo) == 1 }
 
+    /// What was chosen in Horizon a moment before the glasses stopped listening may or may not have reached them.
+    private var justSet: [Int: Double] = [:]
+    private static let interrupts: Set<RobotStep.Kind> = [.unplug, .dropLink, .silent, .refuse, .quit, .kill, .ultrawide, .stereo, .sleep, .unnamed]
+    /// Cables and lids take their time, however fast someone is.
+    private static let slow: Set<RobotStep.Kind> = [.unplug, .plug, .plugMirrored, .lid, .beside]
+
     func perform(_ s: RobotStep) async {
+        if Self.interrupts.contains(s.kind) { for (id, at) in justSet where clock.now - at < 5 { theirs[id] = nil } }
+        if Self.slow.contains(s.kind) { await pause(0.3) }
+        await act(s)
+    }
+    private func act(_ s: RobotStep) async {
         let n = s.n
         switch s.kind {
         case .brightness, .tint:
@@ -146,6 +162,7 @@ final class SimWorld: RobotWorld {
             guard model.panel.values[s.kind == .tint ? .tint : .brightness] != nil, !isSilent, !isRefusing, mac.glasses != nil, isLinked else { return }
             _ = RobotHands.perform(s, model)
             theirs[id] = Float(n)
+            justSet[id] = clock.now
         case .quit:
             await model.quit()
             await replace()
@@ -153,9 +170,7 @@ final class SimWorld: RobotWorld {
         case .menu: model.menu.pretends = n == 1
         case .mode:
             guard mac.glasses != nil else { return }
-            // Away from Horizon's Follow and back to it before Horizon has looked: nobody can tell.
-            if n == 1, model.glassesState.borrowed[.spaceMode] != nil { isUncertain = true }
-            turn(Self.mode, Float(n))
+            turnMode(n)
         case .ultrawide:
             guard mac.glasses != nil, glasses.value(Self.ultrawide) != Float(n) else { return }
             turn(Self.ultrawide, Float(n))
@@ -174,7 +189,7 @@ final class SimWorld: RobotWorld {
             await pause(0.1)
             glasses.press(UInt8(n), down: false)
             // One of theirs switches between Follow and Anchor, as long as they handle it themselves.
-            if n == 1, glasses.sceneModes.last ?? 0 == 0 { turn(Self.mode, glasses.value(Self.mode) == 1 ? 0 : 1) }
+            if n == 1, glasses.sceneModes.last ?? 0 == 0 { turnMode(glasses.value(Self.mode) == 1 ? 0 : 1) }
         case .unplug: mac.unplug(); glasses.drop()
         case .plug, .plugMirrored: mac.plug(wide: isWide, mirrored: s.kind == .plugMirrored)
         case .dropLink:
@@ -182,7 +197,9 @@ final class SimWorld: RobotWorld {
             glasses.drop()
             clock.after(2) { [self] in isLinked = true }
         case .silent: isSilent = true; glasses.hush(.silent)
-        case .refuse: isRefusing = true; line.isRefusing = true; glasses.hush(.refuse)
+        case .refuse:
+            if model.glassesState.settings[.spaceMode] == nil { line.wasUnnamed = true }
+            isRefusing = true; line.isRefusing = true; glasses.hush(.refuse)
         case .slow: glasses.delay = Double(n) / 1000
         case .answers: (isSilent, isRefusing, line.isRefusing) = (false, false, false); glasses.hush(nil); glasses.delay = 0.002
         case .noMotion: mac.hasMotion = false
