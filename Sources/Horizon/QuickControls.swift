@@ -30,7 +30,7 @@ enum QuickControl: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .recenter: "Brings the monitors to where you look"
-        case .tidy: "Straightens what hangs slightly off: rows, gaps and sizes. What is clearly different stays."
+        case .tidy: "Hangs everything straight, evenly spaced and around you. What is beside or above what stays so."
         case .transparency: "How much of the room shows through all monitors"
         case .size: "How large it looks. At the mark it just fits in your view, where text is sharpest."
         case .height: "How high it hangs"

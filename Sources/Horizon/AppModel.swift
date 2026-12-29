@@ -261,7 +261,7 @@ final class AppModel {
         bar.touch()
     }
 
-    /// Puts right what hangs slightly off, and says so in a word when nothing does.
+    /// Hangs everything neatly, and says so in a word when it already does.
     func tidyUp() {
         let before = shown, tidy = before.tidied(), isTidy = tidy == before
         if !isTidy {

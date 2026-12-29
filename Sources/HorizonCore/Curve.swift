@@ -187,7 +187,18 @@ extension Placement {
     func covers(_ o: Placement) -> Bool {
         guard abs(yaw - o.yaw) < footprint.halfWidth + o.footprint.halfWidth - 1e-6 else { return false }
         if let free = pitch > o.pitch ? clearance(over: o) : o.clearance(over: self) { return free < -1e-6 }
-        return footprint.overlaps(o.footprint)
+        return footprint.overlaps(o.footprint) || cornersMeet(o)
+    }
+
+    /// Neither above nor beside each other: a corner of one may still reach over the slanting side of the other, high up and bent.
+    func cornersMeet(_ o: Placement) -> Bool {
+        let a = panel, b = o.panel
+        return a.corners.contains { b.hit($0) != nil } || b.corners.contains { a.hit($0) != nil }
+    }
+    private var panel: PanelState {
+        var p = PanelState(slot: slot, orientation: Angles.orientation(yawDegrees: yaw, pitchDegrees: pitch), distance: distance, width: width, brightness: 1, aspect: shape.aspect)
+        p.curve = curve
+        return p
     }
 }
 
