@@ -29,6 +29,8 @@ case "imu": imu()
 case "control": control()
 case "calibration": calibration()
 case "freshness": try Freshness.main()
+case "work": try Work.main()
+case "load": Load.main()
 case "steadiness": try Steadiness.main(arguments.count > 1 ? arguments[1] : "")
 case "slices": try Slices.main(arguments.count > 1 ? arguments[1] : "")
 case "hand-over": try MainActor.assumeIsolated { try HandOver.main() }
@@ -54,6 +56,8 @@ default:
     print("""
     horizon-probe inspect                      What this Mac sees. Reads only.
     horizon-probe bench                        Offscreen GPU cost of four monitors. Changes nothing.
+    horizon-probe work [--full-only]           Where the GPU's work goes, for one to four monitors under recorded motion. Offscreen, half a minute.
+    horizon-probe load [--seconds N]           GPU time, processor and energy by process, right now. No password; reads only.
     horizon-probe render --out DIR             Stills of what the glasses would show. Changes nothing.
     horizon-probe text --out DIR               How sharp text is on a turned monitor. Changes nothing.
     horizon-probe replay --file STREAM         Runs a recorded motion stream through the tracker.
