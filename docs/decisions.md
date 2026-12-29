@@ -50,6 +50,15 @@ What keeps monitors still, each found missing on the glasses once:
   | `HORIZON_REALTIME=1` | Real-time thread, `mach_wait_until` | `Thread.sleep` wakes 0.9 to 2 ms late, a real-time thread 0.01 to 0.02 |
   | `HORIZON_TIMED=1` | `present(at:)` the refresh | Would allow an early start without tearing, if macOS heeds it with sync off |
 
+  **Compared on the 1S, 28 December, 20 s each, none reaches 1%.** Late in the first and second 10 s, one monitor, still screens: as always 7.9 and 8.5%, DIRECT 8.4 and 7.0,
+  WARM 6.0 and 4.6, REALTIME 9.0 and 10.8, WARM with REALTIME 6.0 and 5.6. TIMED: 100%, 24 to 28 ms. Not tried in the app: `DIRECT=sync`.
+  - **macOS never passes the picture straight on while Horizon records**: the recording dot (`StatusIndicator`, above the shielding level) lies on every display.
+    It is a privacy sign: do not hide it without Rex's word. It is also not the cause: in a bare test window that did go straight, 8 to 16% came late,
+    and with display sync every picture came 2 refreshes after its own (3 while recording).
+  - **What makes pictures late is other work of WindowServer, above all on the Mac's own screen.** Bare window: 8 to 17% late with a still screen, 78 to 88%
+    with a moving 1000 x 600 window there, 46% with that screen at 60 Hz. In the app: monitors scrolling 10 to 15%, something moving on the Mac's screen
+    22% as always and 29% with WARM and REALTIME. So judge with `busy=1` and with motion on the Mac's screen; a still Mac flatters.
+
   `scripts/eval.sh` prints the share of late pictures, whether they come in runs, and whether macOS passes the picture straight to the screen.
   The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
