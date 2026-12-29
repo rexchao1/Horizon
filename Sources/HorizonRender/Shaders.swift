@@ -14,7 +14,10 @@ struct Panel {
     float enhance;      // 0 leaves the picture as it is; above, text enhancement
     int pairs;          // the filter's width, and which level it reads: see `Compositor`
     int level;
+    float light;        // what is left of the finished picture, so that the room shows through
 };
+
+struct Bend { float angle; int columns; };   // from side to side, about the axis of the circle
 
 struct Varying {
     float4 position [[position]];
@@ -24,18 +27,35 @@ struct Varying {
 constant float margin = 0.02;   // metres around the monitor, for edge antialiasing and glow
 constant int bands = 32;        // the same as in `Compositor`
 
+// Puts a corner of the grid where it belongs for the head at the time its row lights up.
+static float4 at_its_row(float4 at, constant Panel &p) {
+    float4 first = p.clipFromPanel * at, last = p.clipFromPanelAtEnd * at, here = (first + last) * 0.5;
+    // Which row this point lands on depends on the head, and the head on the row. The two poses are a degree apart at
+    // most, so two rounds settle it.
+    for (int i = 0; i < 2; i++) here = mix(first, last, here.w > 0.0 ? clamp(0.5 - 0.5 * here.y / here.w, -0.5, 1.5) : 0.5);
+    return here;
+}
+
 // The monitor in bands, because each row of the glasses may belong to a slightly different head.
 vertex Varying panel_vertex(uint id [[vertex_id]], constant Panel &p [[buffer(0)]]) {
     float2 unit = float2(id & 1, float(id >> 1) / bands);
     float2 grow = 2.0 * margin / p.size;
     float2 uv = unit * (1.0 + grow) - grow * 0.5;
-    float4 at = float4(uv.x - 0.5, 0.5 - uv.y, 0.0, 1.0);
-    float4 first = p.clipFromPanel * at, last = p.clipFromPanelAtEnd * at, here = (first + last) * 0.5;
-    // Which row this point lands on depends on the head, and the head on the row. The two poses are a degree apart at
-    // most, so two rounds settle it.
-    for (int i = 0; i < 2; i++) here = mix(first, last, here.w > 0.0 ? clamp(0.5 - 0.5 * here.y / here.w, -0.5, 1.5) : 0.5);
     Varying out;
-    out.position = here;
+    out.position = at_its_row(float4(uv.x - 0.5, 0.5 - uv.y, 0.0, 1.0), p);
+    out.uv = uv;
+    return out;
+}
+
+// Bent around the wearer: the same bands in columns, one instance each, so narrow that they lie on the arc to a hundredth of a
+// glasses pixel. The model stretches x by the width and leaves z in metres.
+vertex Varying curved_vertex(uint id [[vertex_id]], uint column [[instance_id]], constant Panel &p [[buffer(0)]], constant Bend &b [[buffer(1)]]) {
+    float2 unit = float2(float(column + (id & 1)) / b.columns, float(id >> 1) / bands);
+    float2 grow = 2.0 * margin / p.size;
+    float2 uv = unit * (1.0 + grow) - grow * 0.5;
+    float angle = (uv.x - 0.5) * b.angle, half_sine = sin(angle * 0.5);
+    Varying out;
+    out.position = at_its_row(float4(sin(angle) / b.angle, 0.5 - uv.y, 2.0 * half_sine * half_sine * p.size.x / b.angle, 1.0), p);
     out.uv = uv;
     return out;
 }
@@ -129,13 +149,14 @@ fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buff
     float2 dx = dfdx(in.uv), dy = dfdy(in.uv), uv = saturate(in.uv);
     float3 colour = p.enhance > 0.0 ? enhanced_at(uv, dx, dy, p, full, smaller)
         : picture_at(uv, full.calculate_unclamped_lod(s, in.uv), dx, dy, full, smaller, s);
-    colour = toned(colour * p.brightness, p.tone);
+    // Dimmed only after toning: else a see-through page would no longer count as white, and be softened less.
+    colour = toned(colour * p.brightness, p.tone) * p.light;
     // Less than one step of the 8 bits, so that dimmed and tinted gradients do not band. Exact colours stay exact.
     float grain = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
     colour = max(colour + grain * 0.95 / 255.0 * max(0.077, 2.0 * sqrt(colour) - 0.05), 0.0);
     // A soft light that is gone at the end of the margin. Brighter, it would be one more line that crawls.
     float reach = saturate(1.0 - max(distance, 0.0) / margin);
-    float light = p.glow * 0.05 * reach * reach * reach * (1.0 - inside);
+    float light = p.light * p.glow * 0.05 * reach * reach * reach * (1.0 - inside);
     // Black is transparent in the glasses: premultiplied alpha keeps the surround clear.
     float3 rim = float3(1.0, 0.80, 0.58) * light;
     return float4(colour * inside + rim, max(inside, light)) * p.opacity;

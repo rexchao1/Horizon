@@ -87,7 +87,14 @@ public struct Comfort: Equatable, Sendable {
     public var white = 1.0
     /// 0 is the monitor's own white, 1 about 5000 K. For those who like it: it does not reduce eye strain.
     public var warmth = 0.0
-    public init(white: Double = 1, warmth: Double = 0) { self.white = white; self.warmth = warmth }
+    /// How much of the room shows through, 0 to `Comfort.clearest`. The glasses only add light, so this takes light from the whole picture.
+    public var transparency = 0.0
+    /// Beyond this text could no longer be found again in a bright room: 9% of the light is left, which looks about a third as bright.
+    public static let clearest = 0.7
+    public init(white: Double = 1, warmth: Double = 0, transparency: Double = 0) { self.white = white; self.warmth = warmth; self.transparency = transparency }
+
+    /// Squared, because the eye sees half the light as three quarters as bright: so each step of the slider looks the same.
+    public var light: Double { let k = 1 - min(max(transparency, 0), Self.clearest); return k * k }
 
     fileprivate var tone: SIMD4<Float> {
         let k = Float(min(max(warmth, 0), 1))
@@ -121,6 +128,7 @@ public final class Compositor: @unchecked Sendable {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let curvedPipeline: MTLRenderPipelineState
     private let notePipeline: MTLRenderPipelineState
     private let halvePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
@@ -151,6 +159,12 @@ public final class Compositor: @unchecked Sendable {
         var enhance: Float
         var pairs: Int32
         var level: Int32
+        var light: Float
+    }
+
+    private struct BendUniform {
+        var angle: Float
+        var columns: Int32
     }
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
@@ -172,6 +186,9 @@ public final class Compositor: @unchecked Sendable {
         c.destinationRGBBlendFactor = .oneMinusSourceAlpha
         c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         pipeline = try device.makeRenderPipelineState(descriptor: d)
+        d.label = "Curved monitors"
+        d.vertexFunction = library.makeFunction(name: "curved_vertex")
+        curvedPipeline = try device.makeRenderPipelineState(descriptor: d)
         d.label = "Note"
         d.vertexFunction = library.makeFunction(name: "note_vertex")
         d.fragmentFunction = library.makeFunction(name: "note_fragment")
@@ -300,6 +317,9 @@ public final class Compositor: @unchecked Sendable {
         return (perPixel <= 1.25 ? 3 : perPixel <= 2.3 ? 4 : 5, level)
     }
 
+    /// Steps of 0.7°. A straight step leaves the arc by its angle squared over 8: 0.01 glasses pixels at the top edge.
+    static func columns(_ bend: Double) -> Int { max(4, Int((bend / 0.0125).rounded(.up))) }
+
     /// Encodes one view into `target`. Monitors outside the view cost nothing.
     @discardableResult
     public func encode(into target: MTLTexture, buffer: MTLCommandBuffer, panels: [PanelState], head: simd_quatd,
@@ -319,7 +339,7 @@ public final class Compositor: @unchecked Sendable {
         let current = lock.withLock { pictures }
         // Nothing drawn here is handed back for reuse before the GPU is done with it.
         buffer.addCompletedHandler { _ in withExtendedLifetime(current) {} }
-        var drawn = 0
+        var drawn = 0, isCurved = false
         for panel in panels {
             guard panel.opacity > 0, let picture = current[panel.slot],
                   SpatialScene.visibility(of: panel, head: head, optics: optics) == .visible else { continue }
@@ -327,13 +347,21 @@ public final class Compositor: @unchecked Sendable {
             var u = PanelUniform(clipFromPanel: Self.float(atTop * panel.model), clipFromPanelAtEnd: Self.float(atBottom * panel.model),
                                  tone: comfort.tone, size: SIMD2(Float(panel.width), Float(panel.height)),
                                  brightness: Float(panel.brightness), opacity: Float(min(panel.opacity, 1)), glow: panel.slot == highlighted ? 1 : Float(panel.glow),
-                                 enhance: Float(enhance), pairs: pairs, level: level)
+                                 enhance: Float(enhance), pairs: pairs, level: level, light: Float(comfort.light))
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentTexture(picture.full, index: 0)
             encoder.setFragmentTexture(picture.smaller.texture, index: 1)
+            if panel.isCurved != isCurved {
+                isCurved = panel.isCurved
+                encoder.setRenderPipelineState(isCurved ? curvedPipeline : pipeline)
+            }
             // Two corners for each edge between the shader's 32 bands.
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 66)
+            if isCurved {
+                var b = BendUniform(angle: Float(panel.bend), columns: Int32(Self.columns(panel.bend)))
+                encoder.setVertexBytes(&b, length: MemoryLayout<BendUniform>.stride, index: 1)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 66, instanceCount: Int(b.columns))
+            } else { encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 66) }
             drawn += 1
         }
         if noteOpacity > 0, let note = current[Self.noteSlot]?.full {

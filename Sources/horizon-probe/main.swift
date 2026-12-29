@@ -148,6 +148,21 @@ func renderStills() throws {
     try still("up", 6, 17)
     scene.setFocus(2, head: Angles.orientation(yawDegrees: 5, pitchDegrees: -4), at: 0)
     try still("focus", 5, -4, at: 1)
+    // The same places flat, half and fully bent.
+    for slot in 0..<3 { compositor.update(slot: slot, image: TextPage.make(light: slot == 1, scale: 2)) }
+    compositor.update(slot: 3, image: TextPage.make(light: false, scale: 2, points: (3840, 1200)))
+    var wide = Placement(slot: 3, yaw: 0, pitch: 0, shape: .ultrawide)
+    wide.resolution = .standard
+    for curve in [0, 0.5, 1] {
+        for (name, layout, looks) in [("three", MonitorLayout.three, [("ahead", 0.0, 0.0), ("between", 22, 0)]), ("four", .four, [("between", 0, 6)]),
+                                      ("ultrawide", MonitorLayout(name: "", placements: [wide]), [("ahead", 0, 0), ("edge", 30, 0)])] {
+            for slot in 0..<4 where name == "four" { compositor.update(slot: slot, image: TextPage.make(light: slot % 3 == 1, scale: 2)) }
+            scene = SpatialScene(layout: layout.hung(curve: curve), optics: .xreal1S)
+            scene.curve = curve
+            for (place, yaw, pitch) in looks { try still("curve-\(Int(curve * 100))-\(name)-\(place)", yaw, pitch) }
+            if name == "four" { compositor.update(slot: 3, image: TextPage.make(light: false, scale: 2, points: (3840, 1200))) }
+        }
+    }
     print("Wrote stills to \(out.path)")
 }
 

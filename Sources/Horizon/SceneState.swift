@@ -31,6 +31,7 @@ final class SceneState: @unchecked Sendable {
     private var steadySlot = 0
     private var enhances = true
     private var ease = Comfort()
+    private var clearing = Glide(0)
     private var rows = 0.0
     /// How long the glasses take from the first row to the last: a refresh at 120 Hz without its pause. Not measured.
     private static let scanTime = 0.008
@@ -76,7 +77,7 @@ final class SceneState: @unchecked Sendable {
     var waiting: Set<Int> { lock.withLock { scene.waiting } }
     func freePictureKey(_ slot: Int) -> Int { lock.withLock { scene.freePictureKey(slot) } }
     func forgetPicture(of slot: Int) { lock.withLock { scene.forgetPicture(of: slot, at: CACurrentMediaTime()) } }
-    var isAnimating: Bool { lock.withLock { let now = CACurrentMediaTime(); return veil.isMoving(at: now) || staging.isMoving(at: now) || scene.isAnimating(at: now) } }
+    var isAnimating: Bool { lock.withLock { let now = CACurrentMediaTime(); return veil.isMoving(at: now) || clearing.isMoving(at: now) || staging.isMoving(at: now) || scene.isAnimating(at: now) } }
     /// Pictures nobody looks at any more.
     func finishedPictures() -> [Int] { lock.withLock { staging.isMoving(at: CACurrentMediaTime()) ? [] : scene.finished(at: CACurrentMediaTime()) } }
 
@@ -129,6 +130,10 @@ final class SceneState: @unchecked Sendable {
         get { lock.withLock { ease } }
         set { lock.withLock { ease = newValue } }
     }
+    /// Bends the monitors around the wearer; not those the glasses hold, which hang on a flat picture.
+    func setCurve(_ v: Double) { lock.withLock { scene.setCurve(v, at: CACurrentMediaTime()) } }
+    /// See `Comfort.transparency`.
+    func setTransparency(_ v: Double) { lock.withLock { clearing.follow(v, at: CACurrentMediaTime()) } }
     /// See `ScanOut.strength`.
     var rowCorrection: Double {
         get { lock.withLock { rows } }
@@ -235,7 +240,9 @@ final class SceneState: @unchecked Sendable {
             opacity *= noteVeil.value(at: time)
             // Always the same, so that nothing is drawn while the head moves in the dark.
             if light == 0 { return FrameInput(panels: [], head: still, optics: wide ?? scene.optics, highlighted: nil, animating: opacity > 0 && fading, noteOpacity: opacity) }
-            fading = fading || veil.isMoving(at: time) || scene.isAnimating(at: time)
+            var ease = ease
+            ease.transparency = clearing.value(at: time)
+            fading = fading || clearing.isMoving(at: time) || veil.isMoving(at: time) || scene.isAnimating(at: time)
             func finish(_ panels: [PanelState]) -> [PanelState] {
                 panels.map { var p = $0; p.slot = p.picture ?? p.slot; p.opacity *= light; return p }
             }

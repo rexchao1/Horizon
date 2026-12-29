@@ -9,6 +9,7 @@ import simd
 ///
 ///     horizon-probe text [--out DIR] [--recording FILE] [--quick]
 ///     horizon-probe text --time      only the GPU time
+///     horizon-probe text --curved [--out DIR]     bent monitors against flat ones, in the middle and at the edge
 ///     horizon-probe text --scan [--recording FILE] [--scan-time MS] [--read-to-shown MS]
 ///
 /// Every frame is drawn as the glasses would show it, then seen as an eye sees it that follows the monitor: blurred by the
@@ -20,6 +21,7 @@ func textQuality() throws {
     if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
     let judge = try TextJudge()
     if flag("time") { return judge.time() }
+    if flag("curved") { return try curved(judge, out) }
     print("""
     sharp    fine detail against the real monitor, 100% is equal
     strokes  how far thin strokes stand out from the ground, against the real monitor
@@ -55,7 +57,11 @@ final class TextJudge {
     let still: [simd_quatd], pan: [simd_quatd]
     var crop: CGImage { magnified(Compositor.image(from: target)!) }
     /// The part of the page that is looked at, in points, and how finely.
-    private let box = CGRect(x: 760, y: 500, width: 400, height: 170), fine = 2.0
+    var box = CGRect(x: 760, y: 500, width: 400, height: 170)
+    private let fine = 2.0
+    /// How the monitor hangs, and where the head turns before it moves as recorded.
+    var curve = 0.0, shape = Shape.normal, turn = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    private var wide: Double { shape == .ultrawide ? 3840 : 1920 }
     /// Glasses pixels: the eye's blur of about one arc minute together with the width of a pixel.
     private let blur = 0.45
 
@@ -84,10 +90,28 @@ final class TextJudge {
         pan = stretch(3...6)
     }
 
-    func pixelsPerPoint(_ width: Double) -> Double { width / optics.pixelExactWidth(distance: 1.6, pointsWide: 1920) }
+    func pixelsPerPoint(_ width: Double) -> Double { width / optics.pixelExactWidth(distance: 1.6, pointsWide: Int(wide)) }
 
-    private func panel(_ width: Double) -> PanelState {
-        SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width)]), optics: optics).panels(at: 0)[0]
+    func panel(_ width: Double) -> PanelState {
+        var s = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width, shape: shape)]), optics: optics)
+        s.curve = curve
+        return s.panels(at: 0)[0]
+    }
+    /// A place on the page, on the monitor.
+    private func on(_ p: PanelState, _ at: SIMD2<Double>) -> SIMD3<Double> { p.point(at.x / wide - 0.5, 0.5 - at.y / 1200) }
+    /// Turns to the middle of `box`.
+    func lookAtBox(_ width: Double) {
+        let at = on(panel(width), SIMD2(box.midX, box.midY))
+        turn = Angles.orientation(yawDegrees: atan2(at.x, -at.z) * 180 / .pi, pitchDegrees: atan2(at.y, hypot(at.x, at.z)) * 180 / .pi)
+    }
+    /// How wide and how high a letter in the middle of `box` looks against one in the middle of the monitor.
+    func letters(_ width: Double) -> SIMD2<Double> {
+        let p = panel(width), c = SIMD2(Double(box.midX), Double(box.midY)), m = SIMD2(wide / 2, 600)
+        func angle(_ a: SIMD2<Double>, _ d: SIMD2<Double>) -> Double {
+            let (u, v) = (simd_normalize(on(p, a - d)), simd_normalize(on(p, a + d)))
+            return 2 * asin(simd_length(u - v) / 2)
+        }
+        return SIMD2(angle(c, SIMD2(4, 0)) / angle(m, SIMD2(4, 0)), angle(c, SIMD2(0, 4)) / angle(m, SIMD2(0, 4))) * 100
     }
 
     private func draw(_ p: [PanelState], _ head: simd_quatd, _ enhance: Double, on target: MTLTexture) -> [Float] {
@@ -149,11 +173,11 @@ final class TextJudge {
         nonisolated(unsafe) var all = [[SIMD3<Float>]](repeating: [], count: heads.count)
         let lock = NSLock()
         DispatchQueue.concurrentPerform(iterations: heads.count) { i in autoreleasepool {
-            let m = optics.projection() * simd_double4x4(heads[i].inverse) * p.model
-            let picture = draw([p], heads[i], enhance, on: c.makeOffscreenTarget(optics: optics)!)
+            let head = turn * heads[i], m = optics.projection() * simd_double4x4(head.inverse)
+            let picture = draw([p], head, enhance, on: c.makeOffscreenTarget(optics: optics)!)
             let wide = Double(optics.pixelsWide), high = Double(optics.pixelsHigh)
             let one = seen(picture, wide: optics.pixelsWide, high: optics.pixelsHigh, blur: blur, area: area) { at in
-                let q = m * SIMD4(at.x / 1920 - 0.5, 0.5 - at.y / 1200, 0, 1)
+                let q = m * SIMD4(on(p, at), 1)
                 return SIMD2((q.x / q.w + 1) / 2 * wide, (1 - q.y / q.w) / 2 * high)
             }
             lock.withLock { all[i] = one }
@@ -171,7 +195,7 @@ final class TextJudge {
     }
 
     func measure(light: Bool, scale: Int, width: Double, enhance: Double) -> Result {
-        let page = TextPage.make(light: light, scale: scale)
+        let page = TextPage.make(light: light, scale: scale, points: (Int(wide), 1200))
         c.update(slot: 0, image: page)
         let p = panel(width), perPoint = pixelsPerPoint(width)
         // The real monitor: the page's own pixels, blurred by the eye alone.
@@ -180,7 +204,7 @@ final class TextJudge {
                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!.draw(page, in: CGRect(x: 0, y: 0, width: page.width, height: page.height))
         let real = seen(Self.linear(raw), wide: page.width, high: page.height, blur: max(0.3, blur * Double(scale) / perPoint), area: box) { $0 * Double(scale) }
         let (quiet, still) = overTime(looks(p, still, enhance, box)), (_, pan) = overTime(looks(p, self.pan, enhance, box))
-        _ = draw([p], self.still[0], enhance, on: target)
+        _ = draw([p], turn * self.still[0], enhance, on: target)
 
         let tone = light ? TextPage.light : TextPage.dark, ground = Float(tone.ground), ink = Float(tone.ink), span = Double(abs(ink - ground))
         let w = Int(box.width * fine), h = Int(box.height * fine)
@@ -208,6 +232,17 @@ final class TextJudge {
                       still: still / span * 100, pan: pan / span * 100, fringe: (fringe / n).squareRoot() * 255)
     }
 
+    /// How much the thin upright and level lines of windows flicker, one point wide, in % of white: head nearly still, slow pan.
+    func lines(width: Double) -> (still: Double, pan: Double) {
+        let s = CGContext(data: nil, width: Int(wide), height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        s.setFillColor(CGColor(gray: 0.12, alpha: 1)); s.fill(CGRect(x: 0, y: 0, width: wide, height: 1200))
+        s.setFillColor(CGColor(gray: 0.85, alpha: 1))
+        for y in stride(from: 10, to: 1200, by: 20) { s.fill(CGRect(x: 0, y: y, width: Int(wide), height: 1)) }
+        c.update(slot: 0, image: s.makeImage()!)
+        let p = panel(width)
+        return (overTime(looks(p, still, 1, box)).change * 100, overTime(looks(p, pan, 1, box)).change * 100)
+    }
+
     /// The lower right corner of a white page on black, small enough to be in view.
     func edge(enhance: Double) -> Double {
         let s = CGContext(data: nil, width: 1920, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
@@ -218,6 +253,10 @@ final class TextJudge {
 
     /// Two monitors in view, one frame every 120th of a second as in the app: an unhurried GPU runs slower than a busy one.
     func time() {
+        for bend in [0.0, 1, 0, 1] { curve = bend; print(bend > 0 ? "fully curved" : "flat"); timeOnce() }
+        curve = 0
+    }
+    private func timeOnce() {
         for slot in 0..<2 { c.update(slot: slot, image: TextPage.make(light: true, scale: 2)) }
         var ps = [panel(1.2), panel(1.2)]
         ps[1].slot = 1
@@ -248,6 +287,29 @@ final class TextJudge {
         big.interpolationQuality = .none
         big.draw(crop, in: CGRect(x: 0, y: 0, width: 1200, height: 540))
         return big.makeImage()!
+    }
+}
+
+/// Everything against the real monitor as it looks from the middle, so what the edge of a flat one loses by its slant counts too.
+private func curved(_ judge: TextJudge, _ out: URL?) throws {
+    print("letters: how wide and high they look there to someone who turns to them, against the middle, %. lines: flicker of level lines, % of white. Rest as `text`.")
+    for (shape, wide) in [(Shape.normal, 1920.0), (.ultrawide, 3840)] {
+        judge.shape = shape
+        let width = 1.2 * wide / 1920
+        for (place, box, turns) in [("in the middle", CGRect(x: wide / 2 - 200, y: 500, width: 400, height: 170), true),
+                                    ("at the right edge", CGRect(x: wide - 420, y: 500, width: 400, height: 170), true),
+                                    ("upper right corner", CGRect(x: wide - 420, y: 20, width: 400, height: 170), true),
+                                    ("top, half way right, looking ahead", CGRect(x: wide / 2 + 280, y: 60, width: 400, height: 170), false)] {
+            judge.box = box
+            print("\n\(shape.rawValue), \(place)        letters wide  high   sharp strokes weight  error  rings  crawl still/pan  fringe   lines still/pan")
+            for curve in [0, 0.25, 0.5, 0.75, 1] {
+                judge.curve = curve
+                if turns { judge.lookAtBox(width) } else { judge.turn = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1) }
+                let l = judge.letters(width), n = judge.lines(width: width), r = judge.measure(light: false, scale: 2, width: width, enhance: 1)
+                print("  curve \(f(curve))      \(f(l.x, 1))  \(f(l.y, 1))   \(r)     \(f(n.still)) / \(f(n.pan))")
+                if let out, curve == 0 || curve == 1 { try save(Compositor.image(from: judge.target)!, out.appendingPathComponent("\(shape.rawValue)-\(place.replacingOccurrences(of: " ", with: "-"))-\(Int(curve * 100)).png")) }
+            }
+        }
     }
 }
 
