@@ -252,6 +252,29 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(try draw(c, panels, head: ahead, comfort: Comfort(transparency: 0.7))[i + 2], 0)
     }
 
+    /// The smaller levels are made only when a monitor is drawn from them; it must never show without them, nor with old ones.
+    func testSmallerLevelsAreThereWhenNeeded() throws {
+        let c = try Compositor(), optics = Optics.xreal1S
+        func middle(width: Double, enhance: Double) throws -> [UInt8] {
+            let p = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width)]), optics: optics).panels(at: 0)
+            let t = try XCTUnwrap(c.makeOffscreenTarget(optics: optics)), b = try XCTUnwrap(c.queue.makeCommandBuffer())
+            c.encode(into: t, buffer: b, panels: p, head: Angles.orientation(yawDegrees: 0, pitchDegrees: 0), optics: optics, enhance: enhance)
+            b.commit()
+            b.waitUntilCompleted()
+            var out = [UInt8](repeating: 0, count: 4)
+            t.getBytes(&out, bytesPerRow: optics.pixelsWide * 4, from: MTLRegionMake2D(960, 600, 1, 1), mipmapLevel: 0)
+            return out
+        }
+        // Large and enhanced reads the picture itself; tiny, or not enhanced, the levels. Each picture is another colour.
+        for (n, (width, enhance)) in [(1.2, 1.0), (0.2, 1), (0.2, 1), (1.2, 1), (0.2, 0), (0.2, 0), (1.2, 1), (1.2, 1), (0.2, 1)].enumerated() {
+            let green = n % 2 == 0
+            c.update(slot: 0, image: solid(green ? 0 : 1, green ? 1 : 0, 0))
+            let p = try middle(width: width, enhance: enhance)
+            XCTAssertGreaterThan(p[green ? 1 : 2], 240, "picture \(n)")
+            XCTAssertLessThan(p[green ? 2 : 1], 15, "picture \(n)")
+        }
+    }
+
     func testUploadsChangeVersionOnly() throws {
         let c = try Compositor()
         let v = c.version

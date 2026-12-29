@@ -35,23 +35,35 @@ private final class Smaller: @unchecked Sendable {
 }
 
 /// One monitor's picture: the captured surface itself for full detail, and our own smaller levels, which a surface
-/// cannot hold. Whoever still draws it keeps it; macOS reuses the surface, and we the levels, only after the last one is done.
+/// cannot hold and few pictures need. Whoever still draws it keeps it; macOS reuses the surface, and we the levels, only after the last one is done.
 private final class Picture: @unchecked Sendable {
     let full: MTLTexture
-    let smaller: Smaller
+    private var smaller: Smaller?
+    private let lock = NSLock()
     private let wrapper: CVMetalTexture
     fileprivate let surface: CVPixelBuffer
     private let spares: Spares
 
-    init(full: MTLTexture, wrapper: CVMetalTexture, surface: CVPixelBuffer, smaller: Smaller, spares: Spares) {
+    init(full: MTLTexture, wrapper: CVMetalTexture, surface: CVPixelBuffer, spares: Spares) {
         self.full = full
         self.wrapper = wrapper
         self.surface = surface
-        self.smaller = smaller
         self.spares = spares
     }
 
-    deinit { spares.put(smaller) }
+    /// The smaller levels, made by `fill` when first asked for.
+    func levels(_ fill: (Smaller) -> Void) -> MTLTexture? {
+        lock.withLock {
+            if smaller == nil {
+                let w = max(1, full.width / 2), h = max(1, full.height / 2)
+                smaller = spares.take(width: w, height: h) ?? Smaller(device: full.device, width: w, height: h)
+                smaller.map(fill)
+            }
+            return smaller?.texture
+        }
+    }
+
+    deinit { smaller.map(spares.put) }
 }
 
 /// What pictures leave behind for the next ones, shared by all monitors: smaller levels, and the surfaces' GPU mappings,
@@ -138,6 +150,8 @@ public final class Compositor: @unchecked Sendable {
     private var spares: Spares
     private var contentVersion = 0
     private var uploads = 0
+    /// Slots last drawn from their smaller levels: those of their next picture are made as it comes, not while the head's picture waits.
+    private var small: Set<Int> = []
 
     /// Slot number reserved for the note, so it shares the monitors' upload path.
     private static let noteSlot = -1
@@ -224,30 +238,10 @@ public final class Compositor: @unchecked Sendable {
         guard let mappings = spares.mappings else { return }
         var ref: CVMetalTexture?
         CVMetalTextureCacheCreateTextureFromImage(nil, mappings, pixelBuffer, nil, Self.pixelFormat, width, height, 0, &ref)
-        guard let ref, let full = CVMetalTextureGetTexture(ref),
-              let smaller = spares.take(width: max(1, width / 2), height: max(1, height / 2))
-                ?? Smaller(device: device, width: max(1, width / 2), height: max(1, height / 2)) else { return }
-        let picture = Picture(full: full, wrapper: ref, surface: pixelBuffer, smaller: smaller, spares: spares)
-        guard let buffer = queue.makeCommandBuffer() else { return }
-        buffer.label = "Monitor picture"
-        // Render passes only: the driver keeps some 64 MB for each kind of GPU work a process does, so
-        // `generateMipmaps` would cost more than all the levels it fills.
-        var source = full
-        for level in smaller.levels {
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = level
-            pass.colorAttachments[0].loadAction = .dontCare
-            pass.colorAttachments[0].storeAction = .store
-            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-            encoder.setRenderPipelineState(halvePipeline)
-            encoder.setFragmentTexture(source, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            encoder.endEncoding()
-            source = level
-        }
-        buffer.addCompletedHandler { _ in withExtendedLifetime(picture) {} }
+        guard let ref, let full = CVMetalTextureGetTexture(ref) else { return }
+        let picture = Picture(full: full, wrapper: ref, surface: pixelBuffer, spares: spares)
         // Committed before it becomes visible to `draw`, so queue order guarantees it is ready.
-        buffer.commit()
+        if lock.withLock({ small.contains(slot) }) { _ = levels(of: picture) }
         // The old picture is let go outside the lock.
         let old = lock.withLock { () -> Picture? in
             contentVersion += 1
@@ -255,6 +249,31 @@ public final class Compositor: @unchecked Sendable {
             return pictures.updateValue(picture, forKey: slot)
         }
         withExtendedLifetime(old) {}
+    }
+
+    /// They cost as much as drawing the whole view, so only for pictures that are drawn from them.
+    private func levels(of picture: Picture) -> MTLTexture? {
+        picture.levels { smaller in
+            guard let buffer = queue.makeCommandBuffer() else { return }
+            buffer.label = "Smaller levels"
+            // Render passes only: the driver keeps some 64 MB for each kind of GPU work a process does, so
+            // `generateMipmaps` would cost more than all the levels it fills.
+            var source = picture.full
+            for level in smaller.levels {
+                let pass = MTLRenderPassDescriptor()
+                pass.colorAttachments[0].texture = level
+                pass.colorAttachments[0].loadAction = .dontCare
+                pass.colorAttachments[0].storeAction = .store
+                guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+                encoder.setRenderPipelineState(halvePipeline)
+                encoder.setFragmentTexture(source, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                encoder.endEncoding()
+                source = level
+            }
+            buffer.addCompletedHandler { _ in withExtendedLifetime(picture) {} }
+            buffer.commit()
+        }
     }
 
     /// Takes a picture drawn by the app itself, for rehearsal and tests.
@@ -339,7 +358,7 @@ public final class Compositor: @unchecked Sendable {
         // The view's first and last rows keep their heads; those of the margin go on beyond them.
         let (top, bottom) = Self.beyond(ends, by: Double(margin) / Double(view.pixelsHigh)), head = simd_slerp(top, bottom, 0.5)
         let atTop = optics.projection() * simd_double4x4(top.inverse), atBottom = optics.projection() * simd_double4x4(bottom.inverse)
-        let current = lock.withLock { pictures }
+        let (current, wereSmall) = lock.withLock { (pictures, small) }
         // Nothing drawn here is handed back for reuse before the GPU is done with it.
         buffer.addCompletedHandler { _ in withExtendedLifetime(current) {} }
         var drawn = 0, isCurved = false
@@ -354,7 +373,10 @@ public final class Compositor: @unchecked Sendable {
             encoder.setVertexBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentBytes(&u, length: MemoryLayout<PanelUniform>.stride, index: 0)
             encoder.setFragmentTexture(picture.full, index: 0)
-            encoder.setFragmentTexture(picture.smaller.texture, index: 1)
+            // Text enhancement reads one level only, for most monitors the picture itself.
+            let isSmall = enhance <= 0 || level > 0
+            if isSmall != wereSmall.contains(panel.slot) { lock.withLock { if isSmall { small.insert(panel.slot) } else { small.remove(panel.slot) } } }
+            encoder.setFragmentTexture(isSmall ? levels(of: picture) : picture.full, index: 1)
             if panel.isCurved != isCurved {
                 isCurved = panel.isCurved
                 encoder.setRenderPipelineState(isCurved ? curvedPipeline : pipeline)

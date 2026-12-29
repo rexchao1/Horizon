@@ -147,7 +147,8 @@ fragment float4 panel_fragment(Varying in [[stage_in]], constant Panel &p [[buff
     float inside = smoothstep(0.0, 1.0, (0.5 - distance / pixel) / 2.5);
     // Taken before clamping: at the very edge the clamped place stops changing, and the filter would turn sharp there.
     float2 dx = dfdx(in.uv), dy = dfdy(in.uv), uv = saturate(in.uv);
-    float3 colour = p.enhance > 0.0 ? enhanced_at(uv, dx, dy, p, full, smaller)
+    // Beyond the edge nothing of it is left, so it is not read there.
+    float3 colour = p.enhance > 0.0 ? (inside > 0.0 ? enhanced_at(uv, dx, dy, p, full, smaller) : 0.0)
         : picture_at(uv, full.calculate_unclamped_lod(s, in.uv), dx, dy, full, smaller, s);
     // Dimmed only after toning: else a see-through page would no longer count as white, and be softened less.
     colour = toned(colour * p.brightness, p.tone) * p.light;
