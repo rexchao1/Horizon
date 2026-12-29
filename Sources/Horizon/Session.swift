@@ -438,7 +438,7 @@ final class Session {
                 case .starting, .running: true
                 default: false
                 }
-            }, isBusy: { self?.resuming != nil || self?.resizing != nil }, again: { await self?.arrangeAgain() })
+            }, isBusy: { self.map { $0.resuming != nil || $0.resizing != nil || $0.nextArrangement > CACurrentMediaTime() } ?? false }, again: { await self?.arrangeAgain() })
         }
     }
 

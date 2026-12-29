@@ -253,6 +253,8 @@ enum RobotRules {
         for why in [SceneState.Dark.closed, .stopping, .changing] where scene.isDark(for: why) { bad.append("black because of \(why)") }
         if m.isPaused != s.isPaused || s.isPaused != scene.isDark(for: .paused) { bad.append("not sure whether it is paused") }
         if s.isPaused { if o.isLit { bad.append("light while paused") }; return }
+        // The only one is not there yet, and the note says where to look.
+        if s.monitorIDs.isEmpty, !o.waiting.isEmpty { return }
         if !o.isLit, !o.looksAway, !s.isAway { bad.append("black without a reason: \(s.state)") }
         // One as wide as the signal fills it alone.
         let all = o.waiting.isEmpty ? scene.layout.placements.count : s.monitorIDs.count, isWide = scene.canvas != nil && scene.layout.placements.contains { $0.shape == .ultrawide }

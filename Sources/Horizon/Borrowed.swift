@@ -58,7 +58,8 @@ final class Borrowed {
         }
         let mode = s.settings[.spaceMode]
         if mode == 1 {
-            if theirs, !isBack { onFollow(true) }
+            // With a loan it is Horizon's own Follow, asked for before the wearer's last press was known.
+            if theirs, !isBack, s.borrowed[.spaceMode] == nil { onFollow(true) }
             (followed, theirs) = (true, false)
         } else if mode != nil, followed, !theirs {
             theirs = true
@@ -67,7 +68,8 @@ final class Borrowed {
         if mode != nil { isBack = false }
         if theirs { return giveBack(.screenSize) }
         // Refused once, they may still take it later. Without it one flat monitor would be all there is.
-        if mode != nil, mode != 1, asked.contains(.spaceMode), triesMode < 4, now - askedMode > 5 { asked.remove(.spaceMode) }
+        let isMissing = mode != nil ? mode != 1 : s.link == .connected && !s.followSent
+        if isMissing, asked.contains(.spaceMode), triesMode < 4, now - askedMode > 5 { asked.remove(.spaceMode) }
         if !asked.contains(.spaceMode) { (askedMode, triesMode) = (now, triesMode + 1); borrow(.spaceMode, 1) }
         if mode != 0, !asked.contains(.screenSize), panel.values[.screenSize] != nil { borrow(.screenSize, 100) }
     }

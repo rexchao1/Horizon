@@ -1,3 +1,6 @@
+import HorizonRender
+import HorizonCore
+import HorizonSystem
 import XCTest
 @testable import Horizon
 
@@ -38,6 +41,8 @@ final class RobotTests: XCTestCase {
         ("a change of size ended the check of what macOS records", "stereo 1; start; settle"),
         ("a still monitor showed the picture of the rehearsal", "unplug; start; wait 700; plug; settle"),
         ("a size of Ultrawide was put back in 2D", "settle; wait 450; start; ultrawide 1; wait 700; settle"),
+        ("Horizon's own Follow was taken for the wearer's", "layout; mode 1; start; mode; wait 1000; shape; settle"),
+        ("glasses that do not name their mode refused Follow for a moment", "unnamed 1; settle; refuse; start; wait; answers; settle"),
         ("3D was not named", "stereo 1; settle; start; settle"),
         ("a monitor taken away while starting was waited for", "start; remove 1; settle"),
         ("late monitors", "lateMonitor 9; start; settle; wait 9000; settle"),
@@ -51,6 +56,17 @@ final class RobotTests: XCTestCase {
             for seed in [UInt64(1), 2, 4] { if let f = SimWorld.run(try XCTUnwrap(RobotStep.read(steps)), seed: seed) { XCTFail("\(what): scripts/robot.sh \"\(steps)\" \(seed)\n\(f)") } }
         }
     }
+    /// macOS changed a monitor's size while Horizon asked whose picture it is, and a wrong one stayed. The robot needs luck for it: once in a few hundred runs.
+    func testAskedStaysAsked() throws {
+        let desk = PictureDesk(compositor: try Compositor(), scene: SceneState(layout: .one, pose: PoseStore()))
+        desk.hold(0, isNew: true)
+        desk.ask(0, for: .init(fields: [1, 2, 3]), (640, 400))
+        desk.hold(0)
+        XCTAssertFalse(desk.answer(0).seen)
+        desk.stopAsking(0)
+        XCTAssertTrue(desk.answer(0).seen)
+    }
+
     /// A few of the many, for scripts/test.sh.
     func testSome() {
         for seed in UInt64(1)...40 { if let f = SimWorld.run(RobotStep.sequence(seed: seed), seed: seed) { XCTFail("scripts/robot.sh \(seed)-\(seed)\n\(f)") } }

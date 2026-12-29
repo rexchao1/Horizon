@@ -14,7 +14,7 @@ for b in .build/debug/*.xctest; do
     if [ "$n" = HorizonGlassesTests ] || [ "$n" = HorizonRenderTests ] || [ "$n" = HorizonCoreTests ] || [ "$n" = HorizonGuardTests ]; then
         for c in $(sed -nE 's/^(final )?class ([A-Za-z0-9]+Tests): (XCTestCase|Film).*/\2/p' Tests/$n/*.swift); do run "$n.$c" -XCTest "$n.$c" "$b"; done
     # The robot, docs/robot.md: what it once found, and a few of its random runs. Many more: scripts/robot.sh.
-    elif [ "$n" = HorizonRobotTests ]; then for t in testFound testSome; do run "$n.$t" -XCTest "$n.RobotTests/$t" "$b"; done
+    elif [ "$n" = HorizonRobotTests ]; then for t in testFound testSome testAskedStaysAsked; do run "$n.$t" -XCTest "$n.RobotTests/$t" "$b"; done
     else run "$n" "$b"; fi
 done
 ( perl -e 'alarm 110; exec @ARGV' swift test --skip-build --disable-xctest > $out/swift-testing.log 2>&1 || echo swift-testing >> $out/failed ) &
