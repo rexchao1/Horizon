@@ -11,6 +11,7 @@ import simd
 ///     horizon-probe text --time      only the GPU time; --margin compares it with the margin of `PlacedOutput`
 ///     horizon-probe text --placed    through that output, on time and late, against today's
 ///     horizon-probe text --curved [--out DIR]     bent monitors against flat ones, in the middle and at the edge
+///     horizon-probe text --leaning [--out DIR]    leaning ones, in the middle, at the far edge and at the near one
 ///     horizon-probe text --scan [--recording FILE] [--scan-time MS] [--read-to-shown MS]
 ///
 /// Every frame is drawn as the glasses would show it, then seen as an eye sees it that follows the monitor: blurred by the
@@ -24,6 +25,7 @@ func textQuality() throws {
     if flag("time") { return judge.time() }
     if flag("margin") { return judge.timeMargin() }
     if flag("curved") { return try curved(judge, out) }
+    if flag("leaning") { return try leaning(judge, out) }
     if flag("placed") {
         print("                                    sharp strokes weight  error  rings  crawl still/pan  fringe")
         for (name, late) in [("today", nil), ("placed, on time", 0), ("placed, one refresh late", 1)] as [(String, Int?)] {
@@ -70,7 +72,7 @@ final class TextJudge {
     var box = CGRect(x: 760, y: 500, width: 400, height: 170)
     private let fine = 2.0
     /// How the monitor hangs, and where the head turns before it moves as recorded.
-    var curve = 0.0, shape = Shape.normal, turn = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    var curve = 0.0, lean = 0.0, shape = Shape.normal, turn = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
     private var wide: Double { shape == .ultrawide ? 3840 : 1920 }
     /// Glasses pixels: the eye's blur of about one arc minute together with the width of a pixel.
     private let blur = 0.45
@@ -103,7 +105,7 @@ final class TextJudge {
     func pixelsPerPoint(_ width: Double) -> Double { width / optics.pixelExactWidth(distance: 1.6, pointsWide: Int(wide)) }
 
     func panel(_ width: Double) -> PanelState {
-        let s = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width, shape: shape, curve: curve)]), optics: optics)
+        let s = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: width, shape: shape, curve: curve, lean: lean)]), optics: optics)
         return s.panels(at: 0)[0]
     }
     /// A place on the page, on the monitor.
@@ -333,6 +335,24 @@ private func curved(_ judge: TextJudge, _ out: URL?) throws {
                 print("  curve \(f(curve))      \(f(l.x, 1))  \(f(l.y, 1))   \(r)     \(f(n.still)) / \(f(n.pan))")
                 if let out, curve == 0 || curve == 1 { try save(Compositor.image(from: judge.target)!, out.appendingPathComponent("\(shape.rawValue)-\(place.replacingOccurrences(of: " ", with: "-"))-\(Int(curve * 100)).png")) }
             }
+        }
+    }
+}
+
+/// Against the real monitor facing the wearer, so what the slant costs counts too. The letter is the x of 13 points on a monitor with large text.
+private func leaning(_ judge: TextJudge, _ out: URL?) throws {
+    print("letters: how wide and high they look there to someone who turns to them, against the middle of one that faces them, %. x: arc minutes. Rest as `text`.")
+    for (place, y) in [("middle", 500.0), ("upper edge", 20), ("lower edge", 1010)] {
+        judge.box = CGRect(x: 760, y: y, width: 400, height: 170)
+        print("\n\(place.padding(toLength: 12, withPad: " ", startingAt: 0))   letters wide  high     x   sharp strokes weight  error  rings  crawl still/pan  fringe")
+        for (lean, curve) in [(-20.0, 0.0), (-10, 0), (0, 0), (10, 0), (15, 0), (20, 0), (25, 0), (30, 0), (20, 1)] {
+            (judge.lean, judge.curve) = (lean, curve)
+            judge.lookAtBox(1.2)
+            let l = judge.letters(1.2), r = judge.measure(light: false, scale: 2, width: 1.2, enhance: 1)
+            // The middle itself is foreshortened, and `letters` compares with that.
+            let high = l.y * cos(lean * .pi / 180)
+            print("  \(f(lean, 0))°\(curve > 0 ? " bent" : "     ")   \(f(l.x, 1))  \(f(high, 1))   \(f(12.3 * high / 100, 1))   \(r)")
+            if let out, abs(lean) == 20 || lean == 0, curve == 0 { try save(judge.crop, out.appendingPathComponent("lean-\(place.replacingOccurrences(of: " ", with: "-"))-\(Int(lean)).png")) }
         }
     }
 }

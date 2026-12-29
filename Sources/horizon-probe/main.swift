@@ -166,6 +166,16 @@ func renderStills() throws {
             if name == "four" { compositor.update(slot: 3, image: TextPage.make(light: false, scale: 2, points: (3840, 1200))) }
         }
     }
+    // The same places with their tops tipped towards and away from the wearer.
+    for slot in 0..<4 { compositor.update(slot: slot, image: TextPage.make(light: slot == 1, scale: 2)) }
+    var one = MonitorLayout.three.leaning(0)
+    one.placements[2].lean = 20
+    for (name, layout, looks) in [("one-back", MonitorLayout.one.leaning(20), [("ahead", 0.0, 0.0)]), ("one-forward", MonitorLayout.one.leaning(-20), [("ahead", 0, 0)]),
+                                  ("one-back-bent", MonitorLayout.one.leaning(20).bent(1), [("ahead", 0, 0)]), ("beside-plain", one, [("between", 22, 0)]),
+                                  ("top-forward", MonitorLayout.oneAbove.leaning(-10), [("between", 0, 14)])] {
+        scene = SpatialScene(layout: layout.hung(), optics: .xreal1S)
+        for (place, yaw, pitch) in looks { try still("lean-\(name)-\(place)", yaw, pitch) }
+    }
     print("Wrote stills to \(out.path)")
 }
 
