@@ -32,8 +32,8 @@ What matters most: does it stand still, do upright edges stay upright (Settings,
    Expect about 1000 more samples each second, yaw rising to the right, pitch rising upwards. Back at the start both should be within 2° of zero.
 3. **Settings and buttons, reading only.** Run `$probe control --seconds 30`; press every button; change Follow and Anchor in the menu.
    Expect the glasses to react as usual, and a "heard 10030" line for each press and release. PRESS lines appear only in step 8.
-4. **One monitor.** Glasses in Follow, stabilizer off. In Horizon choose the layout One, Start, then look where you want it and hold still.
-   Turn your head slowly, then quickly. The monitor should stay put, without swimming, tilting or shaking. If it trails the head, ⌃⌥=; if it runs ahead, ⌃⌥−. Read 12-point text, dark on white
+4. **One monitor.** Stabilizer off, the glasses in any mode: Horizon switches them to Follow. In Horizon choose the layout One, Start, then look where you want it and hold still.
+   Tilt your head to a shoulder: the monitor stays level. Turn your head slowly, then quickly. The monitor should stay put, without swimming, tilting or shaking. If it trails the head, ⌃⌥=; if it runs ahead, ⌃⌥−. Read 12-point text, dark on white
    and light on dark, with text enhancement on and off (⌃⌥E).
 5. **Which holds better?** Stop Horizon, set the glasses to Anchor, and look at the Mac's screen in them. Compare with step 4.
    Then press Start and turn on Ultrawide in their menu: two monitors appear side by side within a few seconds. Check that both stand still and that text is

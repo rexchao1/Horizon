@@ -74,13 +74,22 @@ final class GlassesControlTests: XCTestCase {
         glasses.split(into: 1)
         glasses.on(10404, .value([0x10, 1]))
         control.start()
-        wait("anchor conflict") { control.state.trackingConflict?.contains("anchor") == true }
+        // Spatial Anchor says nothing about the glasses' mode, which here is Follow.
+        wait("both") { control.state.anchorOn == true && control.state.follow == true }
+        XCTAssertNil(control.state.trackingConflict)
+        XCTAssertEqual(control.state.holdsPicture, false)
+        // It counts only if they do not name the mode, as a 1S did when asked the wrong way.
+        glasses.on(10421, .refuse)
+        wait("spatial anchor") { control.state.trackingConflict?.contains("anchor") == true && control.state.holdsPicture == true }
+        glasses.on(10421, .value([0x10, 1]))
         glasses.on(10404, .value([]))
         glasses.on(10277, .value([0x10, 1]))
         wait("ultrawide conflict") { control.state.trackingConflict?.contains("Ultrawide") == true }
         glasses.on(10277, .value([]))
         glasses.on(10421, .value([]))
-        wait("hover conflict") { control.state.trackingConflict?.contains("follow") == true }
+        wait("Anchor") { control.state.trackingConflict?.contains("anchor") == true && control.state.holdsPicture == true && control.state.follow == false }
+        glasses.on(10421, .value([0x10, 2]))
+        wait("Side View") { control.state.trackingConflict?.contains("Side View") == true && control.state.holdsPicture == false }
     }
 
     func testRefusedAndUnansweredBecomeNil() {

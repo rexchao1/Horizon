@@ -24,6 +24,7 @@ Last checked 28 December 2026 on a MacBook Pro (M5 Pro), macOS 27.0.1.
 | 11 | Unplugging and plugging in, sleep and wake | **Live on simulated glasses**: all monitors keep their size and show themselves, also when one is removed and added, or Horizon started again, after that. On the 1S and sleep: never | `look=3`; decisions.md 4 |
 | 12 | Glasses buttons | Reading them **verified** on the 1S. Taking and giving back tested against a simulated 1S only | Hardware test 8 |
 | 12a | The glasses' settings: read, set, borrow, put back after stop, lost connection and `kill -9`; without a session too | Tested against a simulated 1S. On the 1S only reading, and writing the switch-off time. **Screen size and distance never seen on a 1S** | `scripts/test.sh`; `horizon-probe settings` |
+| 12a' | One turner only: Follow and full size while Horizon tracks, put back after | Worn 29 December without it: monitors tilted against a rolled head and ended at a black border. Horizon's own part **verified** offscreen, from raw readings to pixels, to 0.05° held and 0.45° rolling at up to 80°/s. That the glasses were in Anchor is **inferred**; the switch is tested against a simulated 1S only, **never on the 1S** | `LevelTests`, `WatchTests`, `SettingsTests`; decisions.md 4a |
 | 12b | Sound outputs: list, switch, volume | **Verified** with the 1S as USB sound and the Mac's speakers. Bluetooth not tried | `horizon-probe sound --try` |
 | 13 | T3 Code agents | Tested with recorded answers; real sign-in not done | Hardware test 9 |
 | 14 | Music, AirPods gestures, voice | Logic tested; never run with permissions | Hardware test 9 |
@@ -154,8 +155,8 @@ Not measured: head motion to light in the glasses, drift, and long sessions. All
 - Factory calibration of this pair: view 42.2 × 27.3°, 49.05° diagonal; sensor turned 0.6° down against the picture; gyro scale within 0.5%.
 - Buttons arrive as message 10030 even without taking them: 1 bottom, 2 rocker front, 3 rocker back, 4 top; state 1 down, 2 up.
 - Chip temperature (10121) is a 32-bit float, 46 °C. A value of 0 comes as an empty answer.
-- Firmware (10013), 3D (10273), ultrawide (10277) and anchor (10404) answer. Follow (10421) answers `1a 00`, which we cannot read, so
-  Horizon cannot tell whether the glasses are in Follow.
+- Firmware (10013), 3D (10273), ultrawide (10277) and 10404 answer. 10404 was taken for Anchor and is not. The mode (10421) answered `1a 00` when asked with
+  `1a 00`; since 29 December it is asked with `18 00`, as two projects do on a One and One Pro. **Not yet tried on the 1S**: `horizon-probe settings` shows `spaceMode`, 0 Anchor, 1 Follow.
 
 Still a guess: that Horizon can take the buttons and give them back on the 1S.
 

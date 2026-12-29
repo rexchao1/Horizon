@@ -47,12 +47,18 @@ public final class GlassesControl: @unchecked Sendable {
 
         public init() {}
 
+        /// The glasses turn the picture against the head themselves, so Horizon must not do it as well. nil while they have not said.
+        public var holdsPicture: Bool? {
+            if isUltrawide == true { return true }
+            if let mode = settings[.spaceMode] { return mode == 0 }
+            return anchorOn == nil && isUltrawide == nil ? nil : anchorOn == true
+        }
+
         /// Set when the glasses hold the picture in space themselves. Horizon would then move it a second time.
-        /// Known from the Aura; how the 1S answers is a hypothesis, so this warns and must not block.
         public var trackingConflict: String? {
-            if anchorOn == true { return "The glasses' own anchor is on. Turn it off so only Horizon tracks your head." }
+            if isUltrawide != true, settings[.spaceMode] == 0 || settings[.spaceMode] == nil && anchorOn == true { return "The glasses' own anchor is on. Turn it off so only Horizon tracks your head." }
             if isUltrawide == true { return "The glasses are in Ultrawide and track your head themselves. Turn Ultrawide off." }
-            if follow == false { return "The glasses are holding the picture in place themselves. Switch them to follow mode." }
+            if follow == false { return "The glasses are in Side View. Switch them to follow mode." }
             return nil
         }
     }
@@ -160,7 +166,8 @@ public final class GlassesControl: @unchecked Sendable {
     /// What Horizon wants for now. What was there before is put back by `giveBack`, `stop`, the next connection if this one is
     /// lost, and the guardian if Horizon is killed. If the user changes the setting meanwhile, here or on the glasses, theirs stays.
     /// Waits until the glasses have answered. After a lost connection it must be asked again; see `State.borrowed`.
-    /// Not for screen size and distance.
+    /// `spaceMode` is asked for even if the glasses do not say which one they are in; then it cannot be put back.
+    /// Screen size only in the ordinary 2D picture, since the glasses keep it apart for each. Not for the distance.
     public func borrow(_ s: ControlWire.Setting, to value: Int) { post(.borrow(s, value)) }
     public func giveBack(_ s: ControlWire.Setting) { post(.giveBack(s)) }
     public func giveBackAll() { post(.giveBack(nil)) }

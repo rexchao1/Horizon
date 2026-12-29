@@ -11,6 +11,7 @@ panel. The plan was to use it wherever possible. Two facts limit it:
 Four separately placed 1920 × 1200 monitors do not fit in one picture. So there are two modes. Horizon chooses; the wearer is never asked who holds the picture:
 
 - **Monitors around you** (default). Horizon fuses the motion readings and draws all four. Glasses in Follow, stabilizer off, or both would move the picture.
+  Horizon puts them in Follow itself while it tracks, and back afterwards: section 4a.
 - **Held by the glasses.** Glasses in Anchor. Horizon sends one full-size monitor untouched and the X1 holds it. Also the fallback when the glasses send no motion.
   With **Ultrawide** on in the glasses' menu Horizon sends two monitors side by side in the 3840 × 1080 picture, each at 90%, and the X1 holds both.
   Horizon follows the glasses into it by itself, because the 3840 mode is offered only then. A shortcut or the pointer brings in the other two.
@@ -232,8 +233,19 @@ Measured by others, easy to get wrong:
 - For 3 to 5 s after an Ultrawide or 3D change, further display changes are refused with 5001. Others are not.
 - Turning Ultrawide on while it is on changes its shape (One Pro). Turning it off leaves the glasses in Anchor, and setting the stabilizer
   puts them in Follow. Horizon does not correct either.
-- 10284 switches the space mode: 0 Anchor, 1 Follow, 2 Side View (tested on a One Pro by xreal-deck). Horizon sends only 1.
-  No public project has an id for Auto Transparency.
+- 10284 switches the space mode: 0 Anchor, 1 Follow, 2 Side View (tested on a One Pro by xreal-deck). 10421 reads it, asked with `18 00`.
+  Horizon sends 1, and what was there before to put it back. No public project has an id for Auto Transparency.
+
+**Who turns the picture must be known, never assumed.** Rex saw monitors tilt against a rolled head and end at a black border that did not move with it (29 December 2026).
+Horizon's own part is right: `LevelTests` goes from raw readings to final pixels, 20° of head gives 20° of edge, on time and late. In Anchor the glasses add the same again, and the
+border is the edge of their screen, which hangs in the room. Pocket XR had both faults together on a 1S, cured by leaving Anchor (its issues 12 and 31).
+Horizon could not see it: it took 10404 for Anchor, which is Spatial Anchor or "get translation", and asked 10421 with `1A 00`, which a 1S only sends back. So:
+
+- `GlassesControl.State.holdsPicture` decides, from 10421. While it says yes Horizon does not turn the picture, so nothing can turn twice.
+- `Borrowed.track` borrows Follow and a Screen Size of 100% while Horizon tracks. If the glasses do not name their mode, Follow is sent anyway, and cannot be put back.
+  The wearer's press back to Anchor stands for that session. The X1 then holds one monitor.
+- 100% is the whole view, pixel for pixel. Smaller has a black border, larger is cut off. At any other size `Optics.shown(percent:)` keeps monitors from swimming.
+- No fade at the view's edge: in Follow that edge is the lens's own, and a fade would take from the 42° there are.
 
 ## 5. Text enhancement is on by default
 

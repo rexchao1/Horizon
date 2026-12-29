@@ -249,9 +249,9 @@ struct Evaluation {
             let has = session.captureStatistics.mapValues(\.frames)
             print("     pictures of each monitor in a second: \(has.map { "\($0.key + 1): \($0.value - (had[$0.key] ?? 0))" }.sorted())")
             await step("after that", 1.5) {}
-            await step("anchor on in the glasses", 1.5) { Simulator.say("set 10404 1") } _: { session.scene.trackingMode == .steady && session.isSettled }
+            await step("anchor on in the glasses", 1.5) { Simulator.say("set 10284 0") } _: { session.scene.trackingMode == .steady && session.isSettled }
             await step("next monitor held", 1) { session.focus(1) }
-            await step("anchor off", 1.5) { Simulator.say("set 10404 0") } _: { session.scene.trackingMode == .around && session.isSettled }
+            await step("anchor off", 1.5) { Simulator.say("set 10284 1") } _: { session.scene.trackingMode == .around && session.isSettled }
             await step("remove one after that") { model.removeMonitor(3) } _: { all() }
             await step("add one after that") { model.addMonitor() } _: { all() }
             print("     \(session.startTimes)")

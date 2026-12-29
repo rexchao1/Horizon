@@ -49,8 +49,6 @@ enum SimulatedGlasses {
                 let w = line.split(separator: " ").map(String.init), n = w.count > 1 ? Double(w[1]) ?? 0 : 0
                 switch w.first {
                 case "unplug": queue.async { unplug(); glasses.drop(); Thread.sleep(forTimeInterval: n); if !linkOnly { try? plugIn() } }
-                // Anchor cannot be written, only read.
-                case "set" where w.count > 2 && w[1] == "10404": glasses.on(10404, .value(w[2] == "0" ? [] : [0x10, 1]))
                 case "set": if w.count > 2, let id = Int(w[1]), let v = Int(w[2]) { glasses.turn(id, to: Float(v)); glasses.onWrite?(id, v) }
                 case "screen":
                     queue.async {

@@ -22,6 +22,9 @@ public struct Optics: Equatable, Sendable {
         self.init(pixelsWide: 1920, pixelsHigh: 1200, focal: c.focal * (1920 / Double(c.pixels.x)))
     }
 
+    /// The same picture shown by the glasses at another size, in percent of the view (their Screen Size). Monitors would otherwise follow every turn by the difference.
+    public func shown(percent: Int) -> Optics { Optics(pixelsWide: pixelsWide, pixelsHigh: pixelsHigh, focal: focal * (100 / Double(min(max(percent, 50), 200)))) }
+
     /// The glasses' ultrawide picture, which their chip holds still. Drawn flat, so the focal length only sets the scale.
     public static func canvas(wide: Int, high: Int) -> Optics { Optics(pixelsWide: wide, pixelsHigh: high, focal: SIMD2(1554, 1554)) }
 

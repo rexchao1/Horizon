@@ -17,6 +17,47 @@ final class WatchTests: XCTestCase {
         XCTAssertTrue(ended.isSet)
     }
 
+    /// Only one may turn the picture against the head. A start in Anchor is what made monitors tilt the wrong way and end at a border.
+    func testGlassesFollowWhileHorizonTracksUnlessTheWearerSwitchesBack() async throws {
+        let glasses = FakeGlasses(), mode = 10284, size = 0x289E
+        glasses.use(FakeGlasses.settings1S)
+        glasses.turn(mode, to: 0)
+        glasses.turn(size, to: 0.96)
+        defer { glasses.shutDown() }
+        let panel = GlassesPanel(), borrowed = Borrowed(panel)
+        var state = GlassesControl.State()
+        let control = GlassesControl(endpoint: .init(host: "127.0.0.1", port: glasses.port), guardian: URL(fileURLWithPath: ".build/debug/horizon-guardian"),
+                                     onState: { s in DispatchQueue.main.async { MainActor.assumeIsolated { state = s; panel.update(s) } } })
+        panel.connect(control)
+        control.start()
+        func wait(_ what: String, tracking: Bool? = true, line: UInt = #line, _ ok: () -> Bool) async {
+            for _ in 0..<2400 {
+                if ok() { return }
+                if let tracking { borrowed.track(tracking, state) }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            XCTFail("Never happened: \(what), mode \(glasses.value(mode) ?? -1), size \(glasses.value(size) ?? -1)", line: line)
+        }
+        func isFollowing() -> Bool { state.settings[.spaceMode] == 1 && state.settings[.screenSize] == 100 }
+        await wait("read", tracking: nil) { state.settings[.screenSize] == 96 && state.holdsPicture == true }
+        await wait("Follow, full size", isFollowing)
+        XCTAssertEqual([panel.values[.spaceMode], panel.values[.screenSize]], [0, 96], "the wearer's own are remembered")
+        // The wearer presses X: theirs stands, at their own size.
+        glasses.turn(mode, to: 0)
+        glasses.press(1, down: true); glasses.press(1, down: false)
+        await wait("Anchor again") { state.holdsPicture == true && state.settings[.screenSize] == 96 }
+        for _ in 0..<60 { borrowed.track(true, state); try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(glasses.value(mode), 0)
+        // And once more: Horizon tracks again.
+        glasses.turn(mode, to: 1)
+        glasses.press(1, down: true); glasses.press(1, down: false)
+        await wait("full size again", isFollowing)
+        borrowed.giveAllBack()
+        await wait("size given back", tracking: nil) { abs((glasses.value(size) ?? 0) - 0.96) < 0.001 }
+        XCTAssertEqual(glasses.value(mode), 1, "their last choice")
+        await Task.detached { control.stop() }.value
+    }
+
     /// The glasses take back what was borrowed when the connection drops, and nobody may be looking at that moment.
     func testLowHeatSurvivesAShortDropAndEndsWithTheSession() async throws {
         let glasses = FakeGlasses()

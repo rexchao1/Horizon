@@ -11,7 +11,7 @@ final class ControlWireTests: XCTestCase {
         let types = Set(frames.map { Int($0.bytes[0]) << 8 | Int($0.bytes[1]) })
         XCTAssertEqual(types, [10000, 0x271D, 0x271F, 10273, 10277, 10404, 10421, 0x2829, 10284, 10279, 10011, 10022, 10271, 0x28A6, 10246, 10008, 10121, 10218, 0x289C, 0x289D, 0x289F, 0x28A0])
         // A setting takes one small number in its own range, whatever is asked for.
-        XCTAssertEqual(Set(ControlWire.Setting.allCases.map(\.rawValue)), [10012, 10023, 10272, 10278, 0x28A7, 10247, 10009, 10274, 0x289E, 0x28A1])
+        XCTAssertEqual(Set(ControlWire.Setting.allCases.map(\.rawValue)), [10012, 10023, 10272, 10278, 0x28A7, 10247, 10009, 10274, 10284, 0x289E, 0x28A1])
         for s in ControlWire.Setting.allCases where s.scale == nil {
             XCTAssertEqual(ControlWire.frame(.setting(s, 99), id: 1).bytes.suffix(4), [0x1A, 2, 8, UInt8(s.range.upperBound)])
             XCTAssertEqual(ControlWire.frame(.setting(s, -1), id: 1).bytes.suffix(4), [0x1A, 2, 8, 0])
@@ -34,6 +34,8 @@ final class ControlWireTests: XCTestCase {
         XCTAssertEqual(ControlWire.frame(.sceneMode(.glasses), id: 5).bytes, [0x28, 0x29, 0, 0, 0, 8, 0x80, 0, 0, 5, 0x1A, 2, 8, 0])
         XCTAssertEqual(ControlWire.frame(.firmwareVersion, id: 1).bytes, [0x27, 0x1D, 0, 0, 0, 6, 0x80, 0, 0, 1, 0x18, 0])
         XCTAssertEqual(ControlWire.frame(.stereo, id: 1).bytes, [0x28, 0x21, 0, 0, 0, 6, 0x80, 0, 0, 1, 0x1A, 0])
+        XCTAssertEqual(ControlWire.frame(.spaceMode, id: 1).bytes, [0x28, 0xB5, 0, 0, 0, 6, 0x80, 0, 0, 1, 0x18, 0])
+        XCTAssertEqual(ControlWire.frame(.setting(.spaceMode, 1), id: 1), ControlWire.frame(.follow, id: 1))
         XCTAssertEqual(ControlWire.heartbeat(nanoseconds: 0x0102).bytes, [0x27, 0x10, 0, 0, 0, 33, 1, 2, 1] + [UInt8](repeating: 0, count: 30))
     }
 

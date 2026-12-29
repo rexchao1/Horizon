@@ -245,6 +245,8 @@ final class ControlSession: @unchecked Sendable {
                 case .button(let b, let down):
                     // While the glasses handle a press themselves, acting on it too would do two things.
                     if haveButtons { report(gestures.handle(b, down: down, at: now)) }
+                    // One press of theirs switches between Follow and Anchor.
+                    else if !down, !later.contains(where: { $0.query == .spaceMode }) { later.append((.spaceMode, now + timing.moving)) }
                 }
             }
         }
@@ -275,8 +277,8 @@ final class ControlSession: @unchecked Sendable {
                 let j = Job(write: .setting(s, v), ticket: ticket)
                 if state.link == .connected { add(j) } else { over(j) }
             case .borrow(let s, let v):
-                // The glasses keep these apart for each picture mode, so what to put back would be unclear.
-                guard s.scale == nil else { continue }
+                // It changes the size too, so what to put back would be unclear.
+                guard s != .screenDistance else { continue }
                 wishes[s] = ControlWire.clamp(v, s.range)
             case .giveBack(let one):
                 for s in one.map({ [$0] }) ?? Array(Set(wishes.keys).union(loans.keys)) { giveBack(s) }
@@ -398,6 +400,14 @@ final class ControlSession: @unchecked Sendable {
 
     private func nextWish(_ now: Double) -> Request? {
         for (s, v) in wishes where !jobs.contains(where: { $0.setting == s }) {
+            // The glasses keep a size for each kind of picture, and one beyond the limits could not be put back.
+            if s == .screenSize, state.isUltrawide == true || state.is3D == true || state.settings[s].map({ !s.range.contains($0) }) == true { wishes[s] = nil; continue }
+            // They do not say which mode they are in. Follow is right whatever it was.
+            if s == .spaceMode, v == 1, state.settings[s] == nil, known.contains(s.query) || silence[s.query, default: 0] >= 2, !stale.contains(s) {
+                wishes[s] = nil
+                if state.isUltrawide != true { return .write(Job(write: .follow)) }
+                continue
+            }
             // The user's own change is read back first, for that is what will be put back.
             guard !stale.contains(s), let current = state.settings[s] else {
                 if known.contains(s.query), !stale.contains(s) || silence[s.query, default: 0] >= 2 { wishes[s] = nil; continue }
@@ -412,6 +422,8 @@ final class ControlSession: @unchecked Sendable {
             wishes[s] = nil
             loans[s]!.wanted = v
             loans[s]!.owed.values.insert(v)
+            // The glasses resize their screen slowly: what is read on the way is Horizon's doing too.
+            if s == .screenSize { loans[s]!.owed.values.formUnion(min(current, v)...max(current, v)); loans[s]!.owed.values.remove(loans[s]!.owed.former) }
             loans[s]!.isConfirmed = false
             loans[s]!.wasRefused = false
             loans[s]!.isReturning = false
@@ -444,7 +456,7 @@ final class ControlSession: @unchecked Sendable {
             case .stereo: state.is3D = answer?.flag
             case .ultrawide: state.isUltrawide = answer?.flag
             case .anchor: state.anchorOn = answer?.flag
-            case .spaceMode: state.follow = answer?.flag
+            case .spaceMode: state.follow = answer.flatMap(ControlWire.Setting.spaceMode.value).map { $0 == 1 }
             case .chipTemperature: state.chipTemperature = answer?.real.flatMap { (1...150).contains($0) ? Int($0.rounded()) : nil }
             case .speakerVolume: state.speakerVolume = answer?.value.flatMap { (0...100).contains($0) ? $0 : nil }
             default: break

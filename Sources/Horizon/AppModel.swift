@@ -149,8 +149,9 @@ final class AppModel {
         session.onTick = { [weak self] now in
             guard let self else { return }
             self.borrowed.tick(away: self.session.isAway, at: now)
+            self.borrowed.track(self.session.wantsToTrack, self.glassesState)
         }
-        session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveAllBack() }
+        session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveBackComfort() }
         bar.attach(self)
         // What is being used would move from under the pointer, since both hang on displays themselves.
         session.waitsToArrange = { [bar, menu] in bar.isOpen || menu.isOpen }
@@ -407,6 +408,8 @@ final class AppModel {
         registerHotKeys()
         connectGlasses()
         if let calibration { session.use(calibration) }
+        // Before there is a picture, or it would be turned twice at first.
+        borrowed.track(session.wantsToTrack, glassesState)
         tellWhoHolds()
         applyButtons()
     }
@@ -447,7 +450,8 @@ final class AppModel {
     /// Silence says nothing new: they answer again once they are back.
     private func tellWhoHolds() {
         let s = glassesState
-        if s.anchorOn != nil || s.isUltrawide != nil { session.glassesHold = s.anchorOn == true || s.isUltrawide == true }
+        if let holds = s.holdsPicture { session.glassesHold = holds }
+        if let size = s.settings[.screenSize], s.isUltrawide != true { session.screenSize = size }
     }
 
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.

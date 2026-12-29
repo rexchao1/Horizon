@@ -53,6 +53,7 @@ public final class FakeGlasses: @unchecked Sendable {
         .init(read: 10273, write: 10274, count: nil, value: 0, steps: 2), // 3D
         .init(read: 10277, write: 10278, count: nil, value: 0, steps: 2), // ultrawide
         .init(read: 0x28A6, write: 0x28A7, count: nil, value: 0, steps: 2), // stabilizer
+        .init(read: 10421, write: 10284, count: nil, value: 1, steps: 3), // 0 Anchor, 1 Follow, 2 Side View
         .init(read: 10246, write: 10247, count: nil, value: 2, steps: 6), // switches itself off after
         .init(read: 10008, write: 10009, count: nil, value: 1, steps: 2), // sleeps when taken off
         .init(read: 10121, write: 0, range: nil, value: 46, limits: 0...100), // chip temperature

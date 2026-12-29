@@ -26,8 +26,11 @@ public enum ControlWire {
         case factoryCalibration = 0x271F
         case stereo = 10273 // 0 2D, 1 side by side 3D
         case ultrawide = 10277
-        case anchor = 10404 // Spatial Anchor
-        case spaceMode = 10421 // 1 follow, 0 hover
+        /// Not the glasses' Anchor mode: Spatial Anchor on the Aura, and "get translation" in a One's firmware (GarfDev/xreal-one-control-panel, MIT).
+        case anchor = 10404
+        /// 0 Anchor, 1 Follow, 2 Side View. Proven on a One (GarfDev, above) and a One Pro (btolfa/xreal-deck), both asking with `18 00`.
+        /// Asked with `1A 00` a 1S sends just that back.
+        case spaceMode = 10421
         // From here to the temperature: ids and ranges from xreal-sense (MIT), proven there on a 1S with firmware 1.9.1.
         case brightness = 10011
         case tint = 10022
@@ -49,7 +52,7 @@ public enum ControlWire {
         var body: [UInt8] {
             switch self {
             case .firmwareVersion, .factoryCalibration: [0x18, 0x00]
-            case .stereo, .ultrawide, .anchor, .spaceMode: [0x1A, 0x00]
+            case .stereo, .ultrawide, .anchor: [0x1A, 0x00]
             default: [0x18, 0x00]
             }
         }
@@ -63,6 +66,8 @@ public enum ControlWire {
         case brightness = 10012, tint = 10023, colourTemperature = 10272, ultrawide = 10278, stabilizer = 0x28A7, autoOff = 10247, sleepsWhenTakenOff = 10009
         /// 3D: the left half of the picture for the left eye, the right half for the right.
         case sideBySide = 10274
+        /// 0 Anchor, 1 Follow, 2 Side View: see `Query.spaceMode`. In Anchor the glasses turn the picture against the head themselves.
+        case spaceMode = 10284
         /// Percent of the view, and tenths of a metre. The glasses keep them apart for 2D, 3D and Ultrawide.
         case screenSize = 0x289E, screenDistance = 0x28A1
 
@@ -71,6 +76,7 @@ public enum ControlWire {
             switch self {
             case .brightness: 0...9
             case .tint: 0...2 // clear, shade, theater
+            case .spaceMode: 0...2
             case .colourTemperature: 0...8 // 4 is standard
             case .ultrawide, .stabilizer, .sleepsWhenTakenOff, .sideBySide: 0...1
             case .screenSize: 80...130
@@ -88,6 +94,7 @@ public enum ControlWire {
             case .autoOff: .autoOff
             case .sleepsWhenTakenOff: .sleepsWhenTakenOff
             case .sideBySide: .stereo
+            case .spaceMode: .spaceMode
             case .screenSize: .screenSize
             case .screenDistance: .screenDistance
             }

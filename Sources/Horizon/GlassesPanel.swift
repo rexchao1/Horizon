@@ -43,7 +43,7 @@ final class GlassesPanel {
     }
 
     /// What Horizon wants for now; `giveBack`, or the end of Horizon however it comes, returns the user's own value.
-    func borrow(_ s: ControlWire.Setting, _ value: Int) { if values[s] != nil { control?.borrow(s, to: value) } }
+    func borrow(_ s: ControlWire.Setting, _ value: Int) { if values[s] != nil || s == .spaceMode { control?.borrow(s, to: value) } }
     func giveBack(_ s: ControlWire.Setting) { control?.giveBack(s) }
 
     func setVolume(_ v: Double) {

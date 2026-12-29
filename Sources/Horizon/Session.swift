@@ -95,6 +95,8 @@ final class Session {
     @ObservationIgnored private var arrangedCool = false
     /// The glasses' own chip holds the picture still, as they say themselves. Unknown counts as no.
     @ObservationIgnored var glassesHold = false
+    /// How large the glasses show the picture, in percent of the view, as they say themselves. At once, since they resize it in plain sight.
+    @ObservationIgnored var screenSize = 100 { didSet { if screenSize != oldValue { applyOptics() } } }
     @ObservationIgnored var clearsWhenLookingAway = true
     /// Less work for the glasses: 60 pictures a second instead of 120, and streams at 30. `tick` carries it out.
     @ObservationIgnored var runsCool = false { didSet { if runsCool != oldValue { policy.visibleRate = runsCool ? 30 : 60; policy.forgetAll() } } }
@@ -1066,6 +1068,8 @@ final class Session {
 
     /// Only for the shortcut that compares the two. `followMotion` carries it out.
     func setMode(_ mode: TrackingMode) { wantedMode = mode }
+    /// Horizon is to turn the picture against the head, so the glasses must not.
+    var wantsToTrack: Bool { isActive && glasses != nil && wantedMode == .around }
 
     func focus(_ slot: Int, toggles: Bool = false) {
         if toggles, scene.trackingMode == .around, scene.focusedSlot == slot { scene.clearFocus(); return }
@@ -1136,12 +1140,17 @@ final class Session {
         if scene.usesGlassesMotion { scene.place(level: level) } else { scene.turnRehearsal(yaw: 0, pitch: 0) }
     }
 
+    private func applyOptics() {
+        let o = (calibration.map(Optics.init) ?? .xreal1S).shown(percent: screenSize)
+        if scene.optics != o { scene.optics = o }
+    }
+
     func use(_ c: GlassesCalibration) {
         guard c != calibration else { return }
         calibration = c
         let change = { [self] in
             pose.calibrate(c)
-            scene.optics = Optics(c)
+            applyOptics()
         }
         // Everything turns a little and changes its size. While the monitors hang in front of the head only the size does.
         if window == nil || scene.isBlack || scene.isPlacing { change() } else { veiled(change) }

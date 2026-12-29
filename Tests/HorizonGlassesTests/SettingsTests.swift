@@ -53,7 +53,7 @@ final class SettingsTests: XCTestCase {
         connect()
         let s = control.state
         XCTAssertEqual(s.settings, [.brightness: 5, .tint: 2, .colourTemperature: 4, .ultrawide: 0, .stabilizer: 0, .autoOff: 2,
-                                    .sleepsWhenTakenOff: 1, .sideBySide: 0, .screenSize: 100, .screenDistance: 40])
+                                    .sleepsWhenTakenOff: 1, .sideBySide: 0, .spaceMode: 1, .screenSize: 100, .screenDistance: 40])
         XCTAssertEqual(s.ranges, [.screenSize: 80...130, .screenDistance: 10...100])
         XCTAssertEqual([s.chipTemperature, s.speakerVolume], [46, 100])
         glasses.turn(0, to: 58)
@@ -140,6 +140,62 @@ final class SettingsTests: XCTestCase {
         control.stop()
         XCTAssertEqual([glasses.value(tint), glasses.value(brightness)], [2, 5], "stop puts it back")
         XCTAssertEqual(glasses.connections, 1, "without the guardian")
+    }
+
+    private let mode = Int(ControlWire.Setting.spaceMode.rawValue), size = Int(ControlWire.Setting.screenSize.rawValue)
+
+    func testFollowAtFullSizeAndBack() {
+        glasses.turn(mode, to: 0)
+        glasses.turn(size, to: 0.96)
+        connect()
+        XCTAssertEqual(control.state.holdsPicture, true)
+        control.borrow(.spaceMode, to: 1)
+        control.borrow(.screenSize, to: 100)
+        wait("both") { control.state.settings[.spaceMode] == 1 && control.state.settings[.screenSize] == 100 }
+        XCTAssertEqual(control.state.holdsPicture, false)
+        control.stop()
+        XCTAssertEqual(glasses.value(mode), 0)
+        XCTAssertEqual(glasses.value(size)!, 0.96, accuracy: 0.001)
+    }
+
+    func testAPressBackToAnchorIsSeenSoonAndStands() {
+        glasses.turn(mode, to: 0)
+        control.timing.refresh = 60
+        connect()
+        control.borrow(.spaceMode, to: 1)
+        wait("Follow") { control.state.settings[.spaceMode] == 1 }
+        glasses.turn(mode, to: 0)
+        glasses.press(1, down: true); glasses.press(1, down: false)
+        wait("Anchor", 2) { control.state.settings[.spaceMode] == 0 && control.state.borrowed.isEmpty }
+        control.stop()
+        XCTAssertEqual(glasses.value(mode), 0)
+    }
+
+    /// Whatever they are in, Follow is what is needed.
+    func testFollowIsSentToGlassesThatDoNotNameTheirMode() {
+        glasses.on(10421, .refuse)
+        control.start()
+        control.borrow(.spaceMode, to: 1)
+        wait("Follow") { written(mode) == 1 }
+        usleep(500_000)
+        XCTAssertEqual(written(mode), 1, "once")
+        XCTAssertEqual(glasses.calls.first { $0.type == mode }?.body, [0x1A, 2, 8, 1])
+    }
+
+    func testUltrawideKeepsItsSize() {
+        glasses.turn(ultrawide, to: 1)
+        glasses.turn(size, to: 0.9)
+        connect()
+        control.borrow(.screenSize, to: 100)
+        usleep(500_000)
+        XCTAssertEqual(written(size), 0)
+    }
+
+    func testKilledInFollow() throws {
+        glasses.turn(mode, to: 0)
+        glasses.turn(size, to: 0.96)
+        try killed(["\(mode)=1", "\(size)=100"]) { [self] in glasses.value(mode) == 1 && glasses.value(size) == 1 }
+        wait("the guardian") { glasses.value(mode) == 0 && abs(glasses.value(size)! - 0.96) < 0.001 }
     }
 
     func testTheUserWins() {
