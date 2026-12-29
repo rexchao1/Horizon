@@ -38,6 +38,29 @@ public struct PicturePath: Sendable {
     /// How far it still goes after step 0, degrees.
     public var travel: Double { isStill ? 0 : Angles.between(heads[Self.early], heads[heads.count - 1]) }
 
+    public struct Part: Equatable, Sendable { public var x, y, width, height: Int }
+    /// More than the path itself needs on each side: macOS reads between two pixels when it moves the picture.
+    static let spare = 8
+    /// The part of the picture, margin and all, that this path can bring into view. With a still head hardly more than the view.
+    public func seen(margin: Int = Self.margin) -> Part {
+        let w = Double(optics.pixelsWide), h = Double(optics.pixelsHigh), whole = Part(x: 0, y: 0, width: optics.pixelsWide + 2 * margin, height: optics.pixelsHigh + 2 * margin)
+        var low = SIMD2(-w / 2, -h / 2), high = -low
+        // The view's corners, laid back onto the picture. What is between them stays between them.
+        if !isStill { for there in heads {
+            let back = Self.placement(from: there, to: heads[Self.early], focal: optics.focal)
+            for c in [SIMD2(1, 1), SIMD2(-1, 1), SIMD2(1, -1), SIMD2(-1, -1)] as [SIMD2<Double>] {
+                let q = back * SIMD3(c.x * w / 2, c.y * h / 2, 1)
+                guard q.z > 0.1 else { return whole }
+                (low, high) = (simd_min(low, SIMD2(q.x, q.y) / q.z), simd_max(high, SIMD2(q.x, q.y) / q.z))
+            }
+        } }
+        // Rows count from the top.
+        func inside(_ v: Double, _ size: Int) -> Int { min(max(Int(v.rounded(.down)) + margin, 0), size) }
+        let s = Double(Self.spare), left = inside(low.x + w / 2 - s, whole.width), right = inside(high.x + w / 2 + s + 1, whole.width)
+        let top = inside(h / 2 - high.y - s, whole.height), bottom = inside(h / 2 - low.y + s + 1, whole.height)
+        return Part(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
     /// How far a corner or the middle of the view moves, pixels.
     static func shift(from: simd_quatd, to: simd_quatd, _ optics: Optics) -> Double {
         let h = placement(from: from, to: to, focal: optics.focal), w = Double(optics.pixelsWide) / 2, t = Double(optics.pixelsHigh) / 2

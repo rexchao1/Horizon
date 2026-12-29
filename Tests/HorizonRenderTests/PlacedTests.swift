@@ -83,6 +83,24 @@ final class PlacedTests: XCTestCase {
         XCTAssertTrue(PicturePath(drawnFor: turn(0), optics: optics, head: nil).isStill)
     }
 
+    /// Only the part of the margin that the path can show is drawn, so a page that fills the view must fill it at every step too.
+    func testWhatIsLeftOutNeverComesIntoView() throws {
+        let c = try Compositor(), placed = try XCTUnwrap(PlacedPicture(c, optics: optics)), white = CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        white.setFillColor(CGColor(gray: 1, alpha: 1)); white.fill(CGRect(x: 0, y: 0, width: 64, height: 40))
+        c.update(slot: 0, image: white.makeImage()!)
+        let panels = SpatialScene(layout: MonitorLayout(name: "", placements: [Placement(slot: 0, yaw: 0, pitch: 0, width: 4)]), optics: optics).panels(at: 0)
+        let still = PicturePath(drawnFor: turn(0), optics: optics, head: nil).seen(), whole = (optics.pixelsWide + 192) * (optics.pixelsHigh + 192)
+        XCTAssertLessThan(still.width * still.height, whole * 82 / 100, "with a still head hardly any margin")
+        for (speed, axis) in [(0.05, SIMD3(0.4, 1, 0.3)), (1, SIMD3(0, 1, 0)), (1, SIMD3(1, 0, 0)), (1, SIMD3(0, 0, 1)), (-3, SIMD3(0.4, 1, 0.3))] as [(Double, SIMD3<Double>)] {
+            let head = { (k: Double) in simd_quatd(angle: 0.01 * speed * k, axis: simd_normalize(axis)) }, path = PicturePath(drawnFor: head(0), optics: optics, head: head)
+            for at in [-1.0, 0, 1, 2, 3, 4, 9] {
+                let got = placed.bytes(panels: panels, drawnFor: head(0), path: path, at: at)
+                let dark = stride(from: 0, to: got.count, by: 4).filter { got[$0 + 1] < 250 }.count
+                XCTAssertEqual(dark, 0, "speed \(speed) about \(axis), \(at) refreshes late")
+            }
+        }
+    }
 
     func testDrawablesAreCoreAnimationsOwn() throws {
         let l = CAMetalLayer()

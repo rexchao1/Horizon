@@ -158,10 +158,10 @@ final class PlacedOutput: NSObject, GlassesOutput, @unchecked Sendable {
         guard last.isNew(input, version, forced: forced || travel > LastFrame.least) else { lock.withLock { stats.skipped += 1; shown = nil }; return false }
         guard let buffer = compositor.queue.makeCommandBuffer() else { return false }
         buffer.label = "Horizon placed frame"
+        let headAt = input.headAt, path = PicturePath(drawnFor: input.head, optics: input.optics, head: headAt.map { at in { k in at(expected + k * period) } })
         compositor.encode(into: drawable.texture, buffer: buffer, panels: input.panels, head: input.rows?.first ?? input.head, optics: input.optics,
                           highlighted: input.highlighted, noteOpacity: input.noteOpacity, enhance: input.enhance, scanOut: input.rows?.scan,
-                          comfort: input.comfort, background: background, margin: PicturePath.margin)
-        let headAt = input.headAt, path = PicturePath(drawnFor: input.head, optics: input.optics, head: headAt.map { at in { k in at(expected + k * period) } })
+                          comfort: input.comfort, background: background, margin: PicturePath.margin, seen: path.seen())
         travel = path.travel
         buffer.addCompletedHandler { [weak self] b in
             self?.lock.withLock {
@@ -258,7 +258,7 @@ public final class PlacedPicture {
                       noteOpacity: Double = 0) -> [UInt8] {
         let b = compositor.queue.makeCommandBuffer()!, period = 1.0 / 120, meant = CACurrentMediaTime() + 1
         compositor.encode(into: texture, buffer: b, panels: panels, head: scanOut?.first ?? head, optics: optics, noteOpacity: noteOpacity, enhance: enhance,
-                          scanOut: scanOut?.scan, margin: PicturePath.margin)
+                          scanOut: scanOut?.scan, margin: PicturePath.margin, seen: path.seen())
         b.commit()
         b.waitUntilCompleted()
         CATransaction.begin()

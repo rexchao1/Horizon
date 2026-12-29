@@ -340,10 +340,11 @@ public final class Compositor: @unchecked Sendable {
     static func columns(_ bend: Double) -> Int { max(4, Int((bend / 0.0125).rounded(.up))) }
 
     /// Encodes one view into `target`. Monitors outside the view cost nothing. `margin`: that many pixels more on each side of it.
+    /// `seen`: the part of `target` that can come into view (`PicturePath.seen`); the rest stays background.
     @discardableResult
     public func encode(into target: MTLTexture, buffer: MTLCommandBuffer, panels: [PanelState], head: simd_quatd,
                        optics: Optics, highlighted: Int? = nil, noteOpacity: Double = 0, enhance: Double = 0,
-                       scanOut: ScanOut? = nil, comfort: Comfort = Comfort(), background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1), margin: Int = 0) -> Int {
+                       scanOut: ScanOut? = nil, comfort: Comfort = Comfort(), background: MTLClearColor = MTLClearColorMake(0, 0, 0, 1), margin: Int = 0, seen: PicturePath.Part? = nil) -> Int {
         let view = optics, optics = Optics(pixelsWide: view.pixelsWide + 2 * margin, pixelsHigh: view.pixelsHigh + 2 * margin, focal: view.focal)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -354,6 +355,7 @@ public final class Compositor: @unchecked Sendable {
         encoder.label = "Monitors"
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentSamplerState(sampler, index: 0)
+        if let seen { encoder.setScissorRect(MTLScissorRect(x: seen.x, y: seen.y, width: seen.width, height: seen.height)) }
         let ends = scanOut?.ends(from: head) ?? (head, head)
         // The view's first and last rows keep their heads; those of the margin go on beyond them.
         let (top, bottom) = Self.beyond(ends, by: Double(margin) / Double(view.pixelsHigh)), head = simd_slerp(top, bottom, 0.5)
