@@ -23,8 +23,7 @@ final class PlacedTests: XCTestCase {
     private func made() throws -> (Compositor, PlacedPicture, [PanelState]) {
         let c = try Compositor()
         for slot in 0..<4 { c.update(slot: slot, image: page()) }
-        var s = SpatialScene(layout: .threeAndTop, optics: optics)
-        s.curve = 0.5
+        let s = SpatialScene(layout: MonitorLayout.threeAndTop.bent(0.5), optics: optics)
         return (c, try XCTUnwrap(PlacedPicture(c, optics: optics)), s.panels(at: 0))
     }
     private func today(_ c: Compositor, _ p: [PanelState], _ head: simd_quatd, _ rows: (first: simd_quatd, scan: ScanOut)? = nil, note: Double = 0) -> [UInt8] {
