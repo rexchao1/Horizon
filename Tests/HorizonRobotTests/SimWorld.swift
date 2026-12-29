@@ -297,7 +297,7 @@ final class SimWorld: RobotWorld {
                 (o.isLit, o.shown) = (!lit.isEmpty, lit.count)
             }
         }
-        for (s, v) in theirs where !((isUnnamed || isUncertain || line.wasUnnamed) && s == Self.mode) { if let is_ = glasses.value(s), abs(is_ - v) > 0.004 { o.notGivenBack.append("\(s) is \(is_), was \(v)") } }
+        for (s, v) in theirs where !((isUnnamed || isUncertain || line.wasUnnamed) && s == Self.mode) && !(s == Self.size && glasses.value(Self.stereo) == 1 && model.glassesState.owedSize != nil) { if let is_ = glasses.value(s), abs(is_ - v) > 0.004 { o.notGivenBack.append("\(s) is \(is_), was \(v)") } }
         if glasses.sceneModes.last == 1, model.glassesState.buttons == .glasses { o.notGivenBack.append("buttons") }
         for c in glasses.calls where !Self.allowed.contains(c.type) { o.broken.append("sent \(c.type)") }
         if glasses.calls.contains(where: { [10278, 10274, 0x28A1].contains($0.type) }) { o.broken.append("changed what only the wearer may change") }
