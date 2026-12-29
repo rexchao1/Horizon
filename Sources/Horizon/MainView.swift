@@ -70,6 +70,7 @@ struct MainView: View {
                 Button { model.run(.pause) } label: { Label(look.isPaused ? "Show picture" : "Pause", systemImage: look.isPaused ? "play.fill" : "pause.fill") }
                     .buttonStyle(QuietButton(isOn: look.isPaused)).help("Clears the glasses. Your monitors and windows stay as they are.")
             }
+            WayOutHint().padding(.horizontal, 6)
             if look.isActive {
                 Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.buttonStyle(QuietButton()).disabled(look.phase == .stopping).help("Takes the monitors away and puts everything back")
             } else {
@@ -231,6 +232,14 @@ private struct TextSizeMenu: View {
                     .accessibilityLabel("Small text will be hard to read. Make the monitor larger, or choose larger text.")
             }
         }
+    }
+}
+
+/// Said beside Start and Stop, so that it is known before it is needed.
+struct WayOutHint: View {
+    var body: some View {
+        Text("⌃⌥ Escape ends it").font(.detail).foregroundStyle(Dusk.soft).lineLimit(1).fixedSize()
+            .help("Works in every app, and also when Horizon no longer answers. Your screens come back as they were.")
     }
 }
 

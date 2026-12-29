@@ -9,10 +9,10 @@ import ScreenCaptureKit
 /// Carries out what `SessionModel` decides, on the real Mac.
 @MainActor @Observable
 final class Session {
-    private(set) var phase = SessionPhase.idle
+    private(set) var phase = SessionPhase.idle { didSet { Events.phase(phase) } }
     /// Things the user should know that do not stop the session.
-    private(set) var advice: String?
-    private(set) var motionAdvice: String?
+    private(set) var advice: String? { didSet { Events.told(advice, oldValue) } }
+    private(set) var motionAdvice: String? { didSet { Events.told(motionAdvice, oldValue) } }
     private(set) var windowAdvice: String?
     @ObservationIgnored private var lostSince: CFTimeInterval?
     @ObservationIgnored private var placingSince: CFTimeInterval?
@@ -148,6 +148,7 @@ final class Session {
         refreshGlasses()
         guard ScreenRecording.isAllowed else {
             needsScreenRecording = true
+            Events.note("start refused", ["because": "no Screen Recording"])
             return
         }
         advice = nil
@@ -222,6 +223,7 @@ final class Session {
                         self.run(self.model.handle(.finished(step)))
                     } catch {
                         guard !Task.isCancelled else { return }
+                        Events.failed("start", error)
                         self.run(self.model.handle(.failed(step, error.localizedDescription)))
                     }
                 }
@@ -477,6 +479,7 @@ final class Session {
         // Those arrange by themselves.
         guard resuming == nil, resizing == nil || changesMonitors else { return }
         startTimes.mark("macOS overrode it, arranging again", at: CACurrentMediaTime())
+        Events.note("arranging again")
         try? await arrange()
         matchPixels()
     }
@@ -513,6 +516,7 @@ final class Session {
         while let slot = monitors.ids.keys.first(where: { (captures[$0]?.statistics.frames ?? 0) == 0 }) {
             guard CACurrentMediaTime() < end else {
                 startTimes.mark("NO PICTURE FROM MONITOR \(slot + 1)", at: CACurrentMediaTime())
+                Events.note("no picture", ["monitor": .init(slot + 1)])
                 return
             }
             if captures.values.contains(where: \.hasEnded) { try await startCaptures() }
@@ -561,6 +565,7 @@ final class Session {
         for slot in mistaken.sorted() {
             guard let p = scene.layout.placements.first(where: { $0.slot == slot }), let old = monitors.ids[slot] else { mistaken.remove(slot); continue }
             startTimes.mark("macOS recorded another monitor for \(slot + 1)", at: CACurrentMediaTime())
+            Events.note("wrong picture recorded", ["monitor": .init(slot + 1)])
             remembered += await Windows.remember(on: [slot: old])
             for _ in 0..<3 where mistaken.contains(slot) {
                 if let c = captures.removeValue(forKey: slot) { await c.stop() }
@@ -665,7 +670,7 @@ final class Session {
             placingSince = now
             restingSince = nil
             scene.isPlacing = true
-            compositor.setNote(NoteCard.make(title: "Look where you want your monitors", detail: "Hold still for a moment. ⌃⌥R brings them to where you look.", isUrgent: false))
+            compositor.setNote(NoteCard.make(title: "Look where you want your monitors", detail: "Hold still for a moment. ⌃⌥R brings them here again, ⌃⌥Escape ends.", isUrgent: false))
             scene.showNote(for: 4)
             return
         }
@@ -747,6 +752,7 @@ final class Session {
             } catch is CancellationError {} catch {
                 guard phase == .running else { return }
                 closeWindow()
+                Events.failed("resume", error)
                 advice = "The glasses came back but cannot be used yet. \(error.localizedDescription)"
             }
         }
@@ -808,6 +814,7 @@ final class Session {
             } catch is CancellationError {} catch {
                 // Not again and again: the screens would blink each time.
                 refusedMonitors = wanted
+                Events.failed("change monitors", error)
                 if phase == .running { advice = "The monitors could not be changed. \(error.localizedDescription) Stop and start to try again." }
             }
         }
@@ -850,7 +857,7 @@ final class Session {
                         CGAssociateMouseAndMouseCursorPosition(1)
                     }
                 }
-            } catch is CancellationError {} catch { advice = error.localizedDescription }
+            } catch is CancellationError {} catch { Events.failed("arrange", error); advice = error.localizedDescription }
         }
     }
 
@@ -864,7 +871,7 @@ final class Session {
                 try await Displays.waitUntilQuiet(300, limit: 2000, poll: tuning.poll)
                 // When they went away meanwhile, `resume` does the rest.
                 if window != nil { try openWindow() }
-            } catch is CancellationError {} catch { advice = error.localizedDescription }
+            } catch is CancellationError {} catch { Events.failed("change rate", error); advice = error.localizedDescription }
         }
     }
 
@@ -947,6 +954,7 @@ final class Session {
             let n = attempts[slot, default: 0] + 1
             attempts[slot] = n
             nextAttempt[slot] = now + min(5, 0.5 * Double(n))
+            Events.note("picture stopped, starting it again", ["monitor": .init(slot + 1), "try": .init(n)])
             if n == 5 { advice = "macOS keeps stopping the picture of monitor \(slot + 1). Horizon keeps trying." }
             revivals[slot] = Task {
                 defer { revivals[slot] = nil }
@@ -1091,6 +1099,7 @@ final class Session {
         defer { nextReport = now + 10; s.resetStatistics() }
         guard nextReport > 0 else { return }
         let f = s.statistics, m = link.statistics
+        Events.pictures(f)
         let j = pose.takeScore()
         func ms(_ v: Double) -> String { String(format: "%.1f", v) }
         func px(_ v: Double) -> String { String(format: "%.2f", v) }

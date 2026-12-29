@@ -12,7 +12,7 @@ final class HotKeys {
     }
 
     private var references: [Key: (id: UInt32, reference: EventHotKeyRef)] = [:]
-    private var actions: [UInt32: () -> Void] = [:]
+    private var actions: [UInt32: (key: Key, act: () -> Void)] = [:]
     private var handler: EventHandlerRef?
     private var last: UInt32 = 0
     /// Shortcuts another app already holds.
@@ -27,10 +27,14 @@ final class HotKeys {
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             let me = Unmanaged<HotKeys>.fromOpaque(context!).takeUnretainedValue()
             let number = id.id
-            MainActor.assumeIsolated { me.actions[number]?() }
+            MainActor.assumeIsolated {
+                guard let a = me.actions[number] else { return }
+                Events.note("shortcut", ["for": Events.name(of: a.key)])
+                a.act()
+            }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        for (key, action) in keys where !add(key, action) { refused.append(key) }
+        for (key, action) in keys where !add(key, action) { refused.append(key); Events.note("shortcut refused", ["for": Events.name(of: key)]) }
     }
 
     /// One more beside those registered.
@@ -42,7 +46,7 @@ final class HotKeys {
         let modifiers = key.isBare ? 0 : UInt32(controlKey | optionKey | (key.shift ? shiftKey : 0))
         guard RegisterEventHotKey(UInt32(key.code), modifiers, EventHotKeyID(signature: 0x485A_4B59, id: last), GetApplicationEventTarget(), 0, &reference) == noErr, let reference else { return false }
         references[key] = (last, reference)
-        actions[last] = action
+        actions[last] = (key, action)
         return true
     }
 

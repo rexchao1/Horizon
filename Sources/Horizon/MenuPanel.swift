@@ -132,9 +132,11 @@ struct MenuPanel: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            Button("Open Horizon") { dismiss(); openWindow(id: "main"); NSApp.activate() }.buttonStyle(QuietButton(height: 28))
+            Button("Open Horizon") { dismiss(); openWindow(id: "main"); NSApp.activate() }.buttonStyle(QuietButton(height: 28)).fixedSize()
             Button { dismiss(); openSettings(); NSApp.activate() } label: { Image(systemName: "gearshape") }.buttonStyle(QuietButton(height: 28)).help("Settings").accessibilityLabel("Settings")
-            Spacer()
+            Spacer(minLength: 0)
+            WayOutHint()
+            Spacer(minLength: 0)
             Button("Quit") { NSApp.terminate(nil) }.buttonStyle(QuietButton(height: 28)).help("Stops Horizon and puts everything back")
         }
     }

@@ -46,5 +46,11 @@ What matters most: does it stand still, do upright edges stay upright (Settings,
    Brightness must work normally again. Then turn on glasses buttons in Settings, start, and Force Quit Horizon: within 20 seconds the buttons
    must work normally. If they ever do not, unplug the glasses.
 9. **Extras you want.** AirPods gestures, voice, music, and T3 Code sign-in. Each asks for its own permission.
+10. **The way out.** Save your work. `scripts/build-app.sh`, open it, Start, and each time look whether the screens and the mouse are as before afterwards:
+    - ⌃⌥Escape: Horizon stops within about two seconds and stays open.
+    - Start, open Mission Control, ⌃⌥Escape there. If nothing happens, press Escape once and try again, and say so.
+    - Start, then in Terminal `kill -STOP $(pgrep -x Horizon)`: the picture stands still, as when Horizon hangs. ⌃⌥Escape: Horizon is gone after about three seconds.
+      Should the key do nothing: `kill -9 $(pgrep -x Horizon)`. Open Horizon again: it says why it ended.
+    - Start, ⌃⌥W: "Noted" in the glasses. Then `$probe events` shows the session and `$probe events marks` that moment.
 
 Send back: the output of steps 1 to 3, and one line for each other step. The output contains no serial number.

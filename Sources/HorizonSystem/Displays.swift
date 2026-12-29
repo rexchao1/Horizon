@@ -135,8 +135,12 @@ public enum Displays {
             helper.arguments = [helperFlag] + [Int(id), o.width, o.height, o.pixelWidth, Int(o.refreshRate.rounded()), Int(p.x), Int(p.y)].map(String.init)
             // Not waited for: whoever arranges looks at what comes of it anyway.
             try helper.run()
+            onHelper?()
         }
     }
+
+    /// What a helper changed does not end with this process, so `EscapeGuard` must know.
+    nonisolated(unsafe) public static var onHelper: (@Sendable () -> Void)?
 
     static let helperFlag = "--set-display"
     /// What the app does instead of being the app when `apply` started it. For the login session, because a change for the app only

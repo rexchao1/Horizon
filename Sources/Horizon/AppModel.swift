@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import HorizonCore
 import HorizonGlasses
+import HorizonGuard
 import HorizonInputs
 import HorizonRender
 import HorizonSystem
@@ -95,6 +96,8 @@ final class AppModel {
     @ObservationIgnored private let hotKeys = HotKeys()
     @ObservationIgnored private var control: GlassesControl?
     @ObservationIgnored private var borrowed: Borrowed!
+    @ObservationIgnored private(set) var recorder: Recorder!
+    @ObservationIgnored private let wayOut = WayOut()
     /// Tests put a simulator here before `connectGlasses`.
     @ObservationIgnored var controlEndpoint = ControlEndpoint.glasses
     @ObservationIgnored private var calibration: GlassesCalibration?
@@ -146,12 +149,14 @@ final class AppModel {
         if store.recoveredFrom != nil { saveProblem = "Your saved layouts could not be read. They were set aside and the built-in ones are shown." }
         session.onEnded = { [weak self] in self?.sessionEnded() }
         borrowed = Borrowed(panel)
+        recorder = Recorder(self)
         session.onTick = { [weak self] now in
             guard let self else { return }
             self.borrowed.tick(away: self.session.isAway, at: now)
             self.borrowed.track(self.session.wantsToTrack, self.glassesState)
+            self.recorder.look()
         }
-        session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveBackComfort() }
+        session.onStopping = { [weak self] in self?.bar.close(); self?.borrowed.giveBackComfort(); self?.wayOut.stopping() }
         bar.attach(self)
         // What is being used would move from under the pointer, since both hang on displays themselves.
         session.waitsToArrange = { [bar, menu] in bar.isOpen || menu.isOpen }
@@ -177,6 +182,8 @@ final class AppModel {
         session.onStuck = {
             notes.set("macOS's display service stopped answering, so Horizon ended itself. Your displays are back as they were.", forKey: "endedBecause")
             notes.synchronize()
+            Events.note("ending itself, the main thread is stuck")
+            Events.log?.flush()
             // Not `exit`, which would wait for the main thread. macOS and `horizon-guardian` put back what is theirs.
             _exit(1)
         }
@@ -405,6 +412,8 @@ final class AppModel {
         isPaused = false
         session.start(layout: shown, mode: .around)
         guard session.isActive else { return }
+        recorder.started()
+        openWayOut()
         registerHotKeys()
         connectGlasses()
         if let calibration { session.use(calibration) }
@@ -414,13 +423,32 @@ final class AppModel {
         applyButtons()
     }
 
-    func stop() { session.stop() }
+    func stop() {
+        if session.isActive { Events.note("asked to stop") }
+        session.stop()
+    }
+
+    private func openWayOut() {
+        nonisolated(unsafe) let notes = defaults
+        wayOut.open(executable: GlassesControl.bundledGuardian, stop: { [weak self] in self?.session.stop() }) {
+            notes.set($0, forKey: "endedBecause")
+            notes.synchronize()
+        }
+    }
+
+    /// Marks the moment in the log, for whoever looks into it afterwards.
+    func somethingWentWrong() {
+        recorder.wentWrong()
+        companion.say("Noted", "Horizon wrote down this moment and what led to it.")
+    }
 
     private func sessionEnded() {
         bar.close()
         hotKeys.unregister()
         borrowed.giveAllBack()
         isPaused = false
+        Events.note("over")
+        wayOut.close()
         // The connection stays, for the glasses' settings.
         control?.giveBackButtons()
         control?.giveBackAll()
@@ -432,6 +460,8 @@ final class AppModel {
         companion.stopAll()
         // Waits for the glasses to take back what is theirs, so not on the main thread.
         if let control { await Task.detached { control.stop() }.value }
+        Events.note("quit")
+        Events.log?.flush()
     }
 
     /// From launch to quit: the settings can be changed without a session. Without glasses it only looks for their network link
@@ -457,6 +487,7 @@ final class AppModel {
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
     private func controlChanged(_ s: GlassesControl.State) {
         let isNew = s.link == .connected && glassesState.link != .connected
+        recorder.glasses(s, before: glassesState)
         if glassesState != s { glassesState = s }
         panel.update(s)
         // Only when it is another one: using it starts the prediction of the head over.
@@ -468,6 +499,7 @@ final class AppModel {
     // MARK: Inputs
 
     func start(at launch: Bool) {
+        recorder.begin()
         connectGlasses()
         panel.followSound()
         companion.start(hasMachines: defaults.bool(forKey: "hasMachines"), music: showsMusic)
@@ -498,10 +530,12 @@ final class AppModel {
 
     private func pressed(_ press: ButtonGesture) {
         guard session.isActive else { return }
+        Events.note("glasses button", ["button": .init(press.button)])
         if let id = Self.pressKinds.first(where: { $0.button == press.button && $0.kind == press.kind })?.id { run(buttonActions[id] ?? .none) }
     }
 
     func run(_ action: HorizonAction) {
+        if action != .none { Events.note("action", ["is": .init(action)]) }
         switch action {
         case .none: break
         case .recenter: session.recenter()
@@ -552,6 +586,7 @@ final class AppModel {
             .init(code: kVK_ANSI_Minus): { [weak self] in self?.changeLead(by: -3) },
             .init(code: kVK_ANSI_Equal): { [weak self] in self?.changeLead(by: 3) },
             .init(code: kVK_ANSI_P): { [weak self] in if let s = self?.session, let slot = s.scene.gazedSlot() { s.movePointer(to: slot) } },
+            .init(code: kVK_ANSI_W): { [weak self] in self?.somethingWentWrong() },
             .init(code: kVK_ANSI_0, shift: true): { [weak self] in self?.session.moveFrontWindow(to: nil) },
         ]
         if usesVoice { keys[.init(code: kVK_ANSI_V)] = { [weak self] in self?.run(.talk) } }

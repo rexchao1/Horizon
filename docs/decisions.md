@@ -247,6 +247,23 @@ Horizon could not see it: it took 10404 for Anchor, which is Spatial Anchor or "
 - 100% is the whole view, pixel for pixel. Smaller has a black border, larger is cut off. At any other size `Optics.shown(percent:)` keeps monitors from swimming.
 - No fade at the view's edge: in Follow that edge is the lens's own, and a fade would take from the 42° there are.
 
+## 4b. The way out, and the log
+
+On 29 December 2026 Rex could not get out of Mission Control and unplugged the glasses. Horizon had not crashed and had written nothing down.
+
+- **⌃⌥Escape is held twice**: by Horizon, and by `horizon-guardian --escape`, one for each session (`EscapeGuard`). macOS tells every process that holds a shortcut. The
+  guardian asks Horizon to stop and kills it when the main thread does not take that up in 2 s, when stopping takes over 7 s, or on a second press after 1 s. Killing is safe because
+  of section 4. Only what `--set-display` changed outlives Horizon, so then the guardian also returns to the saved arrangement.
+- It kills its own parent only, checked right before, so it cannot hit another process that got the same number.
+- **Another process than the one for the glasses' settings**, which must live on after Horizon is killed and needs no window server.
+- **It cannot work** when WindowServer hangs, since no key arrives anywhere; at the login window or lock screen; while an app holds the same shortcut exclusively or
+  switches shortcuts off, as remote desktops and virtual machines may. macOS does not say so. `pkill -USR1 -f 'horizon-guardian --escape'`, also over ssh, does the same as a press.
+  It does not close Mission Control itself: no public interface does.
+- **Watchdog**: `StuckWatch` in Horizon ends a stuck session after 4 or 20 s. The guardian does so after 25 s, for when that thread is stuck as well. Not sooner: how long macOS holds up
+  the main thread at worst is not known. The log now measures it ("main thread back: seconds"); shorten it only on such evidence. Sleep, a debugger and pauses of the guardian itself do not count.
+- **`EventLog` takes no `String`**, only words from the source, numbers and names of cases, so private text cannot get in by mistake. Of errors only the kind and number. Do not add a way round it.
+  At most 8 files of 256 KB, 200 events in 10 s. Written on a thread of low priority; a note costs the caller about a microsecond. Never call it from the drawing thread.
+
 ## 5. Text enhancement is on by default
 
 A monitor in space never lands pixel on pixel, so one sample per glasses pixel blurs small text. Horizon uses a bicubic filter (16 samples in one
