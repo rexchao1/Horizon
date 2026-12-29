@@ -15,6 +15,46 @@ final class RobotTests: XCTestCase {
         print(f.map { "FAIL \($0)" } ?? "PASS")
     }
 
+    /// What the robot found and was then put right, shortened. The seed decides how macOS and the glasses behave meanwhile, so each is tried with a few.
+    private static let found: [(what: String, steps: String)] = [
+        ("macOS put the monitors elsewhere after one was taken away", "start; settle; wait 850; remove; settle"),
+        ("the same after the glasses came back", "layout 4; start; settle; unplug; wait 450; plug; settle"),
+        ("the same after another layout", "start; settle; wait 3000; layout 7; settle"),
+        ("the same after sleep", "start; settle; wait 3000; wait 3000; sleep; settle"),
+        ("another size of the Mac's other screen moved the monitors", "beside 1; start; settle; wait 3000; wait 3000; besideMode 1; settle"),
+        ("glasses plugged into a preview gave the monitors their first size", "unplug; start; settle; wait 3000; plug; settle; wait 3000; unplug; settle"),
+        ("a refused change was never asked for again", "start; settle; refuseChange 1; resolution 12; settle"),
+        ("nor one that macOS overrode and then refused", "layout; start; settle; rearrange; refuseChange 2; settle"),
+        ("a refused monitor was forgotten when the glasses came back", "start; settle; refuseMonitor 1; add; settle; unplug; plug; settle"),
+        ("the wearer's last choice of a mode was put back wrong", "mode 1; start; settle"),
+        ("the same for Side View", "mode 2; start; settle"),
+        ("Follow stayed after glasses that said nothing at first", "silent; settle; wait 700; wait 65000; settle"),
+        ("Follow stayed after glasses that refused for a moment", "refuse; settle"),
+        ("the size for Ultrawide was changed as if it were 2D", "settle; ultrawide 1; start; silent; settle"),
+        ("2D stayed at 100% after quitting in Ultrawide", "screen 120; start; settle; ultrawide 1; settle; quit; ultrawide; settle; wait 3000; wait 3000; settle"),
+        ("the same after a kill", "screen 80; start; settle; ultrawide 1; settle; kill; ultrawide; settle; wait 3000; wait 3000; settle"),
+        ("the pointer stayed behind the picture", "start; settle; pointer 5; settle"),
+        ("and with the lid closed", "lid 1; start; settle; shape 1; settle"),
+        ("a change of size ended the check of what macOS records", "stereo 1; start; settle"),
+        ("a still monitor showed the picture of the rehearsal", "unplug; start; wait 700; plug; settle"),
+        ("3D was not named", "stereo 1; settle; start; settle"),
+        ("a monitor taken away while starting was waited for", "start; remove 1; settle"),
+        ("late monitors", "lateMonitor 9; start; settle; wait 9000; settle"),
+        ("late ones, and stopping", "start; settle; lateMonitor 600; add; settle; layout 1; settle; stop; settle"),
+        ("late ones, and unplugging", "start; settle; lateMonitor 40; add; wait 450; unplug; plug; settle; answerMac; settle"),
+        ("late ones at the start: given up after a minute", "lateMonitor 600; start; settle; wait 65000; settle"),
+        ("mirrored monitors", "start; settle; mirrorMonitor; add; settle; mirrorMonitor; shape; settle"),
+    ]
+    func testFound() throws {
+        for (what, steps) in Self.found {
+            for seed in [UInt64(1), 2, 4] { if let f = SimWorld.run(try XCTUnwrap(RobotStep.read(steps)), seed: seed) { XCTFail("\(what): scripts/robot.sh \"\(steps)\" \(seed)\n\(f)") } }
+        }
+    }
+    /// A few of the many, for scripts/test.sh.
+    func testSome() {
+        for seed in UInt64(1)...40 { if let f = SimWorld.run(RobotStep.sequence(seed: seed), seed: seed) { XCTFail("scripts/robot.sh \(seed)-\(seed)\n\(f)") } }
+    }
+
     /// ROBOT_SEEDS=1-1000
     func testSeeds() throws {
         let e = ProcessInfo.processInfo.environment

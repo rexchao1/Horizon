@@ -105,6 +105,8 @@ final class ControlSession: @unchecked Sendable {
     private var namesMode = false
     /// The same for the kinds of picture they have.
     private var namesKind: Set<ControlWire.Query> = []
+    /// A size nobody expected was read, and now the kind of picture and the size once more.
+    private var asksKind = false
     /// Outlives a connection too: a `set` that was lost with it is over.
     private var settled: [ControlWire.Setting: Int] = [:]
 
@@ -186,6 +188,7 @@ final class ControlSession: @unchecked Sendable {
         unsure = []
         namesMode = false
         namesKind = []
+        asksKind = false
         silence = [:]
         nextRefresh = uptime() + timing.refresh
         nextGiveBack = 0
@@ -422,7 +425,7 @@ final class ControlSession: @unchecked Sendable {
         // Ultrawide last: the glasses are busy for seconds after it.
         for (s, loan) in loans.sorted(by: { !$0.key.changesDisplay && $1.key.changesDisplay })
         // Wanted again already, after a short drop: Anchor in between would swing the picture.
-        where loan.isReturning && now >= loan.next && wishes[s] == nil && !(s == .screenSize && (hasOtherSize || !stopping && queries.contains(.ultrawide))) && !jobs.contains(where: { $0.setting == s }) {
+        where loan.isReturning && now >= loan.next && wishes[s] == nil && !(s == .screenSize && (hasOtherSize || !stopping && (asksKind || queries.contains(.ultrawide)))) && !jobs.contains(where: { $0.setting == s }) {
             guard !stale.contains(s), let current = state.settings[s] else { return take(s.query) }
             if current == loan.owed.former || !loan.owed.values.contains(current) {
                 loans[s] = nil
@@ -438,6 +441,7 @@ final class ControlSession: @unchecked Sendable {
         for (s, v) in wishes where !jobs.contains(where: { $0.setting == s }) {
             // The glasses keep a size for each kind of picture, and one beyond the limits could not be put back.
             if s == .screenSize, hasOtherSize || state.settings[s].map({ !s.range.contains($0) }) == true { wishes[s] = nil; continue }
+            if s == .screenSize, asksKind { continue }
             if s == .screenSize, let q = unknownKind {
                 if queries.contains(q) { return take(q) }
                 continue
@@ -525,8 +529,19 @@ final class ControlSession: @unchecked Sendable {
         // A newer change is still on its way, so this says nothing yet about how it ended.
         guard !jobs.contains(where: { $0.setting == s }) else { return }
         if let t = unread.removeValue(forKey: s) { settled[s] = max(settled[s] ?? 0, t) }
-        guard let loan = loans[s], !(s == .screenSize && hasOtherSize) else { return }
+        guard let loan = loans[s], !(s == .screenSize && hasOtherSize) else {
+            if s == .screenSize { asksKind = false }
+            return
+        }
         guard let value else { loans[s]!.next = uptime() + timing.giveBackAgain; return }
+        // Not the wearer's own choice, maybe, but the size of another kind of picture that was only just turned on.
+        if s == .screenSize, value != loan.owed.former, !loan.owed.values.contains(value), !asksKind {
+            asksKind = true
+            queries.removeAll { [.stereo, .ultrawide, .screenSize].contains($0) }
+            queries.insert(contentsOf: [.stereo, .ultrawide, .screenSize], at: 0)
+            return
+        }
+        if s == .screenSize { asksKind = false }
         if loan.isReturning { return } // `nextReturn` decides.
         if loan.owed.values.contains(value), value != loan.owed.former {
             if value == loan.wanted, !loan.isConfirmed { loans[s]!.isConfirmed = true; loans[s]!.owed.values = [value] }

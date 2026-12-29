@@ -130,9 +130,13 @@ protocol RobotWorld: AnyObject {
     /// Runs one step. `settle` is not passed on.
     func perform(_ s: RobotStep) async
     func pause(_ seconds: Double) async
+    /// Right before `outside`, for what takes a moment to ask.
+    func look() async
     /// What can be seen from outside Horizon.
     var outside: RobotOutside { get }
 }
+
+extension RobotWorld { func look() async {} }
 
 struct RobotOutside {
     /// The glasses' display is there and Horizon could use it. Nil in a preview without glasses.
@@ -298,12 +302,14 @@ struct RobotRun {
             waited += 0.25
             // One that comes only now has to be taken in first.
             if late != world.outside.waiting { (late, waited) = (world.outside.waiting, 0) }
+            await world.look()
             bad = RobotRules.broken(world.model, world.outside)
             guard bad.isEmpty else { continue }
             // It must stay so, and be left alone.
             let before = world.outside.requests
             await world.pause(0.7)
             waited += 0.7
+            await world.look()
             bad = RobotRules.broken(world.model, world.outside)
             if bad.isEmpty { return world.outside.requests - before > 3 ? Failure(step: i, what: ["keeps rearranging the displays"]) : nil }
         } while waited < patience

@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let directory = environment["HORIZON_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? URL.applicationSupportDirectory.appending(path: "Horizon", directoryHint: .isDirectory)
         // Tests and drawings never touch the user's own settings.
-        let defaults = environment["HORIZON_DATA_DIR"] == nil ? .standard : UserDefaults(suiteName: "app.horizon.test.\(getpid())")!
+        let defaults = environment["HORIZON_DATA_DIR"] == nil ? .standard : UserDefaults(suiteName: "app.horizon.test.\(environment["HORIZON_TEST_NAME"] ?? "\(getpid())")")!
         do { model = try AppModel(directory: directory, defaults: defaults) } catch { failure = "Horizon cannot run on this Mac. \(error.localizedDescription)" }
     }
 
@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--check-session") { Task { await checkSession() } }
         if let i = CommandLine.arguments.firstIndex(of: "--eval"), let model { Task { await Evaluation(model).run(Array(CommandLine.arguments[(i + 1)...])) } }
+        if CommandLine.arguments.contains("--robot"), let model { Task { await RobotLive(model).run() } }
     }
 
     /// Runs the real session twice on this Mac's displays, then leaves the third running for a kill to end.

@@ -493,9 +493,11 @@ final class AppModel {
         let key = "owedScreenSize", noted = defaults.object(forKey: key) as? Int
         if let owed = s.owedSize { if owed != noted { defaults.set(owed, forKey: key) }; return }
         guard let noted, s.link == .connected, s.isUltrawide == false, s.is3D != true, s.isSizeFresh, let size = s.settings[.screenSize] else { return }
-        defaults.removeObject(forKey: key)
-        if size == 100, noted != 100 { panel.set(.screenSize, to: noted) }
+        // Written down until they have it: asked for once on each connection, since it may be lost with that.
+        guard size == 100, noted != 100 else { return defaults.removeObject(forKey: key) }
+        if sizeAskedOn != panel.losses { sizeAskedOn = panel.losses; panel.set(.screenSize, to: noted) }
     }
+    @ObservationIgnored private var sizeAskedOn = -1
 
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
     private func controlChanged(_ s: GlassesControl.State) {

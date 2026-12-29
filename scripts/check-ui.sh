@@ -12,20 +12,7 @@ if [ "${HORIZON_LOCKED:-}" != 1 ]; then
     export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
     cp scripts/check-ui.swift "$out/main.swift"
     swiftc -swift-version 5 -O "$out/main.swift" Sources/HorizonCore/BlinkFinder.swift -o "$out/check-ui" || exit 1
-    # Under a name of its own, so that window places are not written into the user's settings.
-    rm -rf "$out/Horizon.app"; cp -R build/Horizon.app "$out/Horizon.app"
-    plutil -replace CFBundleIdentifier -string app.horizon.check "$out/Horizon.app/Contents/Info.plist"
-    # And with a Mach-O UUID of its own: macOS keeps Local Network permission by it, and took the real app for this copy (29 December), so
-    # that it got no motion and showed one monitor.
-    python3 -I -c 'import os, struct, sys
-f = open(sys.argv[1], "r+b"); f.seek(16); n = struct.unpack("<I", f.read(4))[0]; at = 32
-for _ in range(n):
-    f.seek(at); kind, size = struct.unpack("<II", f.read(8))
-    if kind == 0x1b: f.write(os.urandom(16)); break
-    at += size
-else: sys.exit("no UUID")' "$out/Horizon.app/Contents/MacOS/Horizon" || exit 1
-    identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
-    codesign --force --options runtime --entitlements Resources/Horizon.entitlements --sign "${identity:--}" "$out/Horizon.app" 2>/dev/null || exit 1
+    scripts/test-copy.sh "$out/Horizon.app" || exit 1
     # Waits without the lock, so that others can work meanwhile. The lock ends with the process, however it ends.
     HORIZON_LOCKED=1 exec perl -MFcntl=:flock -e '
         sub idle { `ioreg -c IOHIDSystem -r -d 1` =~ /"HIDIdleTime" = (\d+)/; $1 / 1e9 }

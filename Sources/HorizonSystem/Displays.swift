@@ -120,6 +120,7 @@ public enum Displays {
 
     public static func apply(_ change: Change) throws {
         guard !change.isEmpty else { return }
+        requests += 1
         if let standIn { return try standIn.apply(change) }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { throw SystemError("macOS would not start arranging displays.") }
@@ -144,6 +145,9 @@ public enum Displays {
             onHelper?()
         }
     }
+
+    /// How often Horizon has asked for another arrangement. For the robot.
+    nonisolated(unsafe) public private(set) static var requests = 0
 
     /// What a helper changed does not end with this process, so `EscapeGuard` must know.
     nonisolated(unsafe) public static var onHelper: (@Sendable () -> Void)?
@@ -293,6 +297,8 @@ public final class VirtualMonitors {
     public var everyID: Set<CGDirectDisplayID> { Set((Array(displays.values) + retired).map(\.display.displayID)) }
     /// Every monitor made, also those macOS keeps off. It cannot turn one shape into the other: that one has to be removed and made again.
     public var shapes: [Int: Shape] { displays.mapValues(\.shape) }
+    /// Made, and not in use yet.
+    public var keptOff: Set<CGDirectDisplayID> { Set(displays.filter { ids[$0.key] == nil }.map(\.value.display.displayID)) }
     /// Of those not in `ids` yet, the ones macOS shows by now.
     public var arrived: Set<Int> {
         let late = displays.filter { ids[$0.key] == nil }

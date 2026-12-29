@@ -1122,6 +1122,9 @@ final class Session {
         }
     }
 
+    /// For the robot.
+    var keptOff: Set<CGDirectDisplayID> { monitors.keptOff }
+
     func slotUnderPointer() -> Int? {
         guard let p = Displays.pointer else { return nil }
         return monitors.ids.first { CGDisplayBounds($0.value).contains(p) }?.key

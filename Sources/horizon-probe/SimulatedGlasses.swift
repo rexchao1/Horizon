@@ -7,6 +7,8 @@ import HorizonGlassesSimulator
 /// With --link-only there is no display, only the control link: enough for `horizon-probe settings`.
 /// Lines on standard input act on it: "unplug SECONDS", "press N", "set ID VALUE" as if in the glasses' own menu, "screen SECONDS"
 /// for an ordinary screen beside them (as when the Mac's lid is opened: the monitors must be arranged again), "quit".
+/// For the robot (docs/robot.md) also "out", "in", "beside 1", "drop", "hush silent", "hush refuse", "hush", "slow MS", "unnamed", and
+/// "tell FILE NUMBER", which writes the number and every setting into the file.
 enum SimulatedGlasses {
     nonisolated(unsafe) static var display: HZVirtualDisplay?
     nonisolated(unsafe) static var screen: HZVirtualDisplay?
@@ -18,6 +20,11 @@ enum SimulatedGlasses {
                                        hiDPI: false, refreshRates: [120, 90, 60], terminated: { print("macOS took the display away") })
     }
     static func unplug() { display?.invalidate(); display = nil }
+    static func beside(_ on: Bool) {
+        if !on { screen?.invalidate(); screen = nil } else if screen == nil {
+            screen = try? HZVirtualDisplay(name: "Beside (simulated screen)", serial: 9003, sizes: [NSValue(size: NSSize(width: 1920, height: 1080))], hiDPI: false, refreshRates: [60], terminated: {})
+        }
+    }
 
     static func main() throws {
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -49,14 +56,21 @@ enum SimulatedGlasses {
                 let w = line.split(separator: " ").map(String.init), n = w.count > 1 ? Double(w[1]) ?? 0 : 0
                 switch w.first {
                 case "unplug": queue.async { unplug(); glasses.drop(); Thread.sleep(forTimeInterval: n); if !linkOnly { try? plugIn() } }
-                case "set": if w.count > 2, let id = Int(w[1]), let v = Int(w[2]) { glasses.turn(id, to: Float(v)); glasses.onWrite?(id, v) }
+                case "set": if w.count > 2, let id = Int(w[1]), let v = Float(w[2]) { glasses.turn(id, to: v); glasses.onWrite?(id, Int(v)) }
                 case "screen":
-                    queue.async {
-                        screen = try? HZVirtualDisplay(name: "Beside (simulated screen)", serial: 9003, sizes: [NSValue(size: NSSize(width: 1920, height: 1080))], hiDPI: false, refreshRates: [60], terminated: {})
-                        Thread.sleep(forTimeInterval: n)
-                        screen?.invalidate()
-                        screen = nil
-                    }
+                    queue.async { beside(true); Thread.sleep(forTimeInterval: n); beside(false) }
+                case "beside": queue.async { beside(n == 1) }
+                case "out": queue.async { unplug(); glasses.drop() }
+                case "in": queue.async { if display == nil { try? plugIn() } }
+                case "drop": glasses.drop()
+                case "hush": glasses.hush(w.count < 2 ? nil : w[1] == "silent" ? .silent : .refuse)
+                case "slow": glasses.delay = max(2, n) / 1000
+                case "unnamed": glasses.on(10421, .refuse); glasses.drop()
+                case "tell":
+                    guard w.count > 2 else { continue }
+                    let all = [10284, 10278, 10274, 0x289E, 10012, 10023].compactMap { id in glasses.value(id).map { "\(id) \($0)" } }
+                    let text = ([w[2], "host \(glasses.sceneModes.last ?? 0)"] + all).joined(separator: "\n") + "\n"
+                    try? text.write(toFile: w[1], atomically: true, encoding: .utf8)
                 case "press": glasses.press(UInt8(n), down: true); glasses.press(UInt8(n), down: false)
                 case "quit": unplug(); exit(0)
                 default: print("? \(line)")
