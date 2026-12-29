@@ -215,6 +215,12 @@ Its list is filled by place: after a removal the later displays move down, and t
 
 It takes unplugged glasses, or a monitor removed and another added. A film of the glasses' own display is wrong then too, which only matters to `scripts/eval.sh`.
 
+**macOS may keep a new monitor off until its question is answered.** On 29 December 2026 the first ultrawide monitor (serial 101) was made at once, but macOS asked on the Mac's
+screen what to do with the new display, and showed it 9.2 s later, when that was answered. Horizon had given up after 4.5 s and never looked again: 53 s of black. So a monitor that
+was made is waited for without end (`MonitorStep`), the wearer is told where to look, and another layout replaces it. Nobody else documents this; whether macOS remembers the answer is not known.
+Meanwhile the glasses' own display must stay parked, also without any monitor: macOS had moved it above the Mac's screen, where the monitors belong, and the pointer, windows and a full-screen
+app went onto it unseen. What lands there is brought back or named (`Strays`).
+
 **A wrong size crashes the whole Mac session.** WindowServer drops modes it finds too small beside the others; if the first one, in which a display opens,
 is among them, it dies, every app loses its windows' server and only a restart helps. It happened on 28 December 2026 with 3840 × 1080 before 1920 × 1200 at 1×.
 So `HZVirtualDisplay` refuses sizes of mixed shapes and any first size not seen working. To add one: let a monitor open in a known size and switch to the
@@ -243,9 +249,30 @@ Horizon could not see it: it took 10404 for Anchor, which is Spatial Anchor or "
 
 - `GlassesControl.State.holdsPicture` decides, from 10421. While it says yes Horizon does not turn the picture, so nothing can turn twice.
 - `Borrowed.track` borrows Follow and a Screen Size of 100% while Horizon tracks. If the glasses do not name their mode, Follow is sent anyway, and cannot be put back.
-  The wearer's press back to Anchor stands for that session. The X1 then holds one monitor.
+  Refused, it is asked for up to four times. In Ultrawide the wearer's own mode is given back.
+  The wearer's press back to Anchor stands for that session. The X1 then holds one monitor. So does Side View, whose picture is too small for monitors around.
+- From their Anchor back to Follow means what it says when there is one monitor: it moves with the head, until ⌃⌥R or a second monitor. With more, Horizon tracks again.
+- If the glasses do not name their mode, every press of their buttons is followed by Follow once more, since it may have brought Anchor unseen.
+- The glasses are believed to keep a screen size for each kind of picture. The size borrowed is that of 2D, so it is put back only there; quitting in Ultrawide leaves 2D at 100%.
 - 100% is the whole view, pixel for pixel. Smaller has a black border, larger is cut off. At any other size `Optics.shown(percent:)` keeps monitors from swimming.
 - No fade at the view's edge: in Follow that edge is the lens's own, and a fade would take from the 42° there are.
+
+## 4b. The way out, and the log
+
+On 29 December 2026 Rex could not get out of Mission Control and unplugged the glasses. Horizon had not crashed and had written nothing down.
+
+- **⌃⌥Escape is held twice**: by Horizon, and by `horizon-guardian --escape`, one for each session (`EscapeGuard`). macOS tells every process that holds a shortcut. The
+  guardian asks Horizon to stop and kills it when the main thread does not take that up in 2 s, when stopping takes over 7 s, or on a second press after 1 s. Killing is safe because
+  of section 4. Only what `--set-display` changed outlives Horizon, so then the guardian also returns to the saved arrangement.
+- It kills its own parent only, checked right before, so it cannot hit another process that got the same number.
+- **Another process than the one for the glasses' settings**, which must live on after Horizon is killed and needs no window server.
+- **It cannot work** when WindowServer hangs, since no key arrives anywhere; at the login window or lock screen; while an app holds the same shortcut exclusively or
+  switches shortcuts off, as remote desktops and virtual machines may. macOS does not say so. `pkill -USR1 -f 'horizon-guardian --escape'`, also over ssh, does the same as a press.
+  It does not close Mission Control itself: no public interface does.
+- **Watchdog**: `StuckWatch` in Horizon ends a stuck session after 4 or 20 s. The guardian does so after 25 s, for when that thread is stuck as well. Not sooner: how long macOS holds up
+  the main thread at worst is not known. The log now measures it ("main thread back: seconds"); shorten it only on such evidence. Sleep, a debugger and pauses of the guardian itself do not count.
+- **`EventLog` takes no `String`**, only words from the source, numbers and names of cases, so private text cannot get in by mistake. Of errors only the kind and number. Do not add a way round it.
+  At most 8 files of 256 KB, 200 events in 10 s. Written on a thread of low priority; a note costs the caller about a microsecond. Never call it from the drawing thread.
 
 ## 5. Text enhancement is on by default
 

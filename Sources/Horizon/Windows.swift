@@ -75,6 +75,10 @@ enum Windows {
         return Array(Set(names)).sorted()
     }
 
+    static func appsInBackground(on display: CGDirectDisplayID) async -> [String] {
+        await withCheckedContinuation { c in queue.async { c.resume(returning: apps(on: display)) } }
+    }
+
     struct App: Identifiable { var id: pid_t, name: String }
 
     /// Ordinary apps with a window on any display. Needs no permission.
@@ -99,7 +103,14 @@ enum Windows {
     }
 
     static func moveAll(from: CGDirectDisplayID, to: CGDirectDisplayID) {
-        queue.async { for w in find(on: [0: from]) { setFrame(w.window, place(w.fraction, in: CGDisplayBounds(to))) } }
+        queue.async {
+            let all = find(on: [0: from])
+            // One in full screen has a space of its own there and cannot be moved before it has left that, which takes a moment.
+            let full = all.filter { value($0.window, "AXFullScreen") == true }
+            for w in full { AXUIElementSetAttributeValue(w.window, "AXFullScreen" as CFString, kCFBooleanFalse) }
+            if !full.isEmpty { Thread.sleep(forTimeInterval: 1.2) }
+            for w in all { setFrame(w.window, place(w.fraction, in: CGDisplayBounds(to))) }
+        }
     }
 
     static func fraction(_ f: CGRect, of a: CGRect) -> CGRect {

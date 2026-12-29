@@ -89,7 +89,7 @@ final class GlassesControlTests: XCTestCase {
         glasses.on(10421, .value([]))
         wait("Anchor") { control.state.trackingConflict?.contains("anchor") == true && control.state.holdsPicture == true && control.state.follow == false }
         glasses.on(10421, .value([0x10, 2]))
-        wait("Side View") { control.state.trackingConflict?.contains("Side View") == true && control.state.holdsPicture == false }
+        wait("Side View") { control.state.trackingConflict?.contains("Side View") == true && control.state.holdsPicture == true }
     }
 
     func testRefusedAndUnansweredBecomeNil() {

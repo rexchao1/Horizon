@@ -250,7 +250,11 @@ final class ControlSession: @unchecked Sendable {
                     // While the glasses handle a press themselves, acting on it too would do two things.
                     if haveButtons { report(gestures.handle(b, down: down, at: now)) }
                     // One press of theirs switches between Follow and Anchor.
-                    else if !down, !later.contains(where: { $0.query == .spaceMode }) { later.append((.spaceMode, now + timing.moving)) }
+                    else if !down {
+                        if !later.contains(where: { $0.query == .spaceMode }) { later.append((.spaceMode, now + timing.moving)) }
+                        // Glasses that do not name their mode may be in Anchor now, and both would turn the picture.
+                        if state.followSent, !jobs.contains(where: { $0.write.type == ControlWire.Write.follow.type }) { jobs.append(Job(write: .follow, notBefore: now + timing.moving)) }
+                    }
                 }
             }
         }
@@ -288,6 +292,8 @@ final class ControlSession: @unchecked Sendable {
                 for s in one.map({ [$0] }) ?? Array(Set(wishes.keys).union(loans.keys)) { giveBack(s) }
             case .stop:
                 stopping = true
+                // Theirs in 2D, which cannot be reached from here.
+                if hasOtherSize { loans[.screenSize] = nil }
                 for s in Set(wishes.keys).union(loans.keys) { giveBack(s) }
                 dropButtons(nil)
                 nextGiveBack = 0
@@ -299,6 +305,10 @@ final class ControlSession: @unchecked Sendable {
 
     private func giveBack(_ s: ControlWire.Setting) {
         wishes[s] = nil
+        if s == .spaceMode {
+            state.followSent = false
+            jobs.removeAll { $0.write.type == ControlWire.Write.follow.type && $0.setting == nil }
+        }
         jobs.removeAll { $0.isBorrow && $0.setting == s }
         guard loans[s] != nil else { return }
         loans[s]!.isReturning = true
@@ -387,10 +397,14 @@ final class ControlSession: @unchecked Sendable {
     /// From XREAL's firmware, for when the glasses do not say.
     private func fallbackRange(_ s: ControlWire.Setting) -> ClosedRange<Int> { s == .screenSize && state.isUltrawide == true ? 85...120 : s.range }
 
+    /// The glasses keep a size for each kind of picture. The one borrowed is that of 2D, and waits until they are back in it.
+    private var hasOtherSize: Bool { state.isUltrawide == true || state.is3D == true }
+
     private func nextReturn(_ now: Double) -> Request? {
         // Ultrawide last: the glasses are busy for seconds after it.
         for (s, loan) in loans.sorted(by: { !$0.key.changesDisplay && $1.key.changesDisplay })
-        where loan.isReturning && now >= loan.next && !jobs.contains(where: { $0.setting == s }) {
+        // Wanted again already, after a short drop: Anchor in between would swing the picture.
+        where loan.isReturning && now >= loan.next && wishes[s] == nil && !(s == .screenSize && (hasOtherSize || !stopping && queries.contains(.ultrawide))) && !jobs.contains(where: { $0.setting == s }) {
             guard !stale.contains(s), let current = state.settings[s] else { return take(s.query) }
             if current == loan.owed.former || !loan.owed.values.contains(current) {
                 loans[s] = nil
@@ -405,7 +419,7 @@ final class ControlSession: @unchecked Sendable {
     private func nextWish(_ now: Double) -> Request? {
         for (s, v) in wishes where !jobs.contains(where: { $0.setting == s }) {
             // The glasses keep a size for each kind of picture, and one beyond the limits could not be put back.
-            if s == .screenSize, state.isUltrawide == true || state.is3D == true || state.settings[s].map({ !s.range.contains($0) }) == true { wishes[s] = nil; continue }
+            if s == .screenSize, hasOtherSize || state.settings[s].map({ !s.range.contains($0) }) == true { wishes[s] = nil; continue }
             // They do not say which mode they are in. Follow is right whatever it was.
             if s == .spaceMode, v == 1, state.settings[s] == nil, known.contains(s.query) || silence[s.query, default: 0] >= 2, !stale.contains(s) {
                 wishes[s] = nil
@@ -418,6 +432,8 @@ final class ControlSession: @unchecked Sendable {
                 if queries.contains(s.query) || stale.contains(s), !later.contains(where: { $0.query == s.query }) { return take(s.query) }
                 continue
             }
+            // Changed by the wearer while the connection was gone.
+            if let l = loans[s], l.isReturning, current != l.owed.former, !l.owed.values.contains(current) { loans[s] = nil }
             if loans[s] == nil {
                 guard current != v else { wishes[s] = nil; continue }
                 guard guardianIsReady(now) else { return nil }
@@ -454,6 +470,9 @@ final class ControlSession: @unchecked Sendable {
                 for s in loans.keys where s.query == q { loans[s]?.next = uptime() + timing.busy }
                 return
             }
+            let hadOtherSize = hasOtherSize
+            // The size known is then that of the other kind of picture.
+            defer { if hasOtherSize != hadOtherSize { stale.insert(.screenSize) } }
             switch q {
             case .firmwareVersion: state.firmware = ok ? answer?.text : nil
             case .factoryCalibration: state.calibration = ok ? answer?.text.flatMap(GlassesCalibration.init(json:)) : nil
@@ -479,7 +498,7 @@ final class ControlSession: @unchecked Sendable {
         // A newer change is still on its way, so this says nothing yet about how it ended.
         guard !jobs.contains(where: { $0.setting == s }) else { return }
         if let t = unread.removeValue(forKey: s) { settled[s] = max(settled[s] ?? 0, t) }
-        guard let loan = loans[s] else { return }
+        guard let loan = loans[s], !(s == .screenSize && hasOtherSize) else { return }
         guard let value else { loans[s]!.next = uptime() + timing.giveBackAgain; return }
         if loan.isReturning { return } // `nextReturn` decides.
         if loan.owed.values.contains(value), value != loan.owed.former {
@@ -509,6 +528,7 @@ final class ControlSession: @unchecked Sendable {
             }
         case .follow, .recentreCanvas:
             if answer?.isBusy == true, tryAgain(job) { return }
+            if case .follow = job.write, ok { state.followSent = true }
             for q: ControlWire.Query in [.stereo, .ultrawide, .anchor, .spaceMode] { readSoon(q) }
         case .setting(let s, let v):
             let now = uptime()
@@ -597,7 +617,7 @@ final class ControlSession: @unchecked Sendable {
 
     private func publish() {
         state.buttons = haveButtons ? .horizon : wantButtons ? .takingOver : owed ? .givingBack : .glasses
-        state.borrowed = loans.mapValues(\.owed.former)
+        state.borrowed = loans.filter { !($0.key == .screenSize && hasOtherSize) }.mapValues(\.owed.former)
         state.settled = settled
         owner?.publish(state, from: self)
     }

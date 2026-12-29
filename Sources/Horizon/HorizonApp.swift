@@ -34,6 +34,7 @@ private struct MonitorCommands: Commands {
             Button("Recenter") { model.run(.recenter) }.keyboardShortcut("r").disabled(!model.session.isActive)
             Button("Tidy Up") { model.tidyUp() }.keyboardShortcut("t").disabled(model.layout.placements.count < 2)
             Button("Quick Bar") { model.run(.bar) }.disabled(model.session.phase != .running || model.isPaused)
+            Button("Something Went Wrong") { model.somethingWentWrong() }.disabled(!model.session.isActive)
             Divider()
             Button("Add Monitor") { model.addMonitor() }.keyboardShortcut("n").disabled(model.layout.next == nil)
             Button(model.selected.map { "Remove Monitor \($0 + 1)" } ?? "Remove Monitor") { if let slot = model.selected { model.removeMonitor(slot) } }.disabled(model.selected == nil || model.layout.placements.count < 2)

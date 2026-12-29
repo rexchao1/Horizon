@@ -1,6 +1,7 @@
 import HorizonAmbient
 import HorizonCore
 import HorizonGlasses
+import HorizonGuard
 import HorizonSystem
 import SwiftUI
 
@@ -126,7 +127,7 @@ private struct ControlSettings: View {
         ("R", "Bring the monitors to where you look"), ("⇧ R", "The same, level with the horizon"), ("H", "Pause or show the picture"),
         ("1 to 4", "Focus a monitor, again to leave"), ("F", "Focus the monitor you look at"), ("Tab", "Next monitor"),
         ("B", "Quick bar on the monitor you use"), ("P", "Bring the pointer to where you look"), ("G", "Glance at time, agents and music"), ("E", "Crisp text on or off"),
-        ("− and =", "Less or more look-ahead"), ("Escape", "Stop Horizon"),
+        ("− and =", "Less or more look-ahead"), ("W", "Something went wrong: note this moment"), ("Escape", "Stop, also when Horizon no longer answers"),
     ]
     var body: some View {
         Form {
@@ -135,6 +136,12 @@ private struct ControlSettings: View {
             } header: { Text("While Horizon is on") } footer: {
                 Footnote(model.refusedShortcuts > 0 ? "\(model.refusedShortcuts) of these are used by another app and will not work here." : "You never need these for everyday use.")
             }
+            Section {
+                Button("Show Horizon’s notes in Finder") {
+                    let folder = eventDirectory(data: horizonDataDirectory())
+                    NSWorkspace.shared.activateFileViewerSelecting([EventLog.files(in: folder).last ?? folder])
+                }
+            } footer: { Footnote("Horizon notes what it did, so that a problem can be explained. Never what is on screen, which apps you use or what you type. The notes stay on this Mac, and old ones are deleted.") }
             Section {
                 LabeledContent("Send the front window to a monitor", value: "⌃⌥⇧ 1 to 4")
                 LabeledContent("Bring it back to this Mac", value: "⌃⌥⇧ 0")

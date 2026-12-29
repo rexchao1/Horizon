@@ -14,6 +14,41 @@ final class SessionRulesTests: XCTestCase {
         XCTAssertFalse(h(0.01, true, around: false).isAround)
     }
 
+    /// 29 December: macOS kept the new monitor off for nine seconds. Horizon gave up after 4.5 and never looked again, or asked without end.
+    func testAMonitorThatComesLateIsStillTakenIntoUse() {
+        func next(_ wanted: [Int: Shape], _ made: [Int: Shape], _ listed: Set<Int>, _ online: Set<Int> = [], refused: [Int: Shape]? = nil) -> MonitorStep {
+            .next(wanted: wanted, made: made, listed: listed, online: online, refused: refused)
+        }
+        XCTAssertEqual(next([0: .ultrawide], [0: .normal, 1: .normal], [0, 1]), .change(remove: [0, 1]))
+        XCTAssertEqual(next([0: .ultrawide], [0: .ultrawide], []), .wait([0]), "neither given up nor made again")
+        XCTAssertEqual(next([0: .ultrawide], [0: .ultrawide], [], [0]), .adopt)
+        XCTAssertEqual(next([0: .ultrawide], [0: .ultrawide], [0]), .none)
+        XCTAssertEqual(next([0: .normal], [0: .ultrawide], []), .change(remove: [0]), "another layout is the way out")
+        XCTAssertEqual(next([0: .normal, 1: .normal], [0: .normal], [0]), .change(remove: []))
+        XCTAssertEqual(next([0: .normal, 1: .normal], [0: .normal], [0], refused: [0: .normal, 1: .normal]), .none)
+        XCTAssertEqual(next([0: .normal, 1: .normal], [0: .normal], [], [0], refused: [0: .normal, 1: .normal]), .adopt, "the one that was made still counts")
+    }
+
+    /// Without monitors macOS put the glasses' own display above the Mac's screen, for 55 seconds: the pointer and windows went there unseen.
+    func testTheGlassesStayParkedWithoutAnyMonitor() {
+        let mac = CGRect(x: 0, y: 0, width: 1728, height: 1117), size = CGSize(width: 1920, height: 1200)
+        XCTAssertEqual(Arrangement.plan(placements: [], main: mac, glasses: size).glasses, CGPoint(x: 1728, y: 1117))
+        XCTAssertNil(Arrangement.plan(placements: [], main: nil, glasses: size).glasses)
+    }
+
+    func testAppsBehindThePictureAreBroughtBackOrNamed() {
+        var s = Strays()
+        XCTAssertNil(s.look(["Notes"], canMove: true, isDragging: true))
+        XCTAssertNil(s.look(["Notes"], canMove: true, isDragging: false), "it may only be passing")
+        XCTAssertEqual(s.look(["Notes"], canMove: true, isDragging: false), .bringBack)
+        XCTAssertEqual(s.look(["Notes"], canMove: true, isDragging: false), .bringBack)
+        XCTAssertEqual(s.look(["Notes"], canMove: true, isDragging: false), .tell(["Notes"]), "it does not let itself be moved")
+        XCTAssertNil(s.look(["Notes"], canMove: true, isDragging: false), "said once")
+        XCTAssertEqual(s.look([], canMove: true, isDragging: false), .clear)
+        XCTAssertNil(s.look(["Notes"], canMove: false, isDragging: false))
+        XCTAssertEqual(s.look(["Notes"], canMove: false, isDragging: false), .tell(["Notes"]))
+    }
+
     func testAStuckProcessEndsOnlyWhenItHasTo() {
         func looks(_ gone: Bool, answers: (Int) -> Bool = { _ in false }) -> Int? {
             var w = StuckWatch()

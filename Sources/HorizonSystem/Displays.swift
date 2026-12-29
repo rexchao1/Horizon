@@ -141,8 +141,12 @@ public enum Displays {
             helper.arguments = [helperFlag] + [Int(id), o.width, o.height, o.pixelWidth, Int(o.refreshRate.rounded()), Int(p.x), Int(p.y)].map(String.init)
             // Not waited for: whoever arranges looks at what comes of it anyway.
             try helper.run()
+            onHelper?()
         }
     }
+
+    /// What a helper changed does not end with this process, so `EscapeGuard` must know.
+    nonisolated(unsafe) public static var onHelper: (@Sendable () -> Void)?
 
     static let helperFlag = "--set-display"
     /// What the app does instead of being the app when `apply` started it. For the login session, because a change for the app only
@@ -280,7 +284,25 @@ public final class VirtualMonitors {
     private var displays: [Int: Made] = [:]
     /// Still there, but another one has taken their slot.
     private var retired: [Made] = []
-    public var everyID: Set<CGDirectDisplayID> { Set(ids.values).union(retired.map(\.display.displayID)) }
+    public var everyID: Set<CGDirectDisplayID> { Set((Array(displays.values) + retired).map(\.display.displayID)) }
+    /// Every monitor made, also those macOS keeps off. It cannot turn one shape into the other: that one has to be removed and made again.
+    public var shapes: [Int: Shape] { displays.mapValues(\.shape) }
+    /// Of those not in `ids` yet, the ones macOS shows by now.
+    public var arrived: Set<Int> {
+        let late = displays.filter { ids[$0.key] == nil }
+        guard !late.isEmpty else { return [] }
+        let places = Displays.places(late.values.map(\.display.displayID))
+        return Set(late.filter { places[$0.value.display.displayID] != nil }.keys)
+    }
+    public func adopt() { for slot in arrived { ids[slot] = displays[slot]?.display.displayID } }
+    /// `create` or `replace` is at work.
+    public private(set) var isBusy = false
+    /// macOS keeps a monitor off for longer than usual while `create` or `replace` waits for it.
+    public var onWaiting: (() -> Void)?
+    public struct NotListed: LocalizedError {
+        public var slot: Int
+        public var errorDescription: String? { "macOS has not turned on monitor \(slot + 1). If it asks on the Mac's screen what to do with the new display, choose to extend." }
+    }
     private var lastToken = 0
     /// macOS took a monitor away without being asked.
     public var onLost: ((Int) -> Void)?
@@ -291,22 +313,25 @@ public final class VirtualMonitors {
     public init() {}
     public nonisolated static var isSupported: Bool { Displays.standIn != nil || HZVirtualDisplay.isSupported() }
 
-    /// Returns once all of them are usable. After an error, `removeAll` removes those that were made.
-    public func create(_ requests: [Request], tuning: StartTuning = .current) async throws {
+    /// Returns once all of them are usable. After an error, `removeAll` removes those that were made. After `NotListed`, thrown when macOS
+    /// keeps one off for `limit` seconds, that one stays, and `arrived` tells when it is there.
+    public func create(_ requests: [Request], tuning: StartTuning = .current, limit: Double) async throws {
+        isBusy = true
+        defer { isBusy = false }
         let new = requests.filter { displays[$0.slot] == nil }
         if tuning.creation == .single {
             for r in new {
                 try await make([[r]])
-                try await waitUntilListed([r.slot], poll: tuning.poll)
+                try await waitUntilListed([r.slot], poll: tuning.poll, limit: limit)
             }
         } else {
             try await make(tuning.creation == .parallel ? new.map { [$0] } : [new])
-            try await waitUntilListed(new.map(\.slot), poll: tuning.poll)
         }
+        try await waitUntilListed(requests.map(\.slot), poll: tuning.poll, limit: limit)
     }
 
     /// Another monitor for the slot. The old one stays until `removeRetired`, so that the new one gets another place in macOS's list.
-    public func replace(_ request: Request, tuning: StartTuning = .current) async throws {
+    public func replace(_ request: Request, tuning: StartTuning = .current, limit: Double) async throws {
         var r = request
         if let old = displays[r.slot] {
             r.copy = (old.copy + 1) % 8
@@ -314,7 +339,7 @@ public final class VirtualMonitors {
             displays[r.slot] = nil
             ids[r.slot] = nil
         }
-        try await create([r], tuning: tuning)
+        try await create([r], tuning: tuning, limit: limit)
     }
 
     public func removeRetired(tuning: StartTuning = .current) async {
@@ -393,13 +418,16 @@ public final class VirtualMonitors {
         onLost?(slot)
     }
 
-    private func waitUntilListed(_ slots: [Int], poll: Double) async throws {
-        let end = CACurrentMediaTime() + 4.5
+    private func waitUntilListed(_ slots: [Int], poll: Double, limit: Double) async throws {
+        let start = CACurrentMediaTime(), end = start + limit
+        var hasTold = false
         while true {
             let places = Displays.places(slots.compactMap { displays[$0]?.display.displayID })
             for slot in slots { if let id = displays[slot]?.display.displayID, places[id] != nil { ids[slot] = id } }
             guard let missing = slots.first(where: { ids[$0] == nil }) else { return }
-            if CACurrentMediaTime() >= end { throw SystemError("Monitor \(missing + 1) never appeared.") }
+            let now = CACurrentMediaTime()
+            if now >= end { throw NotListed(slot: missing) }
+            if now - start > 1.5, !hasTold { hasTold = true; onWaiting?() }
             try await Task.sleep(for: .milliseconds(poll))
         }
     }
@@ -417,9 +445,6 @@ public final class VirtualMonitors {
         guard let i = ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: sharp) ?? ModeChoice.monitor(offers, wide: p.pointsWide, high: p.pointsHigh, sharp: false) else { return nil }
         return now?.width == offers[i].width && now?.pixelWidth == offers[i].pixelWidth ? nil : .init(offer: offers[i], mode: modes[i])
     }
-
-    /// macOS cannot turn one into the other: it has to be removed and made again.
-    public func shape(slot: Int) -> Shape? { displays[slot]?.shape }
 
     /// What macOS really made, in pixels.
     public func pixels(slot: Int) -> (Int, Int)? { ids[slot].flatMap(Displays.seen).map { ($0.pixelWidth, $0.height * $0.pixelWidth / $0.width) } }

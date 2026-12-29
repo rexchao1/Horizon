@@ -182,6 +182,56 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(glasses.calls.first { $0.type == mode }?.body, [0x1A, 2, 8, 1])
     }
 
+    /// There a press can bring Anchor unseen, and then both would turn the picture.
+    func testAPressOnGlassesThatDoNotNameTheirModeBringsFollowBack() {
+        glasses.on(10421, .refuse)
+        glasses.on(10404, .value([0x10, 1])) // Spatial Anchor, which is not their mode.
+        control.start()
+        control.borrow(.spaceMode, to: 1)
+        wait("Follow") { control.state.followSent }
+        XCTAssertEqual(control.state.holdsPicture, false)
+        glasses.press(1, down: true); glasses.press(1, down: false)
+        wait("Follow again") { written(mode) == 2 }
+        control.giveBack(.spaceMode)
+        wait("over") { !control.state.followSent }
+        glasses.press(1, down: true); glasses.press(1, down: false)
+        usleep(400_000)
+        XCTAssertEqual(written(mode), 2, "without a session they are left alone")
+    }
+
+    /// The glasses keep a size for each kind of picture.
+    func testUltrawideDoesNotLoseTheSizeOf2D() {
+        glasses.turn(size, to: 0.8)
+        connect()
+        control.borrow(.screenSize, to: 100)
+        wait("borrowed") { control.state.settings[.screenSize] == 100 }
+        usleep(400_000)
+        glasses.turn(ultrawide, to: 1); glasses.turn(size, to: 0.96)
+        wait("Ultrawide") { control.state.isUltrawide == true && control.state.settings[.screenSize] == 96 }
+        control.giveBack(.screenSize)
+        usleep(500_000)
+        XCTAssertEqual(glasses.value(size)!, 0.96, accuracy: 0.001, "that of Ultrawide is left alone")
+        glasses.turn(size, to: 1); glasses.turn(ultrawide, to: 0)
+        wait("theirs again") { abs(glasses.value(size)! - 0.8) < 0.001 && control.state.borrowed.isEmpty }
+    }
+
+    /// Wanted again before the glasses are back: Anchor in between would swing every monitor.
+    func testAShortDropDoesNotGoThroughAnchor() {
+        glasses.turn(mode, to: 0)
+        connect()
+        control.borrow(.spaceMode, to: 1)
+        wait("Follow") { control.state.settings[.spaceMode] == 1 }
+        usleep(400_000)
+        glasses.drop()
+        wait("gone") { control.state.link != .connected }
+        control.borrow(.spaceMode, to: 1)
+        wait("back") { glasses.connections == 2 && control.state.settings[.spaceMode] == 1 }
+        usleep(400_000)
+        XCTAssertEqual(glasses.calls.filter { $0.type == mode }.map { $0.body.last }, [1])
+        control.stop()
+        XCTAssertEqual(glasses.value(mode), 0, "still put back at the end")
+    }
+
     func testUltrawideKeepsItsSize() {
         glasses.turn(ultrawide, to: 1)
         glasses.turn(size, to: 0.9)

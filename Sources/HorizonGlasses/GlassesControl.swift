@@ -30,6 +30,8 @@ public final class GlassesControl: @unchecked Sendable {
         public var isUltrawide: Bool?
         public var anchorOn: Bool?
         public var follow: Bool?
+        /// They do not name their mode, and Horizon has put them in Follow.
+        public var followSent = false
         public var settings: [ControlWire.Setting: Int] = [:]
         /// How far the glasses let one go, where they say so. Differs between 2D, 3D and Ultrawide.
         public var ranges: [ControlWire.Setting: ClosedRange<Int>] = [:]
@@ -47,16 +49,18 @@ public final class GlassesControl: @unchecked Sendable {
 
         public init() {}
 
-        /// The glasses turn the picture against the head themselves, so Horizon must not do it as well. nil while they have not said.
+        /// Horizon must not turn the picture against the head: the glasses do it themselves, or in Side View show it small in a corner. nil while they have not said.
         public var holdsPicture: Bool? {
             if isUltrawide == true { return true }
-            if let mode = settings[.spaceMode] { return mode == 0 }
+            if let mode = settings[.spaceMode] { return mode != 1 }
+            // Spatial Anchor would otherwise keep one monitor flat for good.
+            if followSent { return false }
             return anchorOn == nil && isUltrawide == nil ? nil : anchorOn == true
         }
 
         /// Set when the glasses hold the picture in space themselves. Horizon would then move it a second time.
         public var trackingConflict: String? {
-            if isUltrawide != true, settings[.spaceMode] == 0 || settings[.spaceMode] == nil && anchorOn == true { return "The glasses' own anchor is on. Turn it off so only Horizon tracks your head." }
+            if isUltrawide != true, settings[.spaceMode] == 0 || settings[.spaceMode] == nil && anchorOn == true && !followSent { return "The glasses' own anchor is on. Turn it off so only Horizon tracks your head." }
             if isUltrawide == true { return "The glasses are in Ultrawide and track your head themselves. Turn Ultrawide off." }
             if follow == false { return "The glasses are in Side View. Switch them to follow mode." }
             return nil

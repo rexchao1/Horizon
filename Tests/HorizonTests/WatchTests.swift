@@ -58,6 +58,65 @@ final class WatchTests: XCTestCase {
         await Task.detached { control.stop() }.value
     }
 
+    private func track(_ change: (FakeGlasses) -> Void, _ body: (FakeGlasses, Borrowed, @escaping () -> GlassesControl.State, (String, Double, () -> Bool) async -> Void) async -> Void) async {
+        let glasses = FakeGlasses()
+        glasses.use(FakeGlasses.settings1S)
+        change(glasses)
+        defer { glasses.shutDown() }
+        let panel = GlassesPanel(), borrowed = Borrowed(panel)
+        var state = GlassesControl.State()
+        let control = GlassesControl(endpoint: .init(host: "127.0.0.1", port: glasses.port), guardian: URL(fileURLWithPath: ".build/debug/horizon-guardian"),
+                                     onState: { s in DispatchQueue.main.async { MainActor.assumeIsolated { state = s; panel.update(s) } } })
+        panel.connect(control)
+        control.start()
+        var now = 100.0
+        await body(glasses, borrowed, { state }) { what, speed, ok in
+            for _ in 0..<2400 {
+                if ok() { return }
+                now += 0.005 * speed
+                borrowed.track(true, state, at: now)
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            XCTFail("Never happened: \(what), \(state.settings)")
+        }
+        await Task.detached { control.stop() }.value
+    }
+
+    /// Follow must be asked for again, or one flat monitor is all there is until Horizon is started again.
+    func testFollowIsAskedForAgainWhenItWasRefused() async {
+        await track({ $0.turn(10284, to: 0); $0.on(10284, .refuse) }) { glasses, _, state, wait in
+            await wait("asked", 1) { glasses.calls.contains { $0.type == 10284 } }
+            glasses.on(10284, .value([]))
+            await wait("Follow after all", 10) { state().settings[.spaceMode] == 1 }
+        }
+    }
+
+    /// The first press goes to Anchor, since Horizon has them in Follow; the next is the wearer's own Follow.
+    func testTheWearersOwnFollowIsNoticed() async {
+        await track({ $0.turn(10284, to: 0) }) { glasses, borrowed, state, wait in
+            var said: [Bool] = []
+            borrowed.onFollow = { said.append($0) }
+            func press(_ mode: Float) { glasses.turn(10284, to: mode); glasses.press(1, down: true); glasses.press(1, down: false) }
+            await wait("Follow", 1) { state().settings[.spaceMode] == 1 }
+            XCTAssertEqual(said, [], "Horizon's own is not theirs")
+            press(0)
+            await wait("Anchor", 1) { said == [false] }
+            press(1)
+            await wait("their Follow", 1) { said == [false, true] }
+        }
+    }
+
+    /// Ultrawide works in their own mode: Follow, which was Horizon's, must not stay on.
+    func testUltrawideGetsTheWearersModeBack() async {
+        await track({ $0.turn(10284, to: 0) }) { glasses, _, state, wait in
+            await wait("Follow", 1) { state().settings[.spaceMode] == 1 && state().borrowed[.spaceMode] == 0 }
+            glasses.turn(10278, to: 1)
+            await wait("Anchor in Ultrawide", 1) { state().isUltrawide == true && glasses.value(10284) == 0 }
+            glasses.turn(10278, to: 0)
+            await wait("Follow again", 1) { state().isUltrawide == false && glasses.value(10284) == 1 }
+        }
+    }
+
     /// The glasses take back what was borrowed when the connection drops, and nobody may be looking at that moment.
     func testLowHeatSurvivesAShortDropAndEndsWithTheSession() async throws {
         let glasses = FakeGlasses()

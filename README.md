@@ -19,12 +19,13 @@ open build/Horizon.app
 ```
 
 Opening it changes nothing. **Start** adds the monitors, and asks for Screen Recording the first time, which is how the
-monitors' pictures reach the glasses. Horizon records and stores nothing. Without glasses, Start runs in Preview: the
+monitors' pictures reach the glasses. No picture is recorded or stored. Horizon only notes what it did itself (see below). Without glasses, Start runs in Preview: the
 monitors are real, and you turn your head by dragging.
 
 ## Stop
 
-**⌃⌥ Escape** works from anywhere. So do Stop, quitting, and `kill`. If Horizon crashes, macOS removes the
+**⌃⌥ Escape** works from anywhere, also when Horizon no longer answers: a second small process hears it too, waits two seconds,
+and then ends Horizon by force. Stop, quitting and `kill` end it too. If Horizon crashes, macOS removes the
 monitors itself. If the screens ever look wrong: quit Horizon, unplug the glasses, and log out if that is not enough.
 
 ## Shortcuts, only while Horizon is on
@@ -40,6 +41,13 @@ monitors itself. If the screens ever look wrong: quit Horizon, unplug the glasse
 | G | Glance: time, agents, music |
 | V | Voice command, if turned on |
 | ⇧1 to ⇧4, ⇧0 | Send the front window to a monitor, or back to the Mac (needs Accessibility) |
+| W | Something went wrong: marks this moment in Horizon's notes |
+
+## Horizon's notes
+
+A small log of what Horizon did: starting and stopping, displays coming and going, settings of the glasses, shortcuts by name, errors.
+Never what is on screen, window titles, apps, keys typed, or the glasses' serial number. At most 2 MB, on this Mac only, readable by you only:
+`~/Library/Application Support/Horizon/Events`. Read it with `horizon-probe events`.
 
 ## What to expect from the glasses
 
