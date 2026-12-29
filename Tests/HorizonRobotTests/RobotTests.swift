@@ -37,6 +37,7 @@ final class RobotTests: XCTestCase {
         ("and with the lid closed", "lid 1; start; settle; shape 1; settle"),
         ("a change of size ended the check of what macOS records", "stereo 1; start; settle"),
         ("a still monitor showed the picture of the rehearsal", "unplug; start; wait 700; plug; settle"),
+        ("a size of Ultrawide was put back in 2D", "settle; wait 450; start; ultrawide 1; wait 700; settle"),
         ("3D was not named", "stereo 1; settle; start; settle"),
         ("a monitor taken away while starting was waited for", "start; remove 1; settle"),
         ("late monitors", "lateMonitor 9; start; settle; wait 9000; settle"),

@@ -108,6 +108,8 @@ final class ControlSession: @unchecked Sendable {
     private var namesKind: Set<ControlWire.Query> = []
     /// A size nobody expected was read, and now the kind of picture and the size once more.
     private var asksKind = false
+    /// Still to be asked before the size is borrowed.
+    private var beforeSize: [ControlWire.Query] = []
     /// Outlives a connection too: a `set` that was lost with it is over.
     private var settled: [ControlWire.Setting: Int] = [:]
 
@@ -190,6 +192,7 @@ final class ControlSession: @unchecked Sendable {
         namesMode = false
         namesKind = []
         asksKind = false
+        beforeSize = []
         silence = [:]
         nextRefresh = uptime() + timing.refresh
         nextGiveBack = 0
@@ -449,7 +452,12 @@ final class ControlSession: @unchecked Sendable {
                 continue
             }
             // Once only, whatever comes of it.
-            if unsure.remove(s) != nil { return take(s.query) }
+            if unsure.remove(s) != nil {
+                // The size last, or one of Ultrawide, turned on this moment, would be taken for that of 2D.
+                if s == .screenSize { beforeSize = [.ultrawide, .screenSize]; return take(.stereo) }
+                return take(s.query)
+            }
+            if s == .screenSize, !beforeSize.isEmpty { return take(beforeSize.removeFirst()) }
             // They do not say which mode they are in. Follow is right whatever it was.
             if s == .spaceMode, v == 1, !namesMode, state.settings[s] == nil, known.contains(s.query) || silence[s.query, default: 0] >= 2, !stale.contains(s) {
                 wishes[s] = nil
