@@ -96,12 +96,16 @@ public final class FakeGlasses: @unchecked Sendable {
         }
     }
 
+    private var flatSize: Float = 1, isWide = false
     /// What else changes with Ultrawide and 3D.
     private func follows(_ type: Int, _ v: Float) {
         if type == Self.ultrawide || type == Self.sideBySide { busyUntil = now() + busyFor }
         if type == Self.ultrawide, let s = settings.firstIndex(where: { $0.write == Self.size }) {
             settings[s].kind = .float(v == 1 ? 0.85...1.2 : 0.8...1.3)
-            settings[s].value = v == 1 ? 0.96 : 1
+            // A size for each kind of picture, as the real ones are believed to keep.
+            if v == 1, !isWide { flatSize = settings[s].value }
+            settings[s].value = v == 1 ? 0.96 : isWide ? flatSize : settings[s].value
+            isWide = v == 1
             show(settings[s])
         }
     }

@@ -487,12 +487,23 @@ final class AppModel {
         if let size = s.settings[.screenSize], s.isUltrawide != true { session.screenSize = size }
     }
 
+    /// The size in 2D cannot be put back when Horizon ends while the glasses are in Ultrawide. So it is written down, and put back the next
+    /// time they are seen in 2D, if they still have what Horizon left.
+    private func keepSize(_ s: GlassesControl.State) {
+        let key = "owedScreenSize", noted = defaults.object(forKey: key) as? Int
+        if let owed = s.owedSize { if owed != noted { defaults.set(owed, forKey: key) }; return }
+        guard let noted, s.link == .connected, s.isUltrawide == false, s.is3D != true, s.isSizeFresh, let size = s.settings[.screenSize] else { return }
+        defaults.removeObject(forKey: key)
+        if size == 100, noted != 100 { panel.set(.screenSize, to: noted) }
+    }
+
     /// The glasses take their buttons back whenever the connection drops, so ask again on each new one.
     private func controlChanged(_ s: GlassesControl.State) {
         let isNew = s.link == .connected && glassesState.link != .connected
         recorder.glasses(s, before: glassesState)
         if glassesState != s { glassesState = s }
         panel.update(s)
+        keepSize(s)
         // Only when it is another one: using it starts the prediction of the head over.
         if let c = s.calibration, c != calibration { calibration = c; session.use(c) }
         // Also while the glasses are unplugged, or they would come back in Anchor for a moment.

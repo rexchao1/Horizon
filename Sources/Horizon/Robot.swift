@@ -101,10 +101,16 @@ extension RobotStep {
         if r.chance(60) { steps.append(.init(.settle)) }
         for _ in 0..<(1 + r.below(bursts)) {
             for _ in 0..<(1 + r.below(4)) {
-                steps.append(one(&r))
+                // Some things matter only right before a monitor is made.
+                if r.chance(8) {
+                    let before = [RobotStep(.lateMonitor, r.of([2, 4, 9, 40, 600])), .init(.mirrorMonitor), .init(.refuseMonitor, 1), .init(.unplug)].filter { only.contains($0.kind) }
+                    if !before.isEmpty { steps += [r.of(before), r.of([.init(.add), .init(.layout, r.below(8)), .init(.shape, r.below(4)), .init(.start)])] }
+                } else { steps.append(one(&r)) }
                 if r.chance(60) { steps.append(.init(.wait, r.of([5, 20, 60, 150, 300, 450, 700, 1000, 1700, 3000]))) }
             }
             steps.append(.init(.settle))
+            // The late one is there, or the user has answered.
+            if steps.contains(where: { $0.kind == .lateMonitor }), r.chance(40) { steps += [r.chance(50) && only.contains(.answerMac) ? .init(.answerMac) : .init(.wait, 10_000), .init(.settle)] }
         }
         // Horizon gives up waiting for a monitor after a minute at the start.
         if steps.contains(where: { $0.kind == .lateMonitor && $0.n > 60 }), r.chance(30) { steps += [.init(.wait, 65_000), .init(.settle)] }
@@ -200,7 +206,7 @@ enum RobotRules {
         // One macOS keeps off is waited for, and the others are used meanwhile.
         let wanted = m.shown.placements.filter { !isWaiting || s.monitorIDs[$0.slot] != nil }
         if isWaiting, !isToldToWait(s) { bad.append("waits for a monitor, and nobody is told") }
-        if isWaiting, m.shown.placements.count - wanted.count > o.waiting.count { bad.append("does not use a monitor that is there") }
+        if isWaiting, s.refusedMonitors == nil, m.shown.placements.count - wanted.count > o.waiting.count { bad.append("does not use a monitor that is there") }
         if hasTold(s) || s.advice == "This Mac has no screen on." { return }
         if Set(s.monitorIDs.keys) != Set(wanted.map(\.slot)) { return bad.append("monitors \(s.monitorIDs.keys.sorted()), layout \(wanted.map(\.slot).sorted())") }
         if Set(s.monitorIDs.values) != o.monitors.subtracting(o.waiting) { bad.append("\(o.monitors.count) displays for \(s.monitorIDs.count) monitors") }
@@ -245,7 +251,8 @@ enum RobotRules {
         // Said to the user, who then has to do something.
         if hasTold(s) { return }
         let fits = isWide && scene.trackingMode != .around ? o.shown == 2 ? 2 : 1 : scene.trackingMode == .around ? all : scene.canvas == nil ? 1 : min(2, all)
-        if let n = o.shown, n != fits, o.isLit { bad.append("\(n) monitors in the picture, not \(fits)") }
+        // One made anew in another shape keeps its last picture for as long as macOS keeps it off.
+        if let n = o.shown, n != fits, o.isLit, o.waiting.isEmpty || n < fits || n > scene.layout.placements.count { bad.append("\(n) monitors in the picture, not \(fits)") }
         let horizon = scene.trackingMode == .around && scene.usesGlassesMotion
         if o.isMute { return }
         // Said to the wearer, who alone can change it.
@@ -281,10 +288,12 @@ struct RobotRun {
     var log: ((String) -> Void)?
 
     func settle(_ i: Int) async -> Failure? {
-        var bad: [String] = [], waited = 0.0
+        var bad: [String] = [], waited = 0.0, late = world.outside.waiting
         repeat {
             await world.pause(0.25)
             waited += 0.25
+            // One that comes only now has to be taken in first.
+            if late != world.outside.waiting { (late, waited) = (world.outside.waiting, 0) }
             bad = RobotRules.broken(world.model, world.outside)
             guard bad.isEmpty else { continue }
             // It must stay so, and be left alone.

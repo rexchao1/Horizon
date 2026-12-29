@@ -20,7 +20,7 @@ final class Session {
     @ObservationIgnored private var nextReport = 0.0
     @ObservationIgnored var reports = true
     /// A set of monitors macOS would not make.
-    @ObservationIgnored private var refusedMonitors: [Int: Shape]?
+    @ObservationIgnored private(set) var refusedMonitors: [Int: Shape]?
     @ObservationIgnored private var changesMonitors = false
     @ObservationIgnored private var hiddenSince: CFTimeInterval?
     /// How often macOS has refused an arrangement in a row, when it is asked for again, and what the wearer was told.

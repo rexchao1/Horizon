@@ -30,6 +30,10 @@ public final class GlassesControl: @unchecked Sendable {
         public var isUltrawide: Bool?
         public var anchorOn: Bool?
         public var follow: Bool?
+        /// The wearer's screen size in 2D while Horizon has another there, also when that cannot be reached because of Ultrawide or 3D.
+        public var owedSize: Int?
+        /// The size in `settings` has been read since the kind of picture changed.
+        public var isSizeFresh = false
         /// They do not name their mode, and Horizon has put them in Follow.
         public var followSent = false
         public var settings: [ControlWire.Setting: Int] = [:]

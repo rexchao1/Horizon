@@ -645,6 +645,8 @@ final class ControlSession: @unchecked Sendable {
         state.buttons = haveButtons ? .horizon : wantButtons ? .takingOver : owed ? .givingBack : .glasses
         state.borrowed = loans.filter { !($0.key == .screenSize && hasOtherSize) }.mapValues(\.owed.former)
         state.settled = settled
+        state.owedSize = loans[.screenSize]?.owed.former
+        state.isSizeFresh = !stale.contains(.screenSize)
         owner?.publish(state, from: self)
     }
 }

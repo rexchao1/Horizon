@@ -97,7 +97,9 @@ final class SimMac: StandInMac {
         log?("\(lastID) comes, \(name)\(late > 1 ? ", in \(late) s" : "")")
         let right = displays.map(\.bounds.maxX).max() ?? 0
         displays.append(Display(id: lastID, kind: kind, name: name, bounds: CGRect(x: right, y: 0, width: Double(mode.width), height: Double(mode.height)), mode: mode, offers: offers,
-                                listed: clock.now + late, known: clock.now + late + soon(0.3), drawn: clock.now + late + 0.1))
+                                listed: clock.now + late,
+                                // On 28 December AppKit knew the glasses only after macOS's last word about them.
+                                known: clock.now + late + soon(!isCalm && random.chance(25) ? 2.5 : 0.3), drawn: clock.now + late + 0.1))
         return lastID
     }
 

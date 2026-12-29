@@ -144,6 +144,7 @@ final class SimWorld: RobotWorld {
     private var isWide: Bool { glasses.value(Self.ultrawide) == 1 || glasses.value(Self.stereo) == 1 }
 
     /// What was chosen in Horizon a moment before the glasses stopped listening may or may not have reached them.
+    private var flatSize: Float = 1
     private var justSet: [Int: Double] = [:]
     private static let interrupts: Set<RobotStep.Kind> = [.unplug, .dropLink, .silent, .refuse, .quit, .kill, .ultrawide, .stereo, .sleep, .unnamed]
     /// Cables and lids take their time, however fast someone is.
@@ -174,7 +175,7 @@ final class SimWorld: RobotWorld {
         case .ultrawide:
             guard mac.glasses != nil, glasses.value(Self.ultrawide) != Float(n) else { return }
             turn(Self.ultrawide, Float(n))
-            theirs[Self.size] = glasses.value(Self.size)
+            if n == 1 { flatSize = theirs[Self.size] ?? 1; theirs[Self.size] = glasses.value(Self.size) } else { theirs[Self.size] = flatSize }
             // Turning it off leaves them in Anchor (decisions.md 4a).
             if n == 0 { turn(Self.mode, 0) }
             again(wide: isWide)
@@ -266,7 +267,7 @@ final class SimWorld: RobotWorld {
 
     /// Everything as it should be for the end: all there, answering, and nobody in the way.
     func makeWhole() async {
-        for s in ["answers", "motion", "recording 0", "menu 0", "look 0", "answerMac", "plug"] { await perform(RobotStep(s)!) }
+        for s in ["answers", "ultrawide 0", "stereo 0", "motion", "recording 0", "menu 0", "look 0", "answerMac", "plug"] { await perform(RobotStep(s)!) }
         (mac.refusals, mac.monitorRefusals, mac.lateness, mac.mirrorsNext) = (0, 0, nil, false)
         isLinked = true
     }
