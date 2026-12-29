@@ -1061,6 +1061,8 @@ final class Session {
         return (window?.surface.statistics, pose.takeScore())
     }
 
+    var handOver: String { window?.handOver ?? "no window" }
+
     /// What decides how still the monitors stand, every ten seconds, for whoever started Horizon from a terminal.
     private func report(at now: CFTimeInterval) {
         guard reports, isGlassesSession, let s = window?.surface, now >= nextReport else { return }

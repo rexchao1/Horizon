@@ -3,6 +3,7 @@
 #   scripts/eval.sh --uses-my-displays real [monitors=1] [seconds=30] [busy=1]
 #       On the real glasses: plays back recorded head motion and compares every picture with where the head then was.
 #       HORIZON_OUTPUT=queued compares with macOS's own frame queue; HORIZON_REPLAY_MOTION=file.f64 plays another recording.
+#       Against late pictures, one or more: HORIZON_DIRECT=1 or =sync, HORIZON_WARM=1, HORIZON_REALTIME=1, HORIZON_TIMED=1 (docs/decisions.md 1).
 #   scripts/eval.sh --uses-my-displays simulated look=1
 #       On simulated glasses: adds, removes, pauses... while filming, and finds blinks and jumps. Stills in build/look.
 #       look=2: other refresh rate, glasses unplugged and back, another screen beside them, Anchor. look=3: only unplugged and back.
@@ -11,7 +12,7 @@
 # Takes over the displays, so runs queue up, and each waits until nobody has touched the Mac for two minutes (NOW=1 does not).
 set -uo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" != "--uses-my-displays" ]; then sed -n 2,12p "$0"; exit 2; fi
+if [ "${1:-}" != "--uses-my-displays" ]; then sed -n 2,13p "$0"; exit 2; fi
 kind="${2:-}"; shift 2
 if [ "${HORIZON_LOCKED:-}" != 1 ]; then
     # The lock ends with this process, however it ends.

@@ -40,6 +40,17 @@ What keeps monitors still, each found missing on the glasses once:
   4 to 10% of pictures still come one refresh late; that time is lost in macOS's hand-over, not on the GPU. Tried and worse or no better: display sync on
   (queue grows to 25 to 40 ms), a queue held back to 0 or 1 (12.5 to 13.7 ms, alternating, shake 0.6 to 1.2), a private GPU priority (no difference), fixed margins of
   4 to 7 ms (as good as the learned one). A picture may tear near the top or bottom edge; nobody has looked yet. `HORIZON_OUTPUT=queued` is the old way.
+  **Not yet tried on the glasses**, each off by default (`Pacing`):
+
+  | | What it does | Why |
+  | --- | --- | --- |
+  | `HORIZON_DIRECT=1` | View says it is opaque, layer in the screen's own colours | Late pictures do not come in whole refreshes: 3.5 to 5 ms pass between GPU and screen, up to 11 at p95. That looks like macOS drawing the screen itself. AppKit does paint a black background behind our picture, which kept other apps from going straight to the screen |
+  | `HORIZON_DIRECT=sync` | The same with display sync, and one refresh left out after a late picture | Straight to the screen without sync tears. Only worth a run if the first says "straight to the screen" |
+  | `HORIZON_WARM=1` | 0.4 ms of GPU work nobody sees, 1.5 ms before each picture | A frame took 1 to 2 ms on the GPU in the session, 0.3 to 0.5 unpaced: it slows down in between |
+  | `HORIZON_REALTIME=1` | Real-time thread, `mach_wait_until` | `Thread.sleep` wakes 0.9 to 2 ms late, a real-time thread 0.01 to 0.02 |
+  | `HORIZON_TIMED=1` | `present(at:)` the refresh | Would allow an early start without tearing, if macOS heeds it with sync off |
+
+  `scripts/eval.sh` prints the share of late pictures, whether they come in runs, and whether macOS passes the picture straight to the screen.
   The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
   (`HORIZON_RECORD_MOTION`) should decide any further filter.
