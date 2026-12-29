@@ -135,6 +135,8 @@ struct RobotOutside {
     var glassesTurn: Bool?
     /// The picture is small in a corner.
     var isSideView = false
+    /// How large they show the picture, in percent of the view.
+    var screenSize: Int?
     var hasMotion = true
     /// The head was turned away on purpose, or down to the Mac.
     var looksAway = false
@@ -256,6 +258,8 @@ enum RobotRules {
             if !horizon, !glasses, o.hasMotion { bad.append("nobody turns the picture") }
             if !horizon, !glasses, !o.hasMotion, s.motionAdvice == nil { bad.append("nobody turns the picture, and nobody is told") }
         }
+        // A corner of the monitors would stay behind the edge of the glasses' screen, or the picture be too large.
+        if horizon, let size = o.screenSize, abs(size - s.screenSize) > 1 { bad.append("drawn for a screen of \(s.screenSize)%, which is \(size)%") }
         if horizon, o.hasMotion, s.motionAdvice != nil { bad.append("says there is no motion") }
         // A picture as wide as the signal, or half of it is missing.
         if (scene.canvas != nil) != (GlassesMatcher.signal(of: g) == .ultrawide) { bad.append("drawn for another signal") }
