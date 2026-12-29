@@ -88,6 +88,11 @@ What keeps monitors still, each found missing on the glasses once:
   The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings
   (`HORIZON_RECORD_MOTION`) should decide any further filter.
+- **Never let the GPU write into a surface that is on a screen or queued for one.** Done on the glasses on 28 December (`horizon-probe hand-over look`,
+  part 3): both displays stuck about 3 s in, and macOS restarted WindowServer, ending every open app. The GPU report says "blocked by IOFence": writers
+  waiting for a surface whose reader never let go. `hand-over latch` writes the same way, so do not run it as it is. Untried: copying in with the CPU,
+  which takes no such fence. While recording it would not help anyway, because macOS then shows its own copy.
+
 - **Gravity averaged over 3 s in the world**, so the head's own accelerations do not tilt the room.
 
 **Judge any change to this with `horizon-probe steadiness RECORDING`, not by asking someone to wear the glasses.** On the one public recording of real
