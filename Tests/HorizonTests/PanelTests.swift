@@ -1,6 +1,7 @@
 import XCTest
 @testable import Horizon
 import HorizonGlasses
+import HorizonCore
 import HorizonGlassesSimulator
 @testable import HorizonSystem
 
@@ -72,5 +73,45 @@ final class PanelTests: XCTestCase {
         XCTAssertNil(panel.volume)
         XCTAssertTrue(SoundOutput.isGlasses(name: "USB Audio", model: "USB Audio:3318:043E"))
         XCTAssertEqual(SoundOutput.symbol(name: "Someone's AirPods Pro", transport: 0x626C_7565, source: 0), "airpodspro")
+    }
+
+    func testCurveAndTransparencyAreKeptAndUndoneAndLeaveTheLayoutAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), suite = "app.horizon.test.curve.\(getpid())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        let model = try AppModel(directory: folder, defaults: defaults), undo = UndoManager()
+        XCTAssertEqual([model.curve, model.transparency], [0, 0])
+        undo.groupsByEvent = false
+        model.undo = undo
+        func step(_ act: () -> Void) { undo.beginUndoGrouping(); act(); undo.endUndoGrouping() }
+        model.selectLayout(MonitorLayout.four.id)
+        let saved = model.layout
+        step { for v in [0.2, 0.6, 1] { model.set(.curve, to: v, 0) }; model.settle(.curve) }
+        step { model.set(.transparency, to: 5, 0); model.settle(.transparency) }
+        XCTAssertEqual(model.transparency, 0.7)
+        XCTAssertEqual(model.layout, saved)
+        XCTAssertGreaterThan(model.shown.placements.map(\.yaw).max()!, saved.placements.map(\.yaw).max()!)
+        XCTAssertEqual(model.session.scene.layout, model.shown)
+        let again = try AppModel(directory: folder, defaults: defaults)
+        XCTAssertEqual([again.curve, again.transparency], [1, 0.7])
+        undo.undo()
+        XCTAssertEqual([model.curve, model.transparency], [1, 0])
+        undo.undo()
+        XCTAssertEqual(model.curve, 0)
+        XCTAssertEqual(model.session.scene.layout, saved)
+        undo.redo()
+        XCTAssertEqual(model.curve, 1)
+
+        // Grown and back in one drag: those pushed aside come back.
+        let before = model.shown
+        step { for v in [50.0, 80, before.placements[0].size] { model.set(.size, to: v, before.placements[0].slot) }; model.settle(.size) }
+        for (a, b) in zip(model.shown.placements, before.placements) { XCTAssertEqual(a.yaw, b.yaw, accuracy: 1.6) }
+        step { model.set(.height, to: 12, 0); model.settle(.height) }
+        XCTAssertEqual(model.words(.height, 0), "12° up")
+        XCTAssertEqual(model.session.scene.layout, model.shown)
+        step { model.press(.fit, 0) }
+        XCTAssertEqual(model.words(.size, 0), "100%")
+        defaults.set(Double.nan, forKey: "curve")
+        XCTAssertEqual(try AppModel(directory: folder, defaults: defaults).curve, 0)
     }
 }

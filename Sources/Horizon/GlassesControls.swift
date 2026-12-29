@@ -11,6 +11,7 @@ struct GlassesControls: View {
         let look = model.look
         VStack(alignment: .leading, spacing: isShort ? 14 : 18) {
             picture(look)
+            space(look)
             if !look.outputs.isEmpty { sound(look) }
             comfort(look)
         }
@@ -48,6 +49,19 @@ struct GlassesControls: View {
         if isOff, !isShort {
             Text(look.glasses == nil ? "Plug in the glasses to change these." : "The glasses do not answer. Turn on Ethernet in their own menu.")
                 .font(.detail).foregroundStyle(Dusk.soft).fixedSize(horizontal: false, vertical: true).padding(.top, -8)
+        }
+    }
+
+    /// What Horizon draws, so it works without the glasses too.
+    @ViewBuilder private func space(_ look: Look) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            titled("Transparency", model.words(.transparency, 0)) { QuickSlider(model: model, control: .transparency, slot: 0) }
+            titled("Curve", look.heldBecause == nil ? model.words(.curve, 0) : "") { QuickSlider(model: model, control: .curve, slot: 0).disabled(look.heldBecause != nil) }
+            if let why = look.heldBecause { Text(why).font(.detail).foregroundStyle(Dusk.soft).fixedSize(horizontal: false, vertical: true).padding(.top, -4) } else if !isShort,
+                model.layout.placements.contains(where: { $0.shape == .ultrawide }), model.curve < model.layout.suggestedCurve - 0.04 {
+                Button("Curve the ultrawide, \(Int((model.layout.suggestedCurve * 100).rounded()))%") { model.setCurve(model.layout.suggestedCurve); model.settle(.curve) }
+                    .buttonStyle(QuietButton(height: 26)).help("Keeps letters at its far edges nearly as wide as in the middle")
+            }
         }
     }
 

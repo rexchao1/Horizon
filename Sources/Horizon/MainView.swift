@@ -63,6 +63,8 @@ struct MainView: View {
             Text(look.status).font(.label).foregroundStyle(Dusk.text).lineLimit(1).contentTransition(.opacity)
             Spacer(minLength: 12)
             if look.isRunning {
+                Button { model.run(.bar) } label: { Label("Quick bar", systemImage: "slider.horizontal.3") }.buttonStyle(QuietButton(isOn: model.bar.isOpen)).disabled(look.isPaused)
+                    .help("Size, height, curve and more, on the monitor you use. ⌃⌥B")
                 Button { model.run(.recenter) } label: { Label("Recenter", systemImage: "scope") }.buttonStyle(QuietButton())
                     .help("Brings the monitors to where you look")
                 Button { model.run(.pause) } label: { Label(look.isPaused ? "Show picture" : "Pause", systemImage: look.isPaused ? "play.fill" : "pause.fill") }
@@ -148,7 +150,7 @@ struct MainView: View {
     // MARK: The chosen monitor
 
     @ViewBuilder private func bar(_ look: Look) -> some View {
-        if let p = model.layout.placements.first(where: { $0.slot == model.selected }) {
+        if let p = model.shown.placements.first(where: { $0.slot == model.selected }) {
             ViewThatFits(in: .horizontal) {
                 barContent(p, look, isTight: false)
                 barContent(p, look, isTight: true)
@@ -163,9 +165,11 @@ struct MainView: View {
             HStack(spacing: 8) {
                 Text("Size").font(.label).foregroundStyle(Dusk.soft).accessibilityHidden(true)
                 Image(systemName: "rectangle").font(.system(size: 10)).foregroundStyle(Dusk.soft).accessibilityHidden(true)
-                SizeSlider(model: model, placement: p).frame(minWidth: isTight ? 90 : 130, idealWidth: isTight ? 90 : 150, maxWidth: 260)
+                QuickSlider(model: model, control: .size, slot: p.slot).frame(minWidth: isTight ? 90 : 130, idealWidth: isTight ? 90 : 150, maxWidth: 260)
                 Image(systemName: "rectangle").font(.system(size: 17)).foregroundStyle(Dusk.soft).accessibilityHidden(true)
             }
+            Button { model.press(.fit, p.slot) } label: { Image(systemName: QuickControl.fit.symbol) }.buttonStyle(QuietButton(height: 30)).disabled(abs(p.size - Placement.fittingSize(curve: model.curve)) < 0.1)
+                .help(QuickControl.fit.help).accessibilityLabel(QuickControl.fit.title)
             TextSizeMenu(model: model, placement: p, optics: model.session.scene.optics)
             Spacer(minLength: 0)
             if look.isRunning { AppsMenu(session: model.session, slot: p.slot, isTight: isTight) }
@@ -174,27 +178,6 @@ struct MainView: View {
                     .buttonStyle(QuietButton(height: 30)).help("Remove this monitor").accessibilityLabel("Remove monitor \(p.slot + 1)")
             }
         }
-    }
-}
-
-/// Width and distance in one: only how large a monitor looks can be seen.
-private struct SizeSlider: View {
-    let model: AppModel
-    let placement: Placement
-    /// What was there when the hand went down, so that monitors pushed aside come back when it goes back.
-    @State private var start: MonitorLayout?
-    var body: some View {
-        let share = Int((placement.size / Placement.fitting * 100).rounded())
-        DuskSlider(name: "Size", value: placement.size, range: Placement.sizes, step: 2, mark: Placement.fitting, spoken: "\(share) percent of what fits in your view") { v in
-            if start == nil { start = model.layout }
-            guard var l = start, let i = l.placements.firstIndex(where: { $0.slot == placement.slot }) else { return }
-            l.placements[i] = l.placements[i].sized(v)
-            model.update(l.makingRoom(for: placement.slot))
-        } ended: {
-            start = nil
-            model.commit("Resize monitor")
-        }
-        .help("The mark is the size that just fits in your view, where text is sharpest")
     }
 }
 
@@ -285,7 +268,7 @@ private struct LiveMap: View {
         let live = model.look.isShown
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !live)) { _ in
             let scene = model.session.scene
-            SkyMap(layout: model.layout, selected: $model.selected, head: scene.headInLayout(at: CACurrentMediaTime()), optics: scene.optics, isLive: live, isDimmed: isDimmed,
+            SkyMap(layout: model.shown, selected: $model.selected, head: scene.headInLayout(at: CACurrentMediaTime()), optics: scene.optics, isLive: live, curve: model.curve, isDimmed: isDimmed,
                    onChange: { model.update($0) }, onCommit: { model.commit($0) }, onAdd: { model.addMonitor() }, onRemove: { model.removeMonitor($0) })
         }
     }
