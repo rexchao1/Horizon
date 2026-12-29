@@ -17,6 +17,9 @@ These use the Mac's displays, so ask first and have open work saved. Each films 
 4. With the glasses: `scripts/eval.sh --uses-my-displays real`; plug them out and in, extended and mirrored; leave them out for over 30 s; close and open the
    lid; Pause while starting; Stop while paused; `kill -9` with Low heat on, then compare `horizon-probe settings` with before.
 
+5. Output without tearing, 35 to 55 s each, glasses at 120 Hz: `$probe hand-over path --uses-my-displays`, then `latch`, then `sync`. Worn: `look`, four numbered
+   parts of 8 s with a moving bar; say for each whether the bar is in one piece and moves evenly. What the numbers decide: decisions.md 1.
+
 ## Then, worn
 
 What matters most: does it stand still, do upright edges stay upright (Settings, Picture: Standard, Reversed, Off), does the picture tear.

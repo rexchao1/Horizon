@@ -59,6 +59,31 @@ What keeps monitors still, each found missing on the glasses once:
     with a moving 1000 x 600 window there, 46% with that screen at 60 Hz. In the app: monitors scrolling 10 to 15%, something moving on the Mac's screen
     22% as always and 29% with WARM and REALTIME. So judge with `busy=1` and with motion on the Mac's screen; a still Mac flatters.
 
+  **The slices Rex saw while wearing it are most likely tearing, and lateness is not the main cause.** Not proven until someone looks (`hand-over look`). A picture that
+  appears 2 ms after its refresh counts as on time above, but the top quarter of the glasses still shows the one before. `horizon-probe slices RECORDING` judges five rows
+  apart. Simulated on Rex's recording, 12 ms in the glasses; how pictures scatter around the refresh is made up to match what was measured:
+
+  | | Shake, still head | In turns | Seams of over 1 pixel, share of refreshes in turns |
+  | --- | --- | --- | --- |
+  | As now, 8% late | 0.41 pixels | 5.0 | 68%, middle step 11.8 pixels |
+  | As now, none late | 0.37 | 4.4 | 67%, 11.6 pixels |
+  | Whole pictures, read 1.5 refreshes ahead | 0.43 | 2.0 | none |
+  | Whole, 2 refreshes; the same with 10% late | 0.54; 0.59 | 2.7; 4.7 | none |
+  | Whole, 3 refreshes | 0.79 | 4.3 | none |
+  | A path, 2 refreshes, 10% late | 0.58 | 2.9 | none |
+
+  So fewer late pictures cannot cure the slices; only output without tearing can. With 4 or 20 ms in the glasses the order in turns stays the same, except that 3 refreshes are then
+  no better than now at 20. The row correction cannot make slices: it changes evenly from row to row. The cost: a still head shakes more, 0.5 against 0.4 pixels at 2 refreshes.
+  Candidates, none run on the glasses yet; `horizon-probe hand-over` measures them (its reading back is checked offscreen by `hand-over check`):
+  - **A path** (`hand-over path`). The picture is an ordinary layer, and each hand-over brings where it belongs for the next 60 ms. macOS places it for the refresh it draws, so a late
+    hand-over means older data, not the wrong moment. On time it is drawn unmoved, so text stays as sharp. Offscreen, macOS's own renderer (`CARenderer`) follows a path of
+    perspective turns given every 1 ms to 0.01 pixels, 0.03 at worst; steps without interpolation are off by 1.6. Not known: which time WindowServer uses, and how old hand-overs are.
+  - **Writing late** (`hand-over latch`). Pictures queued with display sync and drawn again just before macOS reads them.
+  - **Plain display sync** (`hand-over sync`), the simplest, if it stays at 2 refreshes with something moving on the Mac's screen.
+  - **One surface, never handed over again** (`hand-over look`, part 3). Only possible where macOS passes the picture straight on, so not while the recording dot is there, that is, never
+    while Horizon captures. Chromium's developers report the same for a canvas that keeps its surface: no refresh when macOS draws the screen, writes seen at once when it does not.
+  - **The X1 holds it** (step 5 of the hardware test) needs none of this, but only for one monitor, or two in Ultrawide.
+
   `scripts/eval.sh` prints the share of late pictures, whether they come in runs, and whether macOS passes the picture straight to the screen.
   The way to less shake is less delay, the same for every frame. In simulation (made-up tremor, the sensor's real noise) holding or smoothing the pose of a
   still head did not reduce the shake (1.65 to 1.75 pixels against 1.3) and doubled the error in turns. The sensor's own noise is 0.1 pixels. Real recordings

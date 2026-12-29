@@ -30,6 +30,8 @@ case "control": control()
 case "calibration": calibration()
 case "freshness": try Freshness.main()
 case "steadiness": try Steadiness.main(arguments.count > 1 ? arguments[1] : "")
+case "slices": try Slices.main(arguments.count > 1 ? arguments[1] : "")
+case "hand-over": MainActor.assumeIsolated { HandOver.main() }
 case "settings": try glassesSettings()
 case "sound": sound()
 case "simulate-glasses": try SimulatedGlasses.main()
@@ -57,6 +59,8 @@ default:
     horizon-probe replay --file STREAM         Runs a recorded motion stream through the tracker.
     horizon-probe freshness [--feed]           How old a monitor's picture is when it enters the view, simulated. With --feed also
                                                times the picture path on this Mac's GPU. Changes nothing.
+    horizon-probe slices RECORDING             Replays head motion for several ways of handing pictures over, row by row. Simulated.
+    horizon-probe hand-over                    When macOS takes pictures for the glasses. Covers their display for up to a minute.
     horizon-probe imu --seconds N              Reads live motion from connected glasses. Sends nothing.
     horizon-probe control --seconds N [--take-buttons]
                                                Reads the glasses' settings and button presses. Only with
